@@ -355,7 +355,7 @@ function readPage(raw: unknown): ReadablePage | undefined {
     return undefined;
   }
   // ONE policy for both directions of the contradiction: declare, never draw.
-  if (truncated !== omittedCount > 0) return undefined;
+  if (truncated !== (omittedCount > 0)) return undefined;
 
   const findings: ListedFinding[] = [];
   for (const entry of rawFindings) {
