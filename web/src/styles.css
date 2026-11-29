@@ -1349,3 +1349,159 @@ body {
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
+
+/*
+ * ---------- Corpus lint: one colour per SEVERITY, a different axis ----------
+ *
+ * The severity scale of the whole-corpus lint (`errors` / `warnings` / `info`) is NOT the
+ * HIGH/MEDIUM/LOW `threat` scale of a job's lint strip. Different producer, different measurement,
+ * different axis — so it gets its own variables, its own hook (`data-severity`, never
+ * `data-threat`) and its own hues. A reader who learned "amber means MEDIUM" must not carry that
+ * reading here, and a palette that looked like the tiers would invite exactly that.
+ *
+ * WHY THREE HUES THAT SHARE NONE WITH `--threat-*`. Hue angle, in degrees: this palette is
+ * violet 284 / lime 72 / teal 176; the tier palette is red 5 / amber 43 / blue 217. The closest
+ * pair across the two is lime 72 against amber 43 — 29 degrees apart, and never on the same
+ * screen: no surface draws both palettes' rows.
+ *
+ * WHICH BACKGROUND THIS IS MEASURED AGAINST. The rows sit inside `.corpus-lint`, and that box's
+ * background is `--bg-elevated` (#171a21 dark, #f5f6f8 light) — NOT the page's `--bg`, so the
+ * palette below is measured against the elevated value. Same rule the tier palette documents for
+ * its own box.
+ *
+ * MEASURED CONTRAST (relative luminance, WCAG 2.x formula):
+ *
+ *   dark  --bg-elevated #171a21   errors #d98bf5  7.43:1 | warnings #bcd94a 10.91:1 | info #4ecdc4  9.00:1
+ *   light --bg-elevated #f5f6f8   errors #6a1b9a  8.68:1 | warnings #4d6b00  5.68:1 | info #00695c  6.12:1
+ *
+ * Every one clears AA (4.5:1) and four of the six clear AAA (7:1); the light warnings row is the
+ * lowest and still has 1.26x the AA minimum. COLOUR IS NEVER THE ONLY CHANNEL: each row states its
+ * number in TEXT ("errores: 12"), so a monochrome print or a colour-blind reader loses nothing.
+ *
+ * THE ZERO HAS NO SEVERITY HOOK. A measured zero is emitted with `data-severity-zero` and NO
+ * `data-severity`, and an unpublishable count with `data-severity-unreported`, so neither can wear
+ * a severity colour: a violet "errores: 0" would read as an alert about a number that is the
+ * opposite of one. That is why the tone is chosen in the markup and not overridden by a rule here
+ * — an override would leave the hook in place for the next element a selector matches. Same
+ * reasoning, and same mechanism, as the threat tiers above.
+ *
+ * ORDER IS NOT CSS. The three rows arrive `errors`, `warnings`, `info` from `SEVERITIES` in
+ * `corpus-lint-panel.tsx`; nothing here reorders them, and no `order:` may be added, because the
+ * DOM order is the guarantee — not the paint.
+ */
+:root {
+  --severity-errors: #d98bf5;
+  --severity-warnings: #bcd94a;
+  --severity-info: #4ecdc4;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --severity-errors: #6a1b9a;
+    --severity-warnings: #4d6b00;
+    --severity-info: #00695c;
+  }
+}
+
+.corpus-lint {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+
+.corpus-lint__header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.corpus-lint__heading {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.corpus-lint__ran-at {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.corpus-lint__severities {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * The severity tone, keyed on the hook and on nothing else. A row without `data-severity` — a
+ * measured zero, an unpublished count — inherits the dim text and no colour at all.
+ */
+.corpus-lint__severity[data-severity="errors"] {
+  color: var(--severity-errors);
+}
+
+.corpus-lint__severity[data-severity="warnings"] {
+  color: var(--severity-warnings);
+}
+
+.corpus-lint__severity[data-severity="info"] {
+  color: var(--severity-info);
+}
+
+.corpus-lint__severity[data-severity-zero="true"],
+.corpus-lint__severity[data-severity-unreported="true"] {
+  color: var(--text-dim);
+}
+
+.corpus-lint__groups {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.corpus-lint__group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.corpus-lint__rule {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.corpus-lint__message {
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.corpus-lint__truncation {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}

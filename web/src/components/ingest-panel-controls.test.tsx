@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
+import { ApiClient } from "../lib/api.ts";
 import type { IngestJob } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import type { UseIngestResult } from "../lib/use-ingest.ts";
@@ -39,6 +40,24 @@ function runningJob(): IngestJob {
   };
 }
 
+/**
+ * The transport the fake surface carries: a client that REFUSES to be used.
+ *
+ * `useIngest` exposes the client it was built with (`UseIngestResult.client`), because a surface
+ * mounted beside it — the corpus lint panel — must sign a dead session out the same way the rest of
+ * the app does. So the fake has to carry one, and it is one that REFUSES to be used: a test here
+ * that accidentally reaches the network fails with this sentence instead of a silent 404.
+ */
+function inertClient(): ApiClient {
+  return new ApiClient({
+    baseUrl: "/api",
+    headers: () => ({}),
+    fetchImpl: (async () => {
+      throw new Error("this fake ingest client must not be used: pass one to the test");
+    }) as unknown as typeof fetch,
+  });
+}
+
 /** The hook's public surface, with the running job on screen and nothing else set. */
 function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
   const active = runningJob();
@@ -48,6 +67,7 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     stackIds: [STACK_ID],
     chooseStackId: () => {},
     blockedProblem: null,
+    client: inertClient(),
     documents: [],
     uploading: false,
     listDocuments: async () => {},

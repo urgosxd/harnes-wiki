@@ -41,6 +41,25 @@ export interface DocumentIngestState {
 }
 
 /**
+ * What `POST /lint/corpus` answers: the corpus lint, STAMPED.
+ *
+ * `summary` is typed `unknown` on purpose. It is the ingest service's body forwarded
+ * verbatim, and this build does not own its shape: the service may add a field (it already
+ * carries `health`, which nothing here has verified) and it may leave one out. A typed
+ * interface here would turn every one of those into a lie typed into the client, so the ONE
+ * reader that draws this (`components/corpus-lint-panel.tsx`) decides for itself what it can
+ * vouch for and declares everything else unreadable.
+ *
+ * `ranAt` is when the run FINISHED, stamped by our own server after the service answered. A
+ * failed run carries no stamp at all, because a date beside a refusal would read as "a lint ran
+ * and this is what it found".
+ */
+export interface CorpusLintReport {
+  ranAt: string;
+  summary: unknown;
+}
+
+/**
  * One row of `GET /documents`: the stored document plus its ingest state.
  *
  * Kept apart from {@link UploadedDocument} because the upload answer (`POST /documents`)
@@ -395,6 +414,37 @@ export class ApiClient {
       },
       undefined,
       (response) => this.ingestErrorFrom(response),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Corpus lint
+  // -------------------------------------------------------------------------
+
+  /**
+   * Run the corpus-wide lint and read the answer.
+   *
+   * `POST`, not `GET`: the call RUNS the lint, so it is not cacheable and not repeatable for
+   * free. Nothing here caches, memoises or dedupes either — every call gets a fresh `ranAt`
+   * from the server, and a stored result served as current is exactly the lie this surface
+   * exists to prevent.
+   *
+   * The Stack travels as `x-stack-id`, the header every document and ingest call on this
+   * family is scoped by: the corpus belongs to one tenant, and a corpus nobody named is the
+   * one thing this must never lint by accident. When nothing resolved, no header is sent and
+   * the server decides — it tolerates that, because other clients exist.
+   *
+   * The refusal is NOT softened: a `503` (no ingest service configured) or a `4xx` reaches the
+   * caller as `ApiError` with our server's own code and sentence, which is the part an
+   * operator can act on.
+   */
+  async lintCorpus(stackId?: string | undefined): Promise<CorpusLintReport> {
+    const trimmed = stackId?.trim();
+    return this.json<CorpusLintReport>(
+      "POST",
+      "/lint/corpus",
+      undefined,
+      trimmed ? { "x-stack-id": trimmed } : {},
     );
   }
 

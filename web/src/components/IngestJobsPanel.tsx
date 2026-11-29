@@ -3,6 +3,7 @@ import type { ListedDocument } from "../lib/api.ts";
 import { describeJob, isJobSettled } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import type { UseIngestResult } from "../lib/use-ingest.ts";
+import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 
 /**
@@ -447,6 +448,21 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
           )}
         </section>
       </div>
+
+      {/*
+        THE CORPUS LINT, last on the surface and behind its OWN trigger.
+
+        It is mounted here so a person thinking about this Stack can reach it, and it is mounted
+        UNCONDITIONALLY — never on an ingest, never on this panel opening. Its measurement is
+        post-hoc and covers the whole corpus, which is precisely why it is not this ingest's lint
+        and why nothing on this page may start it on the user's behalf. `stackId` is the link's
+        tenant, the same one every read on this panel is scoped by.
+
+        THE CLIENT IS THE HOOK'S OWN, not a new one: it carries `onUnauthorized`, so a 401 here
+        signs the user out exactly like every other surface. The panel requires it as a prop, so
+        this mount cannot forget it and a future one cannot either.
+      */}
+      <CorpusLintPanel client={ingest.client} stackId={ingest.stackId} />
     </main>
   );
 }

@@ -972,6 +972,24 @@ const retryJobName = (id: string) => ingestText("retryJobLabel")(id);
 const anyDeleteJobName = () => new RegExp(ingestText("deleteJobLabel")(""));
 const anyRetryJobName = () => new RegExp(ingestText("retryJobLabel")(""));
 
+/**
+ * The transport the fake surface carries.
+ *
+ * `useIngest` exposes the client it was built with (`UseIngestResult.client`), because a surface
+ * mounted beside it — the corpus lint panel — must sign a dead session out the same way the rest of
+ * the app does. So the fake has to carry one, and it is one that REFUSES to be used: a test here
+ * that accidentally reaches the network fails with this sentence instead of a silent 404.
+ */
+function inertClient(): ApiClient {
+  return new ApiClient({
+    baseUrl: "/api",
+    headers: () => ({}),
+    fetchImpl: (async () => {
+      throw new Error("this fake ingest client must not be used: pass one to the test");
+    }) as unknown as typeof fetch,
+  });
+}
+
 /** A hand-built result object, so the panel is testable without a live client. */
 function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
   return {
@@ -980,6 +998,7 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     stackIds: ["0f8b1e42-1111-2222-3333-444455556666"],
     chooseStackId: vi.fn(),
     blockedProblem: null,
+    client: inertClient(),
     documents: [],
     uploading: false,
     listDocuments: vi.fn(async () => {}),

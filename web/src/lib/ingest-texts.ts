@@ -398,6 +398,90 @@ export const INGEST_TEXTS = {
       `dimensión suman ${computed}, mientras que el trabajo informa ${reported}.`,
 
     // -----------------------------------------------------------------------
+    // The CORPUS lint: whole-corpus, on demand, stamped
+    // -----------------------------------------------------------------------
+
+    /*
+      A DIFFERENT AXIS FROM THE THREAT TIERS ABOVE, and the words say so.
+
+      The strip and the boxes speak about HIGH / MEDIUM / LOW `threat`. This panel speaks about a
+      corpus-wide run whose counts are keyed `errors` / `warnings` / `info`, which is a different
+      measurement by a different producer. The two NEVER share a label, a colour or a hook, so no
+      reader can carry a reading from one to the other.
+    */
+
+    /** The panel's own heading, and its accessible name. */
+    corpusLintTitle: "Lint del corpus",
+    /** The trigger, in the imperative: the user asks for this, it never asks for itself. */
+    corpusLintRun: "Ejecutar el lint del corpus",
+    corpusLintRunning: "Ejecutando el lint del corpus…",
+    /**
+     * THE SCOPE LINE, permanently on screen — not a tooltip, not a footnote after the numbers.
+     *
+     * Its own sentence, written for this panel rather than borrowed from the wiki box: that one
+     * says the 26 wiki rules do not run at ingest, and this one says the result is the whole
+     * corpus, taken AFTER the fact, and is not the lint of the ingest happening on this page.
+     * Without it, a corpus-wide count sitting under a job reads as that job's verdict.
+     */
+    corpusLintScope:
+      "Este resultado es del corpus completo y se toma después del hecho: no es el lint de esta ingestión.",
+    /**
+     * WHEN it ran, in two channels at once: the absolute instant and its age.
+     *
+     * Two keys and not one template, because the absolute is a `<time>` element carrying the ISO
+     * instant in `dateTime` and the human rendering as its text — the template cannot hold that
+     * element, and inserting markup here would put a component's shape into a copy module.
+     */
+    corpusLintRanAtLabel: "Se ejecutó el",
+    corpusLintAge: (age: string) => `· hace ${age}`,
+    /** One severity's own name. The wire's key stays the row's `data-severity` hook. */
+    corpusLintSeverityErrors: "errores",
+    corpusLintSeverityWarnings: "advertencias",
+    corpusLintSeverityInfo: "informativos",
+    /** The row, so the NUMBER IS ALWAYS IN TEXT and the colour is only a second channel. */
+    corpusLintSeverityRow: (label: string, count: string) => `${label}: ${count}`,
+    /**
+     * A count the payload did not publish as a number. NOT a zero: this build measured nothing
+     * there, and a `0` would be a claim from a field that was never read.
+     */
+    corpusLintCountUnknown: "sin dato",
+    /** The grouped findings' heading. */
+    corpusLintRulesHeading: "Hallazgos por regla",
+    /** One rule group: the payload's own rule id, quoted, and how many findings it accounts for. */
+    corpusLintRuleRow: (rule: string, count: number) =>
+      `${rule}: ${count} ${count === 1 ? "hallazgo" : "hallazgos"}`,
+    /**
+     * THE CAPS, SAID WITH BOTH NUMBERS.
+     *
+     * These lines exist ONLY when something was cut: "mostrando 3 de 3" would be a truncation
+     * notice about a list nobody truncated, which teaches a reader to ignore the line that
+     * matters.
+     */
+    corpusLintTruncationRules: (shown: number, total: number) =>
+      `mostrando ${shown} de ${total} reglas`,
+    corpusLintTruncationMessages: (shown: number, total: number) =>
+      `mostrando ${shown} de ${total} mensajes`,
+    /** Present and empty: the run happened and found nothing. That is an ANSWER, not a silence. */
+    corpusLintFoundNothing: "Se ejecutó y no encontró nada que informar en el corpus.",
+    /**
+     * A summary this build cannot read, declared instead of drawn.
+     *
+     * The absence that matters is `results`: a flat list that is missing is not an empty one, and
+     * drawing three zeros beside it would report a corpus nobody measured. The sentence says what
+     * the reader loses, so they can ask again instead of believing a clean corpus.
+     */
+    corpusLintUnreadable:
+      "El resumen de este lint no se pudo leer, así que aquí no se dibuja ningún hallazgo: un resultado ilegible no es un resultado vacío.",
+    /**
+     * A refusal, in the SERVER'S OWN WORDS: `said` is its message, verbatim.
+     *
+     * The prefix only scopes it — which action failed — because replacing the sentence would
+     * throw away the one part that tells an operator what to fix.
+     */
+    corpusLintError: (said: string) =>
+      `No se pudo ejecutar el lint del corpus. El servidor dijo: ${said}`,
+
+    // -----------------------------------------------------------------------
     // The poll loop's own sentences
     // -----------------------------------------------------------------------
 

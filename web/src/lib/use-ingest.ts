@@ -166,6 +166,18 @@ export interface UseIngestResult {
   chooseStackId(id: string | null): void;
   /** Why the surface is blocked, or `null` once the link named a Stack. */
   blockedProblem: string | null;
+  /**
+   * The transport this surface was built with, ALREADY carrying its 401 handler.
+   *
+   * Exposed rather than kept private because a surface mounted beside this panel is part of
+   * the same session and has to fail the same way: a client built locally, with no
+   * `onUnauthorized`, turns a dead session into an error sentence ("request failed with
+   * 401") while every other surface asks for the password again. Handing out this exact
+   * client is the only way a neighbouring mount can stay on that path, and the corpus lint
+   * panel takes it as a REQUIRED prop for the same reason — so the next mount cannot
+   * silently reintroduce the gap.
+   */
+  client: ApiClient;
 
   /** Files this user has uploaded, newest first. Each is a resource, not a job. */
   documents: ListedDocument[];
@@ -766,6 +778,7 @@ export function useIngest({
     stackIds,
     chooseStackId,
     blockedProblem: blocked ? ingestText("missingStackIdProblem") : null,
+    client,
     documents,
     uploading,
     listDocuments,
