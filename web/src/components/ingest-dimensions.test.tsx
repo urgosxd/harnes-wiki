@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import type { DimensionOutcome, IngestJob } from "../lib/ingest.ts";
+import { ingestText } from "../lib/ingest-texts.ts";
 
 /**
  * WHAT THESE TESTS ARE ALLOWED TO CATCH
@@ -197,12 +198,12 @@ describe("IngestJobView: the fixed pair and the dimensions are one union (S1, S2
     // …and the two fixed columns are there with them, in structure and in role.
     expect(screen.getByTestId("dimension-ingest")).toBeDefined();
     expect(screen.getByTestId("dimension-compile")).toBeDefined();
-    expect(screen.getByRole("region", { name: "Ingest" })).toBeDefined();
-    expect(screen.getByRole("region", { name: "Compile" })).toBeDefined();
+    expect(screen.getByRole("region", { name: ingestText("ingestTitle") })).toBeDefined();
+    expect(screen.getByRole("region", { name: ingestText("compileTitle") })).toBeDefined();
     // The phase blocks are the two fixed columns and nothing else: the payload's dimensions
     // render in their own labelled block BESIDE them, never among them.
     expect(container.querySelectorAll(".job__dimensions > .dimension")).toHaveLength(2);
-    const layer = screen.getByRole("region", { name: "Compiler dimensions" });
+    const layer = screen.getByRole("region", { name: ingestText("compilerDimensions") });
     expect(layer.querySelectorAll('[data-testid="dimension-card"]')).toHaveLength(2);
     // Both stage rows are rendered: they belong to the fixed columns, which always render.
     expect(screen.getAllByTestId("stage")).toHaveLength(2);
@@ -211,9 +212,16 @@ describe("IngestJobView: the fixed pair and the dimensions are one union (S1, S2
   it("renders all four rows of the requester's job, the running compile among them", () => {
     const { container } = render(<IngestJobView job={USER_PAYLOAD} />);
 
+    // The three top-level labels are the module's, read once here: a selector built from a
+    // second copy of the copy would keep passing after the copy changed.
+    const labels = [
+      ingestText("ingestTitle"),
+      ingestText("compileTitle"),
+      ingestText("compilerDimensions"),
+    ];
     const blocks = [
       ...container.querySelectorAll<HTMLElement>(
-        '.job__dimensions > [aria-label="Ingest"], .job__dimensions > [aria-label="Compile"], .job__dimensions > [aria-label="Compiler dimensions"]',
+        labels.map((label) => `.job__dimensions > [aria-label="${label}"]`).join(", "),
       ),
     ];
     // The query below finds three TOP-LEVEL blocks, and the four things the requester gets are
@@ -224,10 +232,10 @@ describe("IngestJobView: the fixed pair and the dimensions are one union (S1, S2
     expect(blocks).toHaveLength(3);
 
     // The fixed pair first, in its own order…
-    expect(blocks[0]?.getAttribute("aria-label")).toBe("Ingest");
-    expect(blocks[1]?.getAttribute("aria-label")).toBe("Compile");
+    expect(blocks[0]?.getAttribute("aria-label")).toBe(ingestText("ingestTitle"));
+    expect(blocks[1]?.getAttribute("aria-label")).toBe(ingestText("compileTitle"));
     // …then the payload's dimensions, in their own block and in the producer's order.
-    expect(blocks[2]?.getAttribute("aria-label")).toBe("Compiler dimensions");
+    expect(blocks[2]?.getAttribute("aria-label")).toBe(ingestText("compilerDimensions"));
     const cards = [
       ...(blocks[2]?.querySelectorAll<HTMLElement>('[data-testid="dimension-card"]') ?? []),
     ];
@@ -239,10 +247,10 @@ describe("IngestJobView: the fixed pair and the dimensions are one union (S1, S2
     const compile = screen.getByTestId("dimension-compile");
     expect(compile.textContent).toContain("running");
     // Its stage, as the panel humanises every stage word.
-    expect(compile.textContent).toContain("generating pages");
+    expect(compile.textContent).toContain(ingestText("stagePageGeneration"));
     // The progress the payload carries, as the payload's pair - never a percentage this
     // view computed. `of` is this panel's established separator for that pair.
-    expect(compile.textContent).toContain("0 of 43");
+    expect(compile.textContent).toContain(ingestText("progressCount")(0, 43));
     expect(compile.textContent).not.toMatch(/\d+\s*%/);
 
     // The ingest's own closure and attempts, which the payload did report.
@@ -250,7 +258,7 @@ describe("IngestJobView: the fixed pair and the dimensions are one union (S1, S2
     expect(ingest.textContent).toContain("succeeded");
     expect(ingest.textContent).toContain("Source ingested.");
     expect(ingest.textContent).toContain("2026-11-18T22:54:28.000Z");
-    expect(ingest.textContent).toContain("done");
+    expect(ingest.textContent).toContain(ingestText("attemptDone"));
 
     // And the breakdown rows still carry their own words.
     expect(rows().map((row) => row.getAttribute("data-dimension"))).toEqual(["wiki", "kg"]);
@@ -306,8 +314,12 @@ describe("IngestJobView: the fallback is exactly today's render (S3)", () => {
       />,
     );
 
-    expect(screen.getByTestId("dimension-ingest").textContent).toContain("Ingest");
-    expect(screen.getByTestId("dimension-compile").textContent).toContain("Compile");
+    expect(screen.getByTestId("dimension-ingest").textContent).toContain(
+      ingestText("ingestTitle"),
+    );
+    expect(screen.getByTestId("dimension-compile").textContent).toContain(
+      ingestText("compileTitle"),
+    );
     expect(screen.getByTestId("dimension-ingest").textContent).toContain("running");
     expect(screen.getByTestId("dimension-compile").textContent).toContain("queued");
 
@@ -315,7 +327,7 @@ describe("IngestJobView: the fallback is exactly today's render (S3)", () => {
     // the old render had. This is the regression guard for every job already on screen.
     expect(container.querySelectorAll(".job__dimensions > .dimension")).toHaveLength(2);
     expect(screen.getAllByTestId("stage")).toHaveLength(2);
-    expect(screen.getByText("No attempts yet.")).toBeDefined();
+    expect(screen.getByText(ingestText("noAttempts"))).toBeDefined();
     expect(screen.queryAllByTestId("dimension-card")).toHaveLength(0);
   });
 });

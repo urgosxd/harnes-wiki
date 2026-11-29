@@ -3,11 +3,10 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
 import { ApiClient, ApiError, type DocumentIngestState, type ListedDocument } from "../lib/api.ts";
+import { ingestText } from "../lib/ingest-texts.ts";
 import {
-  MISSING_STACK_ID_PROBLEM,
   noticeFor,
   noticeForOutcome,
-  UNRESOLVED_STACK_ID_NOTICE,
   useIngest,
   type UseIngestResult,
 } from "../lib/use-ingest.ts";
@@ -74,8 +73,12 @@ describe("IngestJobView: two dimensions", () => {
       />,
     );
 
-    expect(screen.getByTestId("dimension-ingest").textContent).toContain("committing");
-    expect(screen.getByTestId("dimension-compile").textContent).toContain("detecting changes");
+    expect(screen.getByTestId("dimension-ingest").textContent).toContain(
+      ingestText("stageCommitting"),
+    );
+    expect(screen.getByTestId("dimension-compile").textContent).toContain(
+      ingestText("stageDetectChanges"),
+    );
   });
 
   it("says 'waiting' instead of leaving an absent stage blank", () => {
@@ -88,8 +91,8 @@ describe("IngestJobView: two dimensions", () => {
       />,
     );
     expect(screen.getAllByTestId("stage").map((node) => node.textContent)).toEqual([
-      "waiting",
-      "waiting",
+      ingestText("stageWaiting"),
+      ingestText("stageWaiting"),
     ]);
   });
 });
@@ -110,7 +113,9 @@ describe("IngestJobView: progress is never invented", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
     // And no percentage anywhere in the compile column.
     expect(screen.getByTestId("dimension-compile").textContent).not.toMatch(/\d+\s*%/);
-    expect(screen.getByTestId("dimension-compile").textContent).toMatch(/does not report a total/);
+    expect(screen.getByTestId("dimension-compile").textContent).toContain(
+      ingestText("workingIndeterminate"),
+    );
   });
 
   it("shows NO indicator once the compile has settled, even with progress null", () => {
@@ -144,8 +149,9 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     const hint = screen.getByTestId("compile-blocked");
-    // Waiting is the wrong action here, so the copy must say what the right one is.
-    expect(hint.textContent).toMatch(/Saving the source again|never started/i);
+    // Waiting is the wrong action here, so the copy must say what the right one is. Asserted
+    // against the module's own sentence: a reworded hint keeps the assertion honest.
+    expect(hint.textContent).toBe(ingestText("compileBlockedHint"));
   });
 
   it("shows NO indicator for a compile skipped on request", () => {
@@ -228,7 +234,7 @@ describe("IngestJobView: progress is never invented", () => {
 
     expect(screen.queryByRole("progressbar")).toBeNull();
     const counted = screen.getByTestId("progress-counted");
-    expect(counted.textContent).toContain("1 of 1");
+    expect(counted.textContent).toContain(ingestText("progressCount")(1, 1));
   });
 
   it("does not claim a stage at all on a succeeded compile", () => {
@@ -255,14 +261,15 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     const compile = screen.getByTestId("dimension-compile");
-    // The invented stage word is gone, from the whole block and not just the value.
+    // The invented stage word is gone, from the whole block and not just the value. `final` and
+    // `alcanzado` are the two words a treatment invents here, in either language.
     expect(compile.textContent ?? "").not.toMatch(/\bfinal\b/i);
-    expect(compile.textContent ?? "").not.toMatch(/reached/i);
+    expect(compile.textContent ?? "").not.toMatch(/alcanzad/i);
     // Fase 3 puts a stage stepper beside the stage row, and that stepper lists every stage of
     // the pipeline in its canonical order - so the compile BLOCK necessarily carries the word
     // "embeddings". The rule is about where the run IS, so it is asserted on the stage row.
     const stageValue = compile.querySelector('[data-testid="stage"]');
-    expect(stageValue?.textContent).toBe("no current stage");
+    expect(stageValue?.textContent).toBe(ingestText("noCurrentStage"));
     expect(stageValue?.textContent).not.toMatch(/embeddings/i);
     // And the stepper marks no current stage on a settled compile: marking the residue as
     // current is the same "still embedding" claim under another name.
@@ -284,12 +291,14 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     const ingest = screen.getByTestId("dimension-ingest");
-    expect(ingest.querySelector('[data-testid="stage"]')?.textContent).toBe("no current stage");
-    expect(ingest.textContent ?? "").not.toMatch(/\bfinal\b|reached/i);
+    expect(ingest.querySelector('[data-testid="stage"]')?.textContent).toBe(
+      ingestText("noCurrentStage"),
+    );
+    expect(ingest.textContent ?? "").not.toMatch(/\bfinal\b|alcanzad/i);
     // The compile is still queued, so ITS row keeps saying what it is waiting on.
     expect(
       screen.getByTestId("dimension-compile").querySelector('[data-testid="stage"]')?.textContent,
-    ).toBe("waiting");
+    ).toBe(ingestText("stageWaiting"));
   });
 
   it("keeps the stage on a failed compile, because where it died matters", () => {
@@ -322,8 +331,8 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     const counted = screen.getByTestId("progress-counted");
-    expect(counted.textContent).toContain("109 of 109");
-    expect(counted.textContent).toMatch(/still working/i);
+    expect(counted.textContent).toContain(ingestText("progressCount")(109, 109));
+    expect(counted.textContent).toContain(ingestText("stillWorking"));
   });
 
   it("does not claim work continues once a partial count is below the total", () => {
@@ -339,7 +348,9 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     expect(screen.getByRole("progressbar")).toBeDefined();
-    expect(screen.getByTestId("dimension-compile").textContent).not.toMatch(/still working/i);
+    expect(screen.getByTestId("dimension-compile").textContent).not.toContain(
+      ingestText("stillWorking"),
+    );
   });
 
   it("shows a single-batch stage as a count, not a bar at 100%", async () => {
@@ -357,7 +368,9 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     expect(screen.queryByRole("progressbar")).toBeNull();
-    expect(screen.getByTestId("progress-counted").textContent).toContain("2 of 2");
+    expect(screen.getByTestId("progress-counted").textContent).toContain(
+      ingestText("progressCount")(2, 2),
+    );
   });
 
   it("shows chunk and request counts as text after the stage settles", () => {
@@ -379,8 +392,8 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     const line = screen.getByTestId("compile-detail");
-    expect(line.textContent).toContain("14 chunks");
-    expect(line.textContent).toContain("6 requests");
+    expect(line.textContent).toContain(ingestText("detailChunks")(14));
+    expect(line.textContent).toContain(ingestText("detailRequests")(6));
   });
 
   it("says nothing when the producer published no detail", () => {
@@ -416,7 +429,7 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     const line = screen.getByTestId("compile-detail");
-    expect(line.textContent).toContain("0 chunks");
+    expect(line.textContent).toContain(ingestText("detailChunks")(0));
   });
 
   it("still draws the bar once the total is worth drawing", () => {
@@ -449,7 +462,7 @@ describe("IngestJobView: progress is never invented", () => {
       />,
     );
 
-    expect(screen.getByText("3 of 8")).toBeDefined();
+    expect(screen.getByText(ingestText("progressCount")(3, 8))).toBeDefined();
     const bar = screen.getByRole("progressbar");
     expect(bar.getAttribute("aria-valuenow")).toBe("3");
     expect(bar.getAttribute("aria-valuemax")).toBe("8");
@@ -467,7 +480,7 @@ describe("IngestJobView: progress is never invented", () => {
     // The pair is shown as it is, and no bar is drawn: a total of 0 has no width to
     // communicate, and the previous behaviour - a 0%-wide bar - was a division guard
     // dressed up as progress. Same rule as total<=1, so both share one branch.
-    expect(screen.getByText("0 of 0")).toBeDefined();
+    expect(screen.getByText(ingestText("progressCount")(0, 0))).toBeDefined();
     expect(document.querySelector(".progress__fill")).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
@@ -493,14 +506,14 @@ describe("IngestJobView: attempts", () => {
     const items = screen.getAllByRole("listitem");
     expect(items).toHaveLength(2);
     expect(items[0]?.textContent).toContain("#1");
-    expect(items[0]?.textContent).toContain("rolled back");
+    expect(items[0]?.textContent).toContain(ingestText("attemptRolledBack"));
     expect(items[0]?.textContent).toContain("connection reset");
-    expect(items[1]?.textContent).toContain("in flight");
+    expect(items[1]?.textContent).toContain(ingestText("attemptInFlight"));
   });
 
   it("says so when no attempt has started yet", () => {
     render(<IngestJobView job={job()} />);
-    expect(screen.getByText("No attempts yet.")).toBeDefined();
+    expect(screen.getByText(ingestText("noAttempts"))).toBeDefined();
   });
 });
 
@@ -516,8 +529,11 @@ describe("IngestJobView: the states that get mistaken for failure", () => {
     );
 
     const compile = screen.getByTestId("dimension-compile");
-    expect(compile.textContent).not.toMatch(/fail/i);
-    expect(compile.textContent).toMatch(/Only the compile needs a retry/);
+    // Both hints are compared THROUGH the module: `busy` must read as the retry signal and never
+    // as the failure one, and the Spanish failure stem (`fall`) must not appear at all.
+    expect(compile.textContent).not.toMatch(/fall/i);
+    expect(compile.textContent).toContain(ingestText("compileRetryBusyHint"));
+    expect(compile.textContent).not.toContain(ingestText("compileRetryFailedHint"));
     expect(document.querySelector('[data-status="busy"]')?.getAttribute("data-settled")).toBe("true");
   });
 
@@ -719,21 +735,21 @@ describe("IngestJobView: no label is welded to its value", () => {
       "ing_01J8Z4Q7X3 https://example.com/article",
     );
     expect(text(screen.getByTestId("dimension-ingest").querySelector(".dimension__title"))).toBe(
-      "Ingest running",
+      `${ingestText("ingestTitle")} running`,
     );
     expect(text(screen.getByTestId("dimension-compile").querySelector(".dimension__title"))).toBe(
-      "Compile succeeded",
+      `${ingestText("compileTitle")} succeeded`,
     );
     expect(text(screen.getByTestId("dimension-ingest").querySelector(".dimension__stage"))).toBe(
-      "Stage committing",
+      `${ingestText("stageRowLabel")} ${ingestText("stageCommitting")}`,
     );
     expect(text(screen.getByTestId("dimension-compile").querySelector(".dimension__stage"))).toBe(
-      "Stage no current stage",
+      `${ingestText("stageRowLabel")} ${ingestText("noCurrentStage")}`,
     );
 
     const attempts = screen.getAllByRole("listitem");
-    expect(text(attempts[0])).toBe("#1 rolled back connection reset");
-    expect(text(attempts[1])).toBe("#2 in flight");
+    expect(text(attempts[0])).toBe(`#1 ${ingestText("attemptRolledBack")} connection reset`);
+    expect(text(attempts[1])).toBe(`#2 ${ingestText("attemptInFlight")}`);
 
     const cards = [...document.querySelectorAll('[data-testid="dimension-card"]')];
     expect(cards.map((card) => text(card.querySelector(".dimension__title")))).toEqual([
@@ -741,8 +757,40 @@ describe("IngestJobView: no label is welded to its value", () => {
       "kg skipped",
     ]);
     expect(text(screen.getByTestId("lint-strip").querySelector(".dimension__title"))).toBe(
-      "Lint gate — job-level result findings",
+      `${ingestText("lintScopeLabel")} ${ingestText("lintBadgeReported")}`,
     );
+  });
+
+  it("keeps a dimension's name and its summary in separate blocks, which is why `wiki:created` is not a weld", () => {
+    // THE REPORTED READING, DIAGNOSED. `wiki:created` is the WIRE'S OWN `summary` — the server
+    // passes it through verbatim and the string literally carries `name + ":" + word` — not our
+    // markup gluing two parts together. So nothing here strips it (it is compiler data) and
+    // nothing here welds it: the name lives in the card's title and the summary in its own
+    // block-level message.
+    //
+    // The property above does not fire for this pair because a block-level element starts its own
+    // line, which is exactly the boundary this test pins. The mutation that DOES break it — the
+    // summary moved inline into the title — makes `welds nothing on a fully populated job` fail
+    // with `wiki␣44 pages written`, so the property is not blind to the defect being reported.
+    render(
+      <IngestJobView
+        job={job({
+          dimensions: [{ name: "wiki", status: "succeeded", summary: "wiki:created" }],
+        })}
+      />,
+    );
+
+    const card = screen.getByTestId("dimension-card");
+    const title = card.querySelector(".dimension__title");
+    const summary = card.querySelector('[data-testid="dimension-outcome"]');
+
+    // The summary reaches the screen UNCHANGED: this is the producer's sentence, not ours.
+    expect(summary?.textContent).toBe("wiki:created");
+    // And it is its own block, never a run inside the title, so the two cannot be read as one
+    // welded word even when the payload's string starts with the dimension's own name.
+    expect(summary?.tagName).toBe("P");
+    expect(title?.textContent).toBe("wiki succeeded");
+    expect(title?.textContent ?? "").not.toContain("created");
   });
 
   function container(selector: string): Element | null {
@@ -754,16 +802,17 @@ describe("noticeFor: 503 and 404 are different facts", () => {
   it("turns a 503 into 'not tracked', never into 'expired'", () => {
     const notice = noticeForOutcome({
       reason: "unavailable",
-      message: "This host does not track ingest jobs, so the status cannot be read.",
+      message: ingestText("pollUnavailable"),
     });
     expect(notice?.kind).toBe("unavailable");
-    expect(notice?.message).not.toMatch(/no longer known|expired/i);
+    // The retention sentence belongs to the 404 fact and to nothing else, in either direction.
+    expect(notice?.message).not.toContain(ingestText("noticeUnknown"));
   });
 
   it("turns a 404 into 'expired', naming the retention window", () => {
     const notice = noticeForOutcome({
       reason: "unknown",
-      message: "This job is no longer known to the host.",
+      message: ingestText("pollUnknown"),
     });
     expect(notice?.kind).toBe("unknown");
   });
@@ -776,10 +825,10 @@ describe("noticeFor: 503 and 404 are different facts", () => {
   it("distinguishes an unconfigured deployment from an untracked host", () => {
     // Both arrive as 503, but one is "you never set LLMWIKI_BASE_URL".
     const notConfigured = noticeFor(new ApiError(503, "ingest_not_configured", "nope"));
-    expect(notConfigured?.message).toMatch(/no ingest service configured/);
+    expect(notConfigured?.message).toBe(ingestText("noticeNotConfigured"));
 
     const untracked = noticeFor(new ApiError(503, "jobs_unavailable", "nope"));
-    expect(untracked?.message).toMatch(/does not track jobs/);
+    expect(untracked?.message).toBe(ingestText("noticeNotTracking"));
   });
 });
 
@@ -807,8 +856,9 @@ describe("noticeFor: a 409 is two different facts", () => {
 
   it("keeps the retry-signal sentence for the lock, which is no job-control answer", () => {
     // The concurrency lock is the same status and a different fact. Its sentence predates
-    // the operator controls and is quoted literally, because it is what the user reads.
-    const sentence = "Another ingest is running. That is a retry signal, not a failure.";
+    // the operator controls and is read from the texts module, because it is what the user
+    // reads: quoting it a second time here would let the module and the test drift apart.
+    const sentence = ingestText("noticeAlreadyRunning");
     expect(noticeFor(new ApiError(409, "busy", "another mutation holds the lock"))).toEqual({
       kind: "error",
       message: sentence,
@@ -840,7 +890,7 @@ describe("noticeFor: a 409 about a document is its own fact", () => {
     // Verbatim means verbatim: no code prefix invented here, and the endpoint that
     // would fix it survives to the screen.
     expect(notice?.message.startsWith("document_ingested")).toBe(false);
-    expect(notice?.message).toContain("retract");
+    expect(notice?.message).toContain("POST /documents/d1/retract");
   });
 
   it("never answers a document refusal with the concurrency sentence", () => {
@@ -848,8 +898,10 @@ describe("noticeFor: a 409 about a document is its own fact", () => {
     // "retry signal": nothing about an ingested document is a retry.
     for (const said of ["request failed with 409", ""]) {
       const notice = noticeFor(new ApiError(409, "document_ingested", said));
-      expect(notice?.message).not.toContain("Another ingest is running");
-      expect(notice?.message).toMatch(/retract/i);
+      expect(notice?.message).not.toContain(ingestText("noticeAlreadyRunning"));
+      // The body said nothing, so this code's OWN fallback is what the reader gets — and it
+      // still names the retraction that would work, which is the only fix there is.
+      expect(notice?.message).toBe(ingestText("documentRefusalIngested"));
     }
   });
 });
@@ -882,19 +934,19 @@ describe("noticeFor: 409 document_not_ingested is a document fact too", () => {
     expect(notice).toEqual({ kind: "error", message: RETRACT_SAID });
     expect(notice?.message.startsWith("document_not_ingested")).toBe(false);
     // And the lock's retry signal is the wrong advice for "there was nothing to retract".
-    expect(notice?.message).not.toContain("Another ingest is running");
+    expect(notice?.message).not.toContain(ingestText("noticeAlreadyRunning"));
   });
 
   it("falls back to our own sentence, pinned exactly, when the body names nothing", () => {
     // PINNED, not matched loosely. The fallback is THIS code's own fact: there is no
     // ingest in that Stack, so there is nothing to retract. It is deliberately not the
-    // delete guard's sentence ("This document is ingested; retract it…"), which states
-    // the opposite, and asserting the whole string character for character is what keeps
-    // the two from being collapsed back into one another. Both shapes the mapper treats
-    // as "heard nothing" are covered: an empty body, and the client's own `request
-    // failed with 409`.
-    const FALLBACK =
-      "There is no ingest of this document in this Stack, so there is nothing to retract.";
+    // delete guard's sentence (`documentRefusalIngested`), which states the opposite, and
+    // asserting the whole sentence is what keeps the two from being collapsed back into one
+    // another. The sentence itself is READ from the texts module: this test pins the MAPPING,
+    // and the module owns the words. Both shapes the mapper treats as "heard nothing" are
+    // covered: an empty body, and the client's own `request failed with 409`.
+    const FALLBACK = ingestText("documentRefusalNotIngested");
+    expect(FALLBACK).not.toBe(ingestText("documentRefusalIngested"));
     expect(noticeFor(new ApiError(409, "document_not_ingested", ""))).toEqual({
       kind: "error",
       message: FALLBACK,
@@ -903,9 +955,22 @@ describe("noticeFor: 409 document_not_ingested is a document fact too", () => {
       noticeFor(new ApiError(409, "document_not_ingested", "request failed with 409")),
     ).toEqual({ kind: "error", message: FALLBACK });
     // Whatever the fallback becomes, it is never the concurrency lock.
-    expect(FALLBACK).not.toContain("Another ingest is running");
+    expect(FALLBACK).not.toContain(ingestText("noticeAlreadyRunning"));
   });
 });
+
+/**
+ * The job controls' accessible names, built from the texts module.
+ *
+ * The names carry the job id, so they are templates and not sentences: these three helpers are the
+ * only place this file spells "the delete control for X" out, and they read the module instead of
+ * quoting its copy a second time.
+ */
+const deleteJobName = (id: string) => ingestText("deleteJobLabel")(id);
+const retryJobName = (id: string) => ingestText("retryJobLabel")(id);
+/** "Any job's delete control": the same template with an empty id, which matches every one. */
+const anyDeleteJobName = () => new RegExp(ingestText("deleteJobLabel")(""));
+const anyRetryJobName = () => new RegExp(ingestText("retryJobLabel")(""));
 
 /** A hand-built result object, so the panel is testable without a live client. */
 function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
@@ -950,9 +1015,9 @@ describe("IngestJobsPanel", () => {
   it("says where a path is resolved, and that an extension decides parsing", () => {
     render(<IngestJobsPanel ingest={fakeIngest()} onClose={() => {}} />);
     // A typed path never means "here": the service resolves it on its own machine.
-    expect(screen.getByText(/resolved on the machine that runs it/)).toBeDefined();
+    expect(screen.getByText(ingestText("referenceHint"))).toBeDefined();
     // And an upload's name is load-bearing, not cosmetic.
-    expect(screen.getByText(/extension decides how it is parsed/)).toBeDefined();
+    expect(screen.getByText(ingestText("uploadHint"))).toBeDefined();
   });
 
   it("uploads a chosen file and does NOT start an ingest by itself", async () => {
@@ -960,7 +1025,7 @@ describe("IngestJobsPanel", () => {
     const ingestDocument = vi.fn(async () => {});
     render(<IngestJobsPanel ingest={fakeIngest({ upload, ingestDocument })} onClose={() => {}} />);
 
-    const input = screen.getByLabelText("Choose a document") as HTMLInputElement;
+    const input = screen.getByLabelText(ingestText("chooseDocument")) as HTMLInputElement;
     const file = new File(["%PDF-1.4"], "contrato.pdf", { type: "application/pdf" });
     fireEvent.change(input, { target: { files: [file] } });
 
@@ -993,7 +1058,7 @@ describe("IngestJobsPanel", () => {
 
     expect(screen.getByText("contrato.pdf")).toBeDefined();
     expect(screen.getByText("2 KB")).toBeDefined();
-    fireEvent.click(screen.getByText("Ingest"));
+    fireEvent.click(screen.getByText(ingestText("ingestDocument")));
     // Document ingestion has its own entry point here, so it uses the same chosen
     // Stack as the source form instead of falling back to a second rule.
     expect(ingestDocument).toHaveBeenCalledWith("d1", {
@@ -1013,7 +1078,7 @@ describe("IngestJobsPanel", () => {
           stackId: null,
           resolvedStackId: null,
           stackIds: [],
-          blockedProblem: MISSING_STACK_ID_PROBLEM,
+          blockedProblem: ingestText("missingStackIdProblem"),
         })}
         onClose={onClose}
       />,
@@ -1027,19 +1092,19 @@ describe("IngestJobsPanel", () => {
     expect(alerts[0]).toContain("?stackId=<stack-id>");
     // And it no longer sends anyone to a link that names a user (S3).
     expect(alerts[0]).not.toContain("?user=");
-    expect(screen.getByText(UNRESOLVED_STACK_ID_NOTICE)).toBeDefined();
+    expect(screen.getByText(ingestText("unresolvedStackIdNotice"))).toBeDefined();
 
     // No Stack resolved means no form: there is nothing to submit into, so the panel
     // offers nothing that would send a request nobody named.
-    expect(screen.getByLabelText("Stack")).toBeDefined();
-    expect(screen.queryByLabelText("Choose a document")).toBeNull();
-    expect(screen.queryByLabelText("Source")).toBeNull();
-    expect(screen.queryByText("Start ingest")).toBeNull();
-    expect(screen.queryByText("No documents uploaded yet.")).toBeNull();
-    expect(screen.queryByText("Recent")).toBeNull();
+    expect(screen.getByLabelText(ingestText("stackControl"))).toBeDefined();
+    expect(screen.queryByLabelText(ingestText("chooseDocument"))).toBeNull();
+    expect(screen.queryByLabelText(ingestText("sourceLabel"))).toBeNull();
+    expect(screen.queryByText(ingestText("startIngest"))).toBeNull();
+    expect(screen.queryByText(ingestText("noDocuments"))).toBeNull();
+    expect(screen.queryByText(ingestText("recentHeading"))).toBeNull();
 
     // Blocked is not a dead end: the chat still works without a tenant.
-    fireEvent.click(screen.getByText("Back to chat"));
+    fireEvent.click(screen.getByText(ingestText("backToChat")));
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -1047,27 +1112,29 @@ describe("IngestJobsPanel", () => {
     render(<IngestJobsPanel ingest={fakeIngest()} onClose={() => {}} />);
 
     expect(screen.queryByRole("alert")).toBeNull();
-    const select = screen.getByLabelText("Stack") as HTMLSelectElement;
+    const select = screen.getByLabelText(ingestText("stackControl")) as HTMLSelectElement;
     expect(select.value).toBe("0f8b1e42-1111-2222-3333-444455556666");
-    expect(screen.getByLabelText("Source")).toBeDefined();
-    expect(screen.getByText("Start ingest")).toBeDefined();
-    expect(screen.getByText("No documents uploaded yet.")).toBeDefined();
+    expect(screen.getByLabelText(ingestText("sourceLabel"))).toBeDefined();
+    expect(screen.getByText(ingestText("startIngest"))).toBeDefined();
+    expect(screen.getByText(ingestText("noDocuments"))).toBeDefined();
   });
 
   it("says so when nothing has been uploaded", () => {
     render(<IngestJobsPanel ingest={fakeIngest()} onClose={() => {}} />);
-    expect(screen.getByText("No documents uploaded yet.")).toBeDefined();
+    expect(screen.getByText(ingestText("noDocuments"))).toBeDefined();
   });
 
   it("starts a job with the compile choice it was given", () => {
     const start = vi.fn(async () => {});
     render(<IngestJobsPanel ingest={fakeIngest({ start })} onClose={() => {}} />);
 
-    fireEvent.change(screen.getByLabelText("Source"), {
+    fireEvent.change(screen.getByLabelText(ingestText("sourceLabel")), {
       target: { value: "https://example.com/x" },
     });
-    fireEvent.click(screen.getByLabelText(/Compile after ingesting/)); // turn it off
-    fireEvent.click(screen.getByText("Start ingest"));
+    fireEvent.click(
+      screen.getByLabelText(new RegExp(ingestText("compileAfterIngesting"))),
+    ); // turn it off
+    fireEvent.click(screen.getByText(ingestText("startIngest")));
 
     expect(start).toHaveBeenCalledWith("https://example.com/x", {
       compile: false,
@@ -1078,7 +1145,7 @@ describe("IngestJobsPanel", () => {
   it("will not start a blank source", () => {
     const start = vi.fn(async () => {});
     render(<IngestJobsPanel ingest={fakeIngest({ start })} onClose={() => {}} />);
-    const button = screen.getByText("Start ingest") as HTMLButtonElement;
+    const button = screen.getByText(ingestText("startIngest")) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
 
@@ -1096,7 +1163,14 @@ describe("IngestJobsPanel", () => {
         onClose={() => {}}
       />,
     );
-    expect(screen.getByText(/Source saved · compiling · finalizing/)).toBeDefined();
+    expect(
+      screen.getByText(
+        ingestText("describeCompiling")(
+          ingestText("describeSourceSaved"),
+          ingestText("stageFinalize"),
+        ),
+      ),
+    ).toBeDefined();
   });
 
   it("marks a job that is still moving as live, and a settled one as not", () => {
@@ -1115,7 +1189,7 @@ describe("IngestJobsPanel", () => {
         onClose={() => {}}
       />,
     );
-    expect(screen.getAllByText("live")).toHaveLength(1);
+    expect(screen.getAllByText(ingestText("live"))).toHaveLength(1);
   });
 
   it("follows a job when its row is clicked", () => {
@@ -1123,7 +1197,9 @@ describe("IngestJobsPanel", () => {
     render(
       <IngestJobsPanel ingest={fakeIngest({ jobs: [job()], follow })} onClose={() => {}} />,
     );
-    fireEvent.click(screen.getByText(/Ingesting ·/));
+    fireEvent.click(
+      screen.getByText(ingestText("describeIngesting")(ingestText("stageCommitting"))),
+    );
     expect(follow).toHaveBeenCalledWith("ing_01J8Z4Q7X3");
   });
 
@@ -1132,14 +1208,14 @@ describe("IngestJobsPanel", () => {
     render(
       <IngestJobsPanel
         ingest={fakeIngest({
-          pollNotice: { kind: "unavailable", message: "This host does not track ingest jobs." },
+          pollNotice: { kind: "unavailable", message: ingestText("noticeNotTracking") },
           clearPollNotice,
         })}
         onClose={() => {}}
       />,
     );
-    expect(screen.getByRole("alert").textContent).toContain("does not track ingest jobs");
-    fireEvent.click(screen.getByText("Dismiss"));
+    expect(screen.getByRole("alert").textContent).toContain(ingestText("noticeNotTracking"));
+    fireEvent.click(screen.getByText(ingestText("dismiss")));
     expect(clearPollNotice).toHaveBeenCalled();
   });
 });
@@ -1407,7 +1483,7 @@ describe("IngestJobsPanel: the Stack the ingest uses", () => {
 
     // Preselected from the link, before the list even answers: the panel is usable
     // with what the link already says.
-    const select = screen.getByLabelText("Stack") as HTMLSelectElement;
+    const select = screen.getByLabelText(ingestText("stackControl")) as HTMLSelectElement;
     expect(select.value).toBe("A");
 
     await waitFor(() => expect(screen.getByRole("option", { name: "C" })).toBeDefined());
@@ -1415,10 +1491,10 @@ describe("IngestJobsPanel: the Stack the ingest uses", () => {
     fireEvent.change(select, { target: { value: "C" } });
     expect(select.value).toBe("C");
 
-    fireEvent.change(screen.getByLabelText("Source"), {
+    fireEvent.change(screen.getByLabelText(ingestText("sourceLabel")), {
       target: { value: "https://example.com/a" },
     });
-    fireEvent.click(screen.getByText("Start ingest"));
+    fireEvent.click(screen.getByText(ingestText("startIngest")));
 
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]!.body).toEqual({
@@ -1440,17 +1516,17 @@ describe("IngestJobsPanel: the Stack the ingest uses", () => {
 
     render(<StackPanel client={client} stackId={null} />);
 
-    const select = screen.getByLabelText("Stack") as HTMLSelectElement;
+    const select = screen.getByLabelText(ingestText("stackControl")) as HTMLSelectElement;
     expect(select.value).toBe("");
     await waitFor(() => expect(screen.getByRole("option", { name: "C" })).toBeDefined());
     fireEvent.change(select, { target: { value: "C" } });
 
     // Choosing a Stack is what makes the write surface available: the panel stays
     // visible and explains itself, it does not stay inert.
-    fireEvent.change(screen.getByLabelText("Source"), {
+    fireEvent.change(screen.getByLabelText(ingestText("sourceLabel")), {
       target: { value: "https://example.com/a" },
     });
-    fireEvent.click(screen.getByText("Start ingest"));
+    fireEvent.click(screen.getByText(ingestText("startIngest")));
 
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]!.body).toEqual({
@@ -1473,10 +1549,10 @@ describe("IngestJobsPanel: the Stack the ingest uses", () => {
     render(<StackPanel client={client} stackId="A" />);
     await waitFor(() => expect(screen.getByRole("option", { name: "C" })).toBeDefined());
 
-    fireEvent.change(screen.getByLabelText("Source"), {
+    fireEvent.change(screen.getByLabelText(ingestText("sourceLabel")), {
       target: { value: "https://example.com/a" },
     });
-    fireEvent.click(screen.getByText("Start ingest"));
+    fireEvent.click(screen.getByText(ingestText("startIngest")));
 
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]!.body).toEqual({
@@ -1495,15 +1571,17 @@ describe("IngestJobsPanel: the Stack the ingest uses", () => {
 
     render(<StackPanel client={client} stackId={null} />);
 
-    await waitFor(() => expect(screen.getByLabelText("Stack")).toBeDefined());
+    await waitFor(() =>
+      expect(screen.getByLabelText(ingestText("stackControl"))).toBeDefined(),
+    );
 
     // The exact copy, not a second sentence invented here: no Stack chosen and none
     // in the link is the S4 case, and the panel says it rather than pretending.
-    expect(screen.getByText(UNRESOLVED_STACK_ID_NOTICE)).toBeDefined();
+    expect(screen.getByText(ingestText("unresolvedStackIdNotice"))).toBeDefined();
 
     // Nothing to submit into, so nothing was submitted: the surface is not a dead
     // end, it is honest about the missing tenant.
-    expect(screen.queryByText("Start ingest")).toBeNull();
+    expect(screen.queryByText(ingestText("startIngest"))).toBeNull();
     expect(posts()).toEqual([]);
   });
 
@@ -1519,10 +1597,10 @@ describe("IngestJobsPanel: the Stack the ingest uses", () => {
     // A list of choices that could not be read is not an ingest that cannot run: the
     // link's Stack still names the right tenant, so it must remain the selected and
     // available value instead of the control going blank.
-    const select = screen.getByLabelText("Stack") as HTMLSelectElement;
+    const select = screen.getByLabelText(ingestText("stackControl")) as HTMLSelectElement;
     expect(select.value).toBe("A");
     expect(screen.getByRole("option", { name: "A" })).toBeDefined();
-    expect(screen.getByLabelText("Source")).toBeDefined();
+    expect(screen.getByLabelText(ingestText("sourceLabel"))).toBeDefined();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
@@ -1554,8 +1632,8 @@ describe("IngestJobsPanel: delete and retry", () => {
       />,
     );
 
-    const del = screen.getByRole("button", { name: new RegExp(`Delete job ${active.id}`) });
-    const retry = screen.getByRole("button", { name: new RegExp(`Retry job ${active.id}`) });
+    const del = screen.getByRole("button", { name: deleteJobName(active.id) });
+    const retry = screen.getByRole("button", { name: retryJobName(active.id) });
 
     fireEvent.click(del);
     fireEvent.click(retry);
@@ -1575,8 +1653,8 @@ describe("IngestJobsPanel: delete and retry", () => {
       />,
     );
 
-    const del = screen.getByRole("button", { name: new RegExp(`Delete job ${active.id}`) }) as HTMLButtonElement;
-    const retry = screen.getByRole("button", { name: new RegExp(`Retry job ${active.id}`) }) as HTMLButtonElement;
+    const del = screen.getByRole("button", { name: deleteJobName(active.id) }) as HTMLButtonElement;
+    const retry = screen.getByRole("button", { name: retryJobName(active.id) }) as HTMLButtonElement;
     expect(del.disabled).toBe(false);
     expect(retry.disabled).toBe(false);
   });
@@ -1592,10 +1670,10 @@ describe("IngestJobsPanel: delete and retry", () => {
 
     // While the delete is out, one click cannot become two, and the label says which
     // request is running rather than leaving a dead-looking button.
-    const deleting = screen.getByRole("button", { name: new RegExp(`Delete job ${active.id}`) }) as HTMLButtonElement;
-    const retryWhileDeleting = screen.getByRole("button", { name: new RegExp(`Retry job ${active.id}`) }) as HTMLButtonElement;
+    const deleting = screen.getByRole("button", { name: deleteJobName(active.id) }) as HTMLButtonElement;
+    const retryWhileDeleting = screen.getByRole("button", { name: retryJobName(active.id) }) as HTMLButtonElement;
     expect(deleting.disabled).toBe(true);
-    expect(deleting.textContent).toBe("Deleting…");
+    expect(deleting.textContent).toBe(ingestText("deleting"));
     expect(retryWhileDeleting.disabled).toBe(true);
 
     rerender(
@@ -1604,10 +1682,10 @@ describe("IngestJobsPanel: delete and retry", () => {
         onClose={() => {}}
       />,
     );
-    const retrying = screen.getByRole("button", { name: new RegExp(`Retry job ${active.id}`) }) as HTMLButtonElement;
-    const delWhileRetrying = screen.getByRole("button", { name: new RegExp(`Delete job ${active.id}`) }) as HTMLButtonElement;
+    const retrying = screen.getByRole("button", { name: retryJobName(active.id) }) as HTMLButtonElement;
+    const delWhileRetrying = screen.getByRole("button", { name: deleteJobName(active.id) }) as HTMLButtonElement;
     expect(retrying.disabled).toBe(true);
-    expect(retrying.textContent).toBe("Retrying…");
+    expect(retrying.textContent).toBe(ingestText("retrying"));
     expect(delWhileRetrying.disabled).toBe(true);
   });
 
@@ -1620,7 +1698,7 @@ describe("IngestJobsPanel: delete and retry", () => {
           stackId: null,
           resolvedStackId: null,
           stackIds: [],
-          blockedProblem: MISSING_STACK_ID_PROBLEM,
+          blockedProblem: ingestText("missingStackIdProblem"),
           jobs: [job()],
           activeJob: job(),
           activeId: job().id,
@@ -1629,8 +1707,8 @@ describe("IngestJobsPanel: delete and retry", () => {
       />,
     );
 
-    expect(screen.queryByRole("button", { name: /Delete job/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Retry job/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: anyDeleteJobName() })).toBeNull();
+    expect(screen.queryByRole("button", { name: anyRetryJobName() })).toBeNull();
   });
 
   it("never offers a cancel, because the upstream service has none", () => {
@@ -1674,14 +1752,14 @@ describe("IngestJobsPanel: the ingested mark and the two states that are not it"
 
     const mark = container.querySelector('[data-ingest-state="current"]');
     expect(mark).not.toBeNull();
-    expect(mark?.textContent).toBe("\u2713");
+    expect(mark?.textContent).toBe(ingestText("documentIngestedMark"));
     // The tooltip says WHAT was verified, because "current" alone is a claim the user
     // cannot check from here.
-    expect(mark?.getAttribute("title")).toMatch(/the wiki holds these exact bytes in this Stack/i);
+    expect(mark?.getAttribute("title")).toBe(ingestText("documentIngestedTitle"));
     // And the row's removal control is the retraction-backed one, named for what it does:
     // the "cannot ask for a retraction yet" hint is gone because it is no longer true.
     const row = mark?.closest("li");
-    expect(row?.textContent).toContain("Remove from wiki");
+    expect(row?.textContent).toContain(ingestText("removeFromWiki"));
     expect(row?.textContent).not.toMatch(/cannot ask for yet/i);
   });
 
@@ -1697,10 +1775,10 @@ describe("IngestJobsPanel: the ingested mark and the two states that are not it"
 
     // A verified "no" is not a marker: the row simply carries nothing.
     expect(container.querySelector("[data-ingest-state]")).toBeNull();
-    expect(screen.queryByText("\u2713")).toBeNull();
+    expect(screen.queryByText(ingestText("documentIngestedMark"))).toBeNull();
     // And it is not the unknown state either — those two are different answers.
     expect(container.querySelector('[data-ingest-state="unknown"]')).toBeNull();
-    expect(screen.queryByText("no data")).toBeNull();
+    expect(screen.queryByText(ingestText("documentNoDataMark"))).toBeNull();
   });
 
   it("says 'no data' when the wiki could not be read, never 'not ingested'", () => {
@@ -1718,12 +1796,12 @@ describe("IngestJobsPanel: the ingested mark and the two states that are not it"
 
     const mark = container.querySelector('[data-ingest-state="unknown"]');
     expect(mark).not.toBeNull();
-    expect(mark?.textContent).toBe("no data");
+    expect(mark?.textContent).toBe(ingestText("documentNoDataMark"));
     // Visually distinct AND explained: the tooltip names the cause, the wiki read.
-    expect(mark?.getAttribute("title")).toMatch(/could not be read/i);
+    expect(mark?.getAttribute("title")).toBe(ingestText("documentNoDataTitle"));
     // Not a check, and distinguishable from the bare "not ingested" row asserted above:
     // one states missing data, the other states nothing at all.
-    expect(screen.queryByText("\u2713")).toBeNull();
+    expect(screen.queryByText(ingestText("documentIngestedMark"))).toBeNull();
     expect(screen.queryByText("not ingested")).toBeNull();
   });
 
@@ -1785,9 +1863,9 @@ describe("IngestJobsPanel: the ingested mark and the two states that are not it"
       Array.from(container.querySelectorAll("li")).find((li) => li.textContent?.includes(filename));
 
     const current = rowOf("vigente.pdf")?.querySelector('[data-ingest-state="current"]');
-    expect(current?.textContent).toBe("\u2713");
+    expect(current?.textContent).toBe(ingestText("documentIngestedMark"));
     const unknown = rowOf("sin-datos.pdf")?.querySelector('[data-ingest-state="unknown"]');
-    expect(unknown?.textContent).toBe("no data");
+    expect(unknown?.textContent).toBe(ingestText("documentNoDataMark"));
     expect(rowOf("no-ingestado.pdf")?.querySelector("[data-ingest-state]")).toBeNull();
 
     // The mark costs no request: the panel still reads the listing ONCE.
@@ -1875,7 +1953,8 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
   }
 
   /** The one control this block is about, addressed the way assistive tech names it. */
-  const removeButton = () => screen.findByRole("button", { name: "Delete contrato.pdf" });
+  const removeButton = () =>
+    screen.findByRole("button", { name: ingestText("deleteDocumentLabel")("contrato.pdf") });
 
   const retractions = (seen: Wire[]) =>
     seen.filter((wire) => wire.method === "POST" && wire.url === RETRACT_PATH);
@@ -1939,13 +2018,13 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
 
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(SAID));
     // The document fact, never the concurrency lock's sentence.
-    expect(screen.getByRole("alert").textContent).not.toContain("Another ingest is running");
+    expect(screen.getByRole("alert").textContent).not.toContain(ingestText("noticeAlreadyRunning"));
 
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(retractions(seen)).toHaveLength(1);
     // A refusal removed nothing: the row is still listed.
     expect(screen.getByText("contrato.pdf")).toBeDefined();
-    expect(screen.queryByText("No documents uploaded yet.")).toBeNull();
+    expect(screen.queryByText(ingestText("noDocuments"))).toBeNull();
   });
 
   it("shows 'there is nothing to retract' verbatim, keeps the row and does not retry", async () => {
@@ -1963,7 +2042,7 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
     fireEvent.click(await removeButton());
 
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(SAID));
-    expect(screen.getByRole("alert").textContent).not.toContain("Another ingest is running");
+    expect(screen.getByRole("alert").textContent).not.toContain(ingestText("noticeAlreadyRunning"));
 
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(retractions(seen)).toHaveLength(1);
@@ -1989,7 +2068,7 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
 
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(SAID));
     expect(screen.getByRole("alert").textContent).toContain("SOURCE_RETRACTION_ENABLED");
-    expect(screen.getByRole("alert").textContent).not.toContain("does not track jobs");
+    expect(screen.getByRole("alert").textContent).not.toContain(ingestText("noticeNotTracking"));
 
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(retractions(seen)).toHaveLength(1);
@@ -2003,17 +2082,25 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
     fireEvent.click(await removeButton());
 
     await waitFor(() =>
-      expect((screen.getByRole("button", { name: "Delete contrato.pdf" }) as HTMLButtonElement).disabled).toBe(
+      expect(
+      (screen.getByRole("button", { name: ingestText("deleteDocumentLabel")("contrato.pdf") }) as HTMLButtonElement).disabled,
+    ).toBe(
         true,
       ),
     );
     // The visible words name the request that is out, like the job controls' do.
-    expect(screen.getByRole("button", { name: "Delete contrato.pdf" }).textContent).toBe("Removing…");
-    fireEvent.click(screen.getByRole("button", { name: "Delete contrato.pdf" }));
+    expect(
+      screen.getByRole("button", { name: ingestText("deleteDocumentLabel")("contrato.pdf") }).textContent,
+    ).toBe(ingestText("removing"));
+    fireEvent.click(
+      screen.getByRole("button", { name: ingestText("deleteDocumentLabel")("contrato.pdf") }),
+    );
 
     release(jsonResponse({ jobId: "job_retract_9" }, 202));
     await waitFor(() =>
-      expect((screen.getByRole("button", { name: "Delete contrato.pdf" }) as HTMLButtonElement).disabled).toBe(
+      expect(
+      (screen.getByRole("button", { name: ingestText("deleteDocumentLabel")("contrato.pdf") }) as HTMLButtonElement).disabled,
+    ).toBe(
         false,
       ),
     );
@@ -2035,8 +2122,10 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
     render(<StackPanel client={client} stackId="A" />);
     const button = await removeButton();
 
-    expect(button.getAttribute("aria-label")).toBe("Delete contrato.pdf");
-    expect(button.textContent).toBe("Remove from wiki");
+    expect(button.getAttribute("aria-label")).toBe(
+      ingestText("deleteDocumentLabel")("contrato.pdf"),
+    );
+    expect(button.textContent).toBe(ingestText("removeFromWiki"));
   });
 
   it("carries no legacy identity header on the retraction or on the reads beside it", async () => {
@@ -2084,8 +2173,8 @@ describe("IngestJobsPanel: operator controls end to end", () => {
   }
 
   async function openTheJob() {
-    fireEvent.click(await screen.findByText(/Source saved/));
-    return screen.findByRole("button", { name: /Delete job/ });
+    fireEvent.click(await screen.findByText(new RegExp(ingestText("describeSourceSaved"))));
+    return screen.findByRole("button", { name: anyDeleteJobName() });
   }
 
   it("renders the host's own 409 refusal verbatim, and sends the delete once", async () => {
@@ -2115,7 +2204,7 @@ describe("IngestJobsPanel: operator controls end to end", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(seen.filter((wire) => wire.method === "DELETE")).toHaveLength(1);
     // And the job is still on screen: a refused delete changed nothing.
-    expect(screen.getByRole("button", { name: /Delete job job_1/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: deleteJobName("job_1") })).toBeDefined();
   });
 
   it("deleting the followed job leaves no spinner and no stale detail", async () => {
@@ -2125,16 +2214,20 @@ describe("IngestJobsPanel: operator controls end to end", () => {
     const del = await openTheJob();
 
     // A live job paints the following spinner; the delete has to take it away with it.
-    await waitFor(() => expect(screen.getByText("Updating automatically…")).toBeDefined());
+    await waitFor(() =>
+      expect(screen.getByText(ingestText("updatingAutomatically"))).toBeDefined(),
+    );
 
     fireEvent.click(del);
 
     await waitFor(() =>
-      expect(screen.getByText(/Start an ingest, or pick a job from the list to follow it/)).toBeDefined(),
+      expect(screen.getByText(ingestText("emptyDetail"))).toBeDefined(),
     );
-    expect(screen.queryByText("Updating automatically…")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Delete job/ })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Ingest job job_1" })).toBeNull();
+    expect(screen.queryByText(ingestText("updatingAutomatically"))).toBeNull();
+    expect(screen.queryByRole("button", { name: anyDeleteJobName() })).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: ingestText("jobSectionLabel")("job_1") }),
+    ).toBeNull();
 
     // The request carried the link's Stack in the query, like every other ingest call.
     const deletes = seen.filter((wire) => wire.method === "DELETE");
@@ -2152,7 +2245,7 @@ describe("IngestJobsPanel: operator controls end to end", () => {
 
     render(<StackPanel client={client} stackId="A" />);
     await openTheJob();
-    const retry = screen.getByRole("button", { name: /Retry job/ });
+    const retry = screen.getByRole("button", { name: anyRetryJobName() });
     fireEvent.click(retry);
 
     // The NEW job is the one watched: it is the one that will make progress.

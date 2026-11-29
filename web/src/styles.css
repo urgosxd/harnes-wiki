@@ -1120,6 +1120,62 @@ body {
   color: var(--text-dim);
 }
 
+/*
+ * ---------- Lint: one colour per threat tier ----------
+ *
+ * Placed here because a tier row lives inside a `.dimension` box, and that box's background is
+ * `--bg` - so the palette below is measured against `--bg`, not against the page.
+ *
+ * WHY TWO PALETTES AND NOT ONE COLOUR PER TIER. A single colour cannot clear WCAG AA (4.5:1) on
+ * both #0f1115 and #ffffff: AA against white caps a colour's relative luminance at ~0.176, and AA
+ * against #0f1115 requires ~0.200, so no colour satisfies both. Light mode is therefore a real
+ * palette and not an inversion, exactly as the theme variables at the top of this file are.
+ *
+ * MEASURED CONTRAST (relative luminance, WCAG 2.x formula):
+ *
+ *   dark  --bg #0f1115   HIGH #ff8a80  8.28:1 | MEDIUM #e0b341  9.62:1 | LOW #8ab4f8  8.97:1
+ *   light --bg #ffffff   HIGH #b3261e  6.54:1 | MEDIUM #7a5b00  6.32:1 | LOW #1a56b8  6.85:1
+ *
+ * Every one clears AA with room to spare, and each is a distinct hue (red / amber / blue) so the
+ * three tiers are told apart on a greyscale print as shapes of word, and by colour as well.
+ * COLOUR IS NEVER THE ONLY CHANNEL: the row always renders the tier's own word and its count, so a
+ * reader who cannot see the colour loses nothing.
+ *
+ * THE ZERO HAS NO HOOK. Severity is keyed on `data-threat`, and a measured zero is emitted WITHOUT
+ * that attribute (it carries `data-threat-zero` and `data-threat-count="0"` instead), so it keeps
+ * the inherited `--text-dim` and can never wear a severity colour. That is why there is no
+ * `[data-threat-zero]` rule here to override: a rule would leave the hook in the markup.
+ *
+ * ORDER IS NOT CSS. The rows arrive HIGH, MEDIUM, LOW from `THREAT_ORDER` in `IngestJobView.tsx`;
+ * nothing here reorders them, and no `order:`/`column-reverse` may be added, because the DOM order
+ * is the guarantee - not the paint.
+ */
+:root {
+  --threat-high: #ff8a80;
+  --threat-medium: #e0b341;
+  --threat-low: #8ab4f8;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --threat-high: #b3261e;
+    --threat-medium: #7a5b00;
+    --threat-low: #1a56b8;
+  }
+}
+
+.lint-tier[data-threat="HIGH"] {
+  color: var(--threat-high);
+}
+
+.lint-tier[data-threat="MEDIUM"] {
+  color: var(--threat-medium);
+}
+
+.lint-tier[data-threat="LOW"] {
+  color: var(--threat-low);
+}
+
 .progress {
   display: flex;
   flex-direction: column;

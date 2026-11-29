@@ -1,10 +1,18 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import type { ListedDocument } from "../lib/api.ts";
 import { describeJob, isJobSettled } from "../lib/ingest.ts";
-import { UNRESOLVED_STACK_ID_NOTICE, type UseIngestResult } from "../lib/use-ingest.ts";
+import { ingestText } from "../lib/ingest-texts.ts";
+import type { UseIngestResult } from "../lib/use-ingest.ts";
 import { IngestJobView } from "./IngestJobView.tsx";
 
-/** Byte counts a person can read at a glance. */
+/**
+ * Byte counts a person can read at a glance.
+ *
+ * `B`, `KB` and `MB` are SI unit SYMBOLS, not prose: they are the same in every locale this
+ * build will ever ship, and translating them would make a size wrong rather than foreign.
+ * That is why they are the one piece of rendered text on this panel that does not come from
+ * the texts module.
+ */
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024) } KB`;
@@ -28,7 +36,8 @@ function formatBytes(bytes: number): string {
  * `contentHash: null` wins over everything: without a content identity nothing about
  * these bytes was compared, so the row stays bare and no error is invented from a null.
  * The `title` is part of the contract, not decoration — it is the only place the reason
- * for an unknown state is stated.
+ * for an unknown state is stated. Both sentences are the texts module's; this function
+ * only decides WHICH of the three answers applies.
  */
 type DocumentMark = { state: "current" | "unknown"; label: string; title: string } | null;
 
@@ -39,17 +48,15 @@ function documentMark(document: ListedDocument): DocumentMark {
   if (ingest.known === false) {
     return {
       state: "unknown",
-      label: "no data",
-      title:
-        "No data: the wiki could not be read, so whether this document is ingested in " +
-        "this Stack is unknown. That is not the same as not ingested.",
+      label: ingestText("documentNoDataMark"),
+      title: ingestText("documentNoDataTitle"),
     };
   }
   if (ingest.current === true) {
     return {
       state: "current",
-      label: "✓",
-      title: "Ingested: the wiki holds these exact bytes in this Stack right now.",
+      label: ingestText("documentIngestedMark"),
+      title: ingestText("documentIngestedTitle"),
     };
   }
   return null;
@@ -124,14 +131,14 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   */
   const stackField = (
     <label className="jobs-panel__field">
-      <span className="jobs-panel__label">Stack</span>
+      <span className="jobs-panel__label">{ingestText("stackControl")}</span>
       <select
         className="jobs-panel__input"
         value={stackId ?? ""}
         onChange={(event) => ingest.chooseStackId(event.target.value)}
-        aria-label="Stack"
+        aria-label={ingestText("stackControl")}
       >
-        {stackId === null && <option value="">Choose a Stack…</option>}
+        {stackId === null && <option value="">{ingestText("chooseStack")}</option>}
         {ingest.stackIds.map((id) => (
           <option key={id} value={id}>
             {id}
@@ -144,13 +151,13 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   const form = (
     <form className="jobs-panel__form" onSubmit={submit}>
       <label className="jobs-panel__field">
-        <span className="jobs-panel__label">Source</span>
+        <span className="jobs-panel__label">{ingestText("sourceLabel")}</span>
         <input
           className="jobs-panel__input"
           value={source}
           onChange={(event) => setSource(event.target.value)}
-          placeholder="https://example.com/article  or  a path on the source host"
-          aria-label="Source"
+          placeholder={ingestText("sourcePlaceholder")}
+          aria-label={ingestText("sourceLabel")}
         />
       </label>
       {stackField}
@@ -160,23 +167,23 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
           checked={compile}
           onChange={(event) => setCompile(event.target.checked)}
         />
-        <span>Compile after ingesting</span>
+        <span>{ingestText("compileAfterIngesting")}</span>
       </label>
       <button
         type="submit"
         className="button button--primary"
         disabled={ingest.starting || source.trim().length === 0}
       >
-        {ingest.starting ? "Starting…" : "Start ingest"}
+        {ingest.starting ? ingestText("starting") : ingestText("startIngest")}
       </button>
     </form>
   );
 
   const header = (
     <header className="jobs-panel__header">
-      <h2 className="jobs-panel__title">Ingest jobs</h2>
+      <h2 className="jobs-panel__title">{ingestText("panelTitle")}</h2>
       <button type="button" className="button button--small" onClick={onClose}>
-        Back to chat
+        {ingestText("backToChat")}
       </button>
     </header>
   );
@@ -192,8 +199,8 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
     return (
       <main className="jobs-panel">
         {header}
-        <section aria-label="Stack required">
-          <h3 className="jobs-panel__subtitle">This link has no Stack</h3>
+        <section aria-label={ingestText("stackRequiredLabel")}>
+          <h3 className="jobs-panel__subtitle">{ingestText("noStackHeading")}</h3>
           {/* The one ANNOUNCED notice: the read block, which names the link. */}
           <p className="jobs-panel__notice jobs-panel__notice--warn" role="alert">
             {ingest.blockedProblem}
@@ -201,12 +208,12 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
           {stackField}
           {/*
             The write block, stated but not announced: it describes the state the control
-            above is in, not an event that just happened. Same S4 copy the hook reports,
-            reused here rather than rewritten.
+            above is in, not an event that just happened. Same S4 copy the hook reports —
+            the same KEY, so the two cannot drift — reused here rather than rewritten.
           */}
           {stackId === null && (
             <p className="jobs-panel__notice jobs-panel__notice--warn">
-              {UNRESOLVED_STACK_ID_NOTICE}
+              {ingestText("unresolvedStackIdNotice")}
             </p>
           )}
           {stackId !== null && form}
@@ -225,20 +232,19 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         without being uploaded twice, and a file can be stored before anyone decides
         whether it belongs in the wiki.
       */}
-      <section className="jobs-panel__upload" aria-label="Upload a document">
+      <section className="jobs-panel__upload" aria-label={ingestText("uploadSectionLabel")}>
         <label className="jobs-panel__filebutton">
           <input
             type="file"
             onChange={pick}
             disabled={ingest.uploading}
-            aria-label="Choose a document"
+            aria-label={ingestText("chooseDocument")}
           />
-          <span className="button">{ingest.uploading ? "Uploading…" : "Choose a document"}</span>
+          <span className="button">
+            {ingest.uploading ? ingestText("uploading") : ingestText("chooseDocument")}
+          </span>
         </label>
-        <p className="jobs-panel__hint">
-          The file is stored here and then handed to the ingest service by URL. Its
-          extension decides how it is parsed, so keep it.
-        </p>
+        <p className="jobs-panel__hint">{ingestText("uploadHint")}</p>
       </section>
 
       {ingest.documentsNotice && (
@@ -247,10 +253,10 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         </p>
       )}
 
-      <section className="jobs-panel__documents" aria-label="Uploaded documents">
-        <h3 className="jobs-panel__subtitle">Uploaded</h3>
+      <section className="jobs-panel__documents" aria-label={ingestText("documentsSectionLabel")}>
+        <h3 className="jobs-panel__subtitle">{ingestText("uploadedHeading")}</h3>
         {ingest.documents.length === 0 ? (
-          <p className="jobs-panel__empty">No documents uploaded yet.</p>
+          <p className="jobs-panel__empty">{ingestText("noDocuments")}</p>
         ) : (
           <ul className="document-list">
             {ingest.documents.map((document) => {
@@ -284,7 +290,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       })
                     }
                   >
-                    Ingest
+                    {ingestText("ingestDocument")}
                   </button>
                   {/*
                     REMOVAL IS A RETRACTION, and the label says so: the file stays here
@@ -299,11 +305,13 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                   <button
                     type="button"
                     className="button button--small"
-                    aria-label={`Delete ${document.filename}`}
+                    aria-label={ingestText("deleteDocumentLabel")(document.filename)}
                     disabled={ingest.retractingIds.has(document.id)}
                     onClick={() => void ingest.retractDocument(document.id)}
                   >
-                    {ingest.retractingIds.has(document.id) ? "Removing…" : "Remove from wiki"}
+                    {ingest.retractingIds.has(document.id)
+                      ? ingestText("removing")
+                      : ingestText("removeFromWiki")}
                   </button>
                 </li>
               );
@@ -319,11 +327,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         container, so a file that only exists here is not a valid source. Said once,
         in place, instead of being discovered as a confusing 404.
       */}
-      <p className="jobs-panel__hint">
-        For a reference instead of an upload: a URL is fetched by the ingest service,
-        and a path is resolved on the machine that runs it, not inside this
-        application.
-      </p>
+      <p className="jobs-panel__hint">{ingestText("referenceHint")}</p>
 
       {ingest.listNotice && (
         <p className="jobs-panel__notice jobs-panel__notice--warn" role="status">
@@ -339,28 +343,28 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
             className="button button--small"
             onClick={ingest.clearPollNotice}
           >
-            Dismiss
+            {ingestText("dismiss")}
           </button>
         </div>
       )}
 
       <div className="jobs-panel__body">
-        <section className="jobs-panel__list" aria-label="Recent jobs">
+        <section className="jobs-panel__list" aria-label={ingestText("recentJobsLabel")}>
           <h3 className="jobs-panel__subtitle">
-            Recent
+            {ingestText("recentHeading")}
             <button
               type="button"
               className="button button--small"
               onClick={() => void ingest.refreshList()}
             >
-              Refresh
+              {ingestText("refresh")}
             </button>
           </h3>
 
           {ingest.loadingList ? (
-            <p className="jobs-panel__empty">Loading…</p>
+            <p className="jobs-panel__empty">{ingestText("loading")}</p>
           ) : ingest.jobs.length === 0 ? (
-            <p className="jobs-panel__empty">No jobs yet.</p>
+            <p className="jobs-panel__empty">{ingestText("noJobs")}</p>
           ) : (
             <ul className="job-list">
               {ingest.jobs.map((job) => (
@@ -376,7 +380,9 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       <code>{job.id}</code>
                       {/* A closed job is a fact about the poll, not a status of
                           the job, so it is a separate word. */}
-                      {!isJobSettled(job) && <span className="job-list__live">live</span>}
+                      {!isJobSettled(job) && (
+                        <span className="job-list__live">{ingestText("live")}</span>
+                      )}
                     </span>
                   </button>
                 </li>
@@ -385,7 +391,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
           )}
         </section>
 
-        <section className="jobs-panel__detail" aria-label="Job detail">
+        <section className="jobs-panel__detail" aria-label={ingestText("jobDetailLabel")}>
           {active ? (
             <>
               {/*
@@ -407,37 +413,37 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                 <button
                   type="button"
                   className="button button--small"
-                  aria-label={`Delete job ${active.id}`}
+                  aria-label={ingestText("deleteJobLabel")(active.id)}
                   disabled={ingest.deletingIds.has(active.id) || ingest.retryingIds.has(active.id)}
                   onClick={() => void ingest.deleteJob(active.id)}
                 >
-                  {ingest.deletingIds.has(active.id) ? "Deleting…" : "Delete"}
+                  {ingest.deletingIds.has(active.id)
+                    ? ingestText("deleting")
+                    : ingestText("delete")}
                 </button>
                 <button
                   type="button"
                   className="button button--small"
-                  aria-label={`Retry job ${active.id}`}
+                  aria-label={ingestText("retryJobLabel")(active.id)}
                   disabled={ingest.deletingIds.has(active.id) || ingest.retryingIds.has(active.id)}
                   onClick={() => void ingest.retryJob(active.id)}
                 >
-                  {ingest.retryingIds.has(active.id) ? "Retrying…" : "Retry"}
+                  {ingest.retryingIds.has(active.id)
+                    ? ingestText("retrying")
+                    : ingestText("retry")}
                 </button>
-                <span className="jobs-panel__hint">
-                  A job that is still working is refused, not stopped.
-                </span>
+                <span className="jobs-panel__hint">{ingestText("jobControlHint")}</span>
               </div>
               {ingest.following && (
                 <p className="jobs-panel__following" role="status">
                   <span className="spinner" aria-hidden="true" />
-                  Updating automatically…
+                  {ingestText("updatingAutomatically")}
                 </p>
               )}
               <IngestJobView job={active} />
             </>
           ) : (
-            <p className="jobs-panel__empty">
-              Start an ingest, or pick a job from the list to follow it.
-            </p>
+            <p className="jobs-panel__empty">{ingestText("emptyDetail")}</p>
           )}
         </section>
       </div>

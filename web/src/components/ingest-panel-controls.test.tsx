@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
 import type { IngestJob } from "../lib/ingest.ts";
+import { ingestText } from "../lib/ingest-texts.ts";
 import type { UseIngestResult } from "../lib/use-ingest.ts";
 
 /**
@@ -83,11 +84,11 @@ function panel(overrides: Partial<UseIngestResult> = {}) {
 }
 
 function deleteButton(): HTMLButtonElement {
-  return screen.getByLabelText("Delete job job_1") as HTMLButtonElement;
+  return screen.getByLabelText(ingestText("deleteJobLabel")("job_1")) as HTMLButtonElement;
 }
 
 function retryButton(): HTMLButtonElement {
-  return screen.getByLabelText("Retry job job_1") as HTMLButtonElement;
+  return screen.getByLabelText(ingestText("retryJobLabel")("job_1")) as HTMLButtonElement;
 }
 
 describe("IngestJobsPanel: the host decides whether a job may be deleted, not the panel", () => {
@@ -105,7 +106,7 @@ describe("IngestJobsPanel: the host decides whether a job may be deleted, not th
     // cannot mean a second delete, and the label says which request is running.
     panel({ deletingIds: new Set(["job_1"]) });
     expect(deleteButton().disabled).toBe(true);
-    expect(deleteButton().textContent).toBe("Deleting…");
+    expect(deleteButton().textContent).toBe(ingestText("deleting"));
     // The retry of the same id is refused locally for the same reason: one job, one
     // pending control.
     expect(retryButton().disabled).toBe(true);
@@ -117,8 +118,8 @@ describe("IngestJobsPanel: the host decides whether a job may be deleted, not th
     panel({ deletingIds: new Set(["job_9"]), retryingIds: new Set(["job_9"]) });
     expect(deleteButton().disabled).toBe(false);
     expect(retryButton().disabled).toBe(false);
-    expect(deleteButton().textContent).toBe("Delete");
-    expect(retryButton().textContent).toBe("Retry");
+    expect(deleteButton().textContent).toBe(ingestText("delete"));
+    expect(retryButton().textContent).toBe(ingestText("retry"));
   });
 });
 
@@ -141,15 +142,13 @@ describe("IngestJobsPanel: nothing on this surface promises to cancel, stop, abo
     // pass this by accident.
     expect(controls.length).toBeGreaterThan(5);
     for (const surface of surfaces) {
-      expect(surface).not.toMatch(/cancel|stop|abort|interrupt/i);
+      expect(surface).not.toMatch(/cancel|stop|deten|abort|interrump|parar/i);
     }
   });
 
   it("says that a working job is refused rather than stopped", () => {
     // S7 in words: the operator has to know the refusal is the outcome, not a stall.
     panel();
-    expect(
-      screen.getByText("A job that is still working is refused, not stopped."),
-    ).toBeDefined();
+    expect(screen.getByText(ingestText("jobControlHint"))).toBeDefined();
   });
 });

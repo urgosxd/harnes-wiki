@@ -25,6 +25,8 @@ import {
   type LintReconciliation,
   type Threat,
 } from "../lib/ingest.ts";
+import { ingestText } from "../lib/ingest-texts.ts";
+import { DimensionFindings } from "./dimension-findings.tsx";
 import { SpacedParts } from "./spaced-parts.tsx";
 
 export interface IngestJobViewProps {
@@ -103,7 +105,7 @@ export function IngestJobView({ job }: IngestJobViewProps) {
   const breakdown = breakdownOutcomes(job);
 
   return (
-    <section className="job" aria-label={`Ingest job ${job.id}`}>
+    <section className="job" aria-label={ingestText("jobSectionLabel")(job.id)}>
       <SpacedParts as="header" className="job__header">
         <code className="job__id">{job.id}</code>
         <span className="job__source" title={job.source}>
@@ -120,16 +122,16 @@ export function IngestJobView({ job }: IngestJobViewProps) {
         */}
         <section
           className="dimension"
-          aria-label="Ingest"
+          aria-label={ingestText("ingestTitle")}
           data-testid="dimension-ingest"
         >
           <SpacedParts as="h3" className="dimension__title">
-            Ingest
+            {ingestText("ingestTitle")}
             <StatusBadge status={job.ingest.status} settled={isIngestSettled(job.ingest)} />
           </SpacedParts>
           <StageRow stage={job.ingest.stage} status={job.ingest.status} />
           <StageStepper
-            label="Ingest stages"
+            label={ingestText("ingestStagesLabel")}
             stages={INGEST_STAGES}
             stage={job.ingest.stage}
             settled={isIngestSettled(job.ingest)}
@@ -146,11 +148,11 @@ export function IngestJobView({ job }: IngestJobViewProps) {
 
         <section
           className="dimension"
-          aria-label="Compile"
+          aria-label={ingestText("compileTitle")}
           data-testid="dimension-compile"
         >
           <SpacedParts as="h3" className="dimension__title">
-            Compile
+            {ingestText("compileTitle")}
             {/*
               `skipped` reads as success in the tone map, and usually it is. But a
               compile that never started because the ingest failed is not a success,
@@ -166,7 +168,7 @@ export function IngestJobView({ job }: IngestJobViewProps) {
           </SpacedParts>
           <StageRow stage={job.compile.stage} status={job.compile.status} />
           <StageStepper
-            label="Compile stages"
+            label={ingestText("compileStagesLabel")}
             stages={COMPILE_STAGES}
             stage={job.compile.stage}
             settled={isCompileSettled(job.compile)}
@@ -178,8 +180,7 @@ export function IngestJobView({ job }: IngestJobViewProps) {
           */}
           {blockedCompile ? (
             <p className="dimension__hint" data-testid="compile-blocked">
-              The compile never started: the ingest it depends on failed. Saving the
-              source again is what clears this, not waiting.
+              {ingestText("compileBlockedHint")}
             </p>
           ) : (
             <ProgressIndicator compile={job.compile} />
@@ -207,8 +208,8 @@ export function IngestJobView({ job }: IngestJobViewProps) {
           {compileRetryable(job) && (
             <p className="dimension__hint">
               {job.compile.status === "busy"
-                ? "The source is saved. Only the compile needs a retry."
-                : "The source is saved. Re-run the compile to finish the wiki."}
+                ? ingestText("compileRetryBusyHint")
+                : ingestText("compileRetryFailedHint")}
             </p>
           )}
         </section>
@@ -237,10 +238,10 @@ export function IngestJobView({ job }: IngestJobViewProps) {
         {breakdown.length > 0 && (
           <section
             className="compiler-dimensions"
-            aria-label="Compiler dimensions"
+            aria-label={ingestText("compilerDimensions")}
             style={{ gridColumn: "1 / -1" }}
           >
-            <h3 className="dimension__title">Compiler dimensions</h3>
+            <h3 className="dimension__title">{ingestText("compilerDimensions")}</h3>
             <div className="compiler-dimensions__cards">
               {/* The producer's order is the pipeline's order; the index is only there so
                   two dimensions that share a name cannot collide as keys. */}
@@ -282,13 +283,13 @@ function breakdownOutcomes(job: IngestJob): DimensionOutcomeRecord[] {
  * No value, no line: a timestamp the page invented is worse than a missing one, because a
  * reader cannot tell the difference later. The raw value is rendered as it arrived rather
  * than reformatted, so the line cannot disagree with the payload or change with the
- * reader's timezone.
+ * reader's timezone. The label is the texts module's; the value never is.
  */
 function FinishedAt({ endedAt }: { endedAt: string | undefined }) {
   if (typeof endedAt !== "string" || endedAt === "") return null;
   return (
     <p className="dimension__hint" data-testid="finished-at">
-      Closed <time dateTime={endedAt}>{endedAt}</time>
+      {ingestText("closedAtLabel")} <time dateTime={endedAt}>{endedAt}</time>
     </p>
   );
 }
@@ -350,14 +351,15 @@ function DimensionCard({ dimension }: { dimension: DimensionOutcomeRecord }) {
  *
  * Four different facts: `not-in-route` is a configuration answer, `disabled` is the service's,
  * `declined` is the caller's, and `not-attempted` is the pipeline admitting it never got there.
- * One shared "skipped" would erase the reason the operator needs in order to act, so the four are
- * never flattened into one sentence.
+ * One shared "skipped" would erase the reason the operator needs in order to act, so the four
+ * are never flattened into one sentence — and the four sentences live in the texts module, one
+ * key each, so no two can be collapsed by an edit here.
  */
 const SKIP_REASON_TEXT: Record<DimensionSkipReason, string> = {
-  "not-in-route": "This dimension does not take part in this ingest's flow.",
-  disabled: "The dimension is disabled in this deployment.",
-  declined: "The service chose not to run it.",
-  "not-attempted": "It was never reached.",
+  "not-in-route": ingestText("dimensionSkipNotInRoute"),
+  disabled: ingestText("dimensionSkipDisabled"),
+  declined: ingestText("dimensionSkipDeclined"),
+  "not-attempted": ingestText("dimensionSkipNotAttempted"),
 };
 
 /** The sentence for a reason this build knows, and the raw reason for one it does not. */
@@ -434,14 +436,14 @@ function StageRow({
   const finished = status === "succeeded";
   return (
     <SpacedParts as="p" className="dimension__stage">
-      <span className="dimension__stage-label">Stage</span>
+      <span className="dimension__stage-label">{ingestText("stageRowLabel")}</span>
       {/*
         Never blank: "waiting" is a statement, an empty row is a mystery. "no current
         stage" is the same kind of statement - the run is closed, so there is no stage it is
         in - and it is deliberately NOT a stage name.
       */}
       <span className="dimension__stage-value" data-testid="stage">
-        {finished ? "no current stage" : stageLabel(stage)}
+        {finished ? ingestText("noCurrentStage") : stageLabel(stage)}
       </span>
     </SpacedParts>
   );
@@ -464,13 +466,9 @@ function StageRow({
 function detailLine(detail: CompileDimensionState["detail"]): string | null {
   if (detail === undefined) return null;
   const parts: string[] = [];
-  if (detail.chunks !== undefined) {
-    parts.push(`${detail.chunks} ${detail.chunks === 1 ? "chunk" : "chunks"}`);
-  }
-  if (detail.requests !== undefined) {
-    parts.push(`${detail.requests} ${detail.requests === 1 ? "request" : "requests"}`);
-  }
-  return parts.length > 0 ? `Embedded ${parts.join(" in ")}` : null;
+  if (detail.chunks !== undefined) parts.push(ingestText("detailChunks")(detail.chunks));
+  if (detail.requests !== undefined) parts.push(ingestText("detailRequests")(detail.requests));
+  return parts.length > 0 ? ingestText("detailEmbedded")(parts) : null;
 }
 
 function ProgressIndicator({ compile }: { compile: CompileDimensionState }) {
@@ -497,7 +495,7 @@ function ProgressIndicator({ compile }: { compile: CompileDimensionState }) {
           <span className="progress__fill" />
         </div>
         <p className="progress__label">
-          Working — this stage does not report a total
+          {ingestText("workingIndeterminate")}
         </p>
       </div>
     );
@@ -528,9 +526,9 @@ function ProgressIndicator({ compile }: { compile: CompileDimensionState }) {
     return (
       <div className="progress" data-testid="compile-progress">
         <p className="progress__label" data-testid="progress-counted">
-          {completed} of {total}
+          {ingestText("progressCount")(completed, total)}
           <span className="progress__pending" aria-live="polite">
-            {completed >= total ? " — still working" : ""}
+            {completed >= total ? ingestText("stillWorking") : ""}
           </span>
         </p>
       </div>
@@ -550,13 +548,11 @@ function ProgressIndicator({ compile }: { compile: CompileDimensionState }) {
           aria-valuemin={0}
           aria-valuemax={total}
           aria-valuenow={completed}
-          aria-label="Compile progress"
+          aria-label={ingestText("compileProgressLabel")}
         >
           <span className="progress__fill" style={{ width: `${percent}%` }} />
         </div>
-        <p className="progress__label">
-          {completed} of {total}
-        </p>
+        <p className="progress__label">{ingestText("progressCount")(completed, total)}</p>
       </div>
     </div>
   );
@@ -597,7 +593,7 @@ function StageStepper({
     <div className="stage-stepper" data-testid="stage-stepper" role="group" aria-label={label}>
       {/* Absent means absent: the surface says the stage is not reported instead of picking one. */}
       {!reported && (
-        <p className="dimension__hint">The stage is not reported for this job.</p>
+        <p className="dimension__hint">{ingestText("stageNotReported")}</p>
       )}
       <div className="stage-stepper__steps">
         {/*
@@ -616,7 +612,7 @@ function StageStepper({
             <Fragment key={name}>
               {index > 0 && (
                 <span className="stage-stepper__separator" data-testid="stage-separator">
-                  {" · "}
+                  {ingestText("stageSeparator")}
                 </span>
               )}
               <span
@@ -666,48 +662,63 @@ function StageStepper({
 type LintView = JobLintPresence;
 
 /**
- * What this strip is a result OF, in the owner's exact words.
+ * What this strip is a result OF, read from the texts module.
  *
  * `job.lint` is one aggregate key on the job. Until the gate's own aggregation is known, a
- * heading that says only "Lint" leaves the reader to decide the scope, and the sentence "Lint
- * ran and reported 77 findings" fills that gap with a per-dimension claim this build cannot
- * support. The label is the whole fix: it says job-level and it names no dimension.
+ * heading that says only "Lint" leaves the reader to decide the scope, and a sentence about a
+ * job total fills that gap with a per-dimension claim this build cannot support. The label is
+ * the whole fix: it says job-level and it names no dimension. The words live under
+ * `lintScopeLabel`, and this constant exists only so the accessible name and the visible
+ * heading cannot read two different keys.
  */
-const LINT_SCOPE_LABEL = "Lint gate — job-level result";
+const LINT_SCOPE_LABEL = ingestText("lintScopeLabel");
 
+/** The badge word for each state, one key each: five states, five distinct words. */
 const LINT_STRIP: Record<LintView, { label: string; testid: string; tone: string }> = {
-  pending: { label: "pending", testid: "lint-state-pending", tone: "idle" },
-  "not-run": { label: "not run", testid: "lint-state-not-run", tone: "idle" },
-  clean: { label: "clean", testid: "lint-state-clean", tone: "good" },
-  reported: { label: "findings", testid: "lint-state-reported", tone: "warn" },
-  unreadable: { label: "unreadable", testid: "lint-state-unreadable", tone: "bad" },
+  pending: { label: ingestText("lintBadgePending"), testid: "lint-state-pending", tone: "idle" },
+  "not-run": { label: ingestText("lintBadgeNotRun"), testid: "lint-state-not-run", tone: "idle" },
+  clean: { label: ingestText("lintBadgeClean"), testid: "lint-state-clean", tone: "good" },
+  reported: {
+    label: ingestText("lintBadgeReported"),
+    testid: "lint-state-reported",
+    tone: "warn",
+  },
+  unreadable: {
+    label: ingestText("lintBadgeUnreadable"),
+    testid: "lint-state-unreadable",
+    tone: "bad",
+  },
 };
 
-/** Three verdicts, three sentences: none may borrow another's words. */
+/** Three verdicts, three sentences: none may borrow another's words. One key each. */
 const LINT_VERDICT_TEXT: Record<LintDecision, string> = {
-  proceed: "The lint cleared this run to proceed.",
-  review: "The lint asks for a human to review this run before it is trusted.",
-  dismiss: "The lint dismissed this run, so its results should not be relied on.",
+  proceed: ingestText("lintVerdictProceed"),
+  review: ingestText("lintVerdictReview"),
+  dismiss: ingestText("lintVerdictDismiss"),
 };
 
-/** The order the counts are listed in: the producer's threat order, not a ranking from here. */
+/**
+ * The order the counts are listed in: the producer's threat order, not a ranking from here.
+ *
+ * DESCENDING SEVERITY, and it is the ORDER GUARANTEE of every tier row on this surface: the rows
+ * are produced by filtering THIS list (`ThreatRows`), so they are emitted HIGH, MEDIUM, LOW no
+ * matter how a payload orders its own object keys, and no layout rule can change it.
+ */
 const THREAT_ORDER: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
 
 /** What the strip says about each state, in words that cannot be mistaken for another state. */
 function lintStateBody(display: LintView, findingCount: number | undefined): string {
   switch (display) {
     case "pending":
-      return "Lint has not run yet. It is a post-hoc verdict, so it arrives once the ingest closes.";
+      return ingestText("lintPending");
     case "not-run":
-      return "Lint did not run for this job, so nothing here says whether the content would pass it.";
+      return ingestText("lintNotRun");
     case "clean":
-      return "Lint ran and found nothing to report.";
+      return ingestText("lintClean");
     case "unreadable":
-      return "The lint result for this job could not be read, so nothing here says whether the content would pass it.";
-    case "reported": {
-      const count = findingCount ?? 0;
-      return `Lint ran and reported ${count} ${count === 1 ? "finding" : "findings"}.`;
-    }
+      return ingestText("lintUnreadable");
+    case "reported":
+      return ingestText("lintReported")(findingCount ?? 0);
   }
 }
 
@@ -756,7 +767,7 @@ function LintStrip({ job }: { job: IngestJob }) {
       {/* The block is its own fact, beside the state rather than instead of it. */}
       {state?.blocked === true && (
         <p className="dimension__error" data-testid="lint-blocked">
-          Lint blocked this ingest: the run was stopped because of what it found.
+          {ingestText("lintBlocked")}
         </p>
       )}
 
@@ -778,14 +789,17 @@ function LintStrip({ job }: { job: IngestJob }) {
                   className="lint-strip__threat"
                   data-testid={`lint-threat-${threat}`}
                 >
-                  {threat}: {state.findingsByThreat[threat]}
+                  {ingestText("threatRow")(threat, state.findingsByThreat[threat] ?? 0)}
                 </span>
               ),
             )}
           </SpacedParts>
-          <p className="dimension__hint">
-            Per-rule detail is not exposed per job; only the totals above are reported here.
-          </p>
+          {/*
+            The per-rule note has ITS OWN KEY (`lintPerRuleDetail`), because it stops being true
+            when the findings list arrives: the replacement is a one-line edit in the texts
+            module and not a search across components.
+          */}
+          <p className="dimension__hint">{ingestText("lintPerRuleDetail")}</p>
         </>
       )}
     </section>
@@ -849,10 +863,31 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
   const failure =
     reconciliation.kind === "mismatch" && !unattributed ? reconciliation : undefined;
 
+  /*
+    THE GATE SENTENCE BELONGS TO THE SECTION, NOT TO A BOX.
+
+    It is a property of the GATE — only the KG's findings can reject a run — and it used to be
+    drawn inside the wiki's box, directly under "Se ejecutó y no encontró nada.", which made an
+    empty box read as a broken one: a box whose only other sentence is an admonition about what
+    its dimension does NOT do. So it is rendered ONCE, here, and the condition is the same one it
+    had inline: the payload must carry a wiki entry and that entry must say `blocked: false`.
+    `blocked: true` on the wiki is still the unexpected-payload declaration, and it is drawn in
+    the box, because that one is about that payload's entry and not about the gate.
+
+    `failure === undefined` for the same reason the boxes require it: with counts that do not
+    close there is no breakdown to comment on, and a gate line beside a refusal to draw the
+    breakdown would be a claim about a set this build just said it cannot read.
+  */
+  const wikiEntry =
+    reading.kind === "measured"
+      ? reading.dimensions.find((entry) => entry.name === "wiki")
+      : undefined;
+  const showWikiGate = failure === undefined && wikiEntry?.blocked === false;
+
   return (
     <section
       className="lint-dimensions"
-      aria-label="Lint per dimension"
+      aria-label={ingestText("lintPerDimension")}
       data-testid="lint-dimensions"
       /*
         THE `0`/ABSENT DISTINCTION, marked rather than drawn. `0` is a measurement - there are no
@@ -863,11 +898,21 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
       data-unstamped-count={unstamped === undefined ? "unreported" : String(unstamped)}
       style={{ gridColumn: "1 / -1" }}
     >
-      <h3 className="dimension__title">Lint per dimension</h3>
+      <h3 className="dimension__title">{ingestText("lintPerDimension")}</h3>
+
+      {/*
+        THE GATE LINE, ONCE, AT SECTION LEVEL. Same key, same condition, and never inside a box:
+        the box states what its dimension measured, the section states what the gate does with it.
+      */}
+      {showWikiGate && (
+        <p className="dimension__hint" data-testid="lint-dimension-gate-wiki">
+          {ingestText("wikiGateParticipation")}
+        </p>
+      )}
 
       {reading.kind === "unreadable" && (
         <p className="dimension__error" role="alert" data-testid="lint-dimension-unreadable">
-          {DIMENSION_LINT_UNREADABLE}
+          {ingestText("lintDimensionUnreadable")}
         </p>
       )}
 
@@ -877,7 +922,9 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
           data-testid="lint-dimension-nothing-measured"
           {...(unattributed ? { role: "alert" as const } : {})}
         >
-          {unattributed ? unattributedSentence(jobTotal) : DIMENSION_LINT_NOTHING_MEASURED}
+          {unattributed
+            ? ingestText("lintDimensionUnattributed")(jobTotal)
+            : ingestText("lintDimensionNothingMeasured")}
         </p>
       )}
 
@@ -906,8 +953,7 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
       */}
       {unstamped !== undefined && unstamped > 0 && (
         <p className="dimension__hint" data-testid="lint-unstamped">
-          {`${unstamped} ${unstamped === 1 ? "finding" : "findings"} have no provenance: ` +
-            "the payload does not say which dimension produced them."}
+          {ingestText("lintDimensionUnstamped")(unstamped)}
         </p>
       )}
     </section>
@@ -918,10 +964,31 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
 function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
   const { name, box } = entry;
 
+  /*
+    THE ZERO BOX GETS NUMBERS, NOT ONLY PROSE.
+
+    "Se ejecutó y no encontró nada." with no numbers reads flat, and it leaves the reader unable
+    to tell "there is nothing" from "nobody told me anything". So a box that RAN and found nothing
+    draws the three tiers with explicit zeros, in the SAME format a box with findings uses — one
+    row of `HIGH n` parts — and only the presence of the counts differs: findings draw the tiers
+    the payload published, a zero draws all three because a zero IS the measurement.
+
+    No colour is invented for the zero tiers. Severity colour is keyed on the `data-threat`
+    attribute, and a measured zero is NOT given that attribute at all (see `ThreatRows`): it carries
+    `data-threat-zero` and `data-threat-count="0"` instead. So a zero cannot wear HIGH's red, and a
+    later rule cannot hand it one by accident, because there is nothing on the element to key on.
+  */
+  const tiers =
+    box.kind === "found-findings"
+      ? box.findingsByThreat
+      : box.kind === "found-nothing"
+        ? NOTHING_FOUND_BUCKETS
+        : undefined;
+
   return (
     <section
       className="dimension"
-      aria-label={`Lint for ${name}`}
+      aria-label={ingestText("lintDimensionLabel")(name)}
       data-testid={`lint-dimension-box-${name}`}
       data-dimension={name}
       data-lint-box={box.kind}
@@ -935,45 +1002,39 @@ function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
         {dimensionLintSentence(box)}
       </p>
 
-      {box.kind === "found-findings" && (
-        <SpacedParts as="p" className="dimension__hint">
-          {/* A bucket this dimension did not report renders NOTHING: a zero nobody measured would
-              be a count the producer never published. */}
-          {THREAT_ORDER.filter((threat) => box.findingsByThreat[threat] !== undefined).map(
-            (threat) => (
-              <span
-                key={threat}
-                className="lint-strip__threat"
-                data-testid={`lint-dimension-threat-${name}-${threat}`}
-              >
-                {threat}: {box.findingsByThreat[threat]}
-              </span>
-            ),
-          )}
-        </SpacedParts>
+      {tiers !== undefined && (
+        <ThreatRows testidPrefix={`lint-dimension-threat-${name}`} counts={tiers} />
       )}
+
+      {/*
+        THE FINDINGS-LIST SEAM. The owner wants the findings THEMSELVES under each box, and the wire
+        does not carry them: `byDimension` carries counts only, and the measurement that makes a list
+        safe to draw - cap, truncation, ordering, payload size - is the compiler's pending spec. So
+        the call site exists, the component is inert, and there is NO wrapper element around it: a
+        container waiting for content is a promise, and a promise is not a finding.
+
+        Nothing is passed because nothing has been published. When the spec lands, this component
+        renders the list, and the copy for the two cases - untruncated, and "showing N of M" when
+        truncated - comes from the texts module, exactly like every other sentence here. The per-rule
+        note's own key (`lintPerRuleDetail`) is already the one line that sentence replaces.
+      */}
+      <DimensionFindings />
 
       {entry.blocked === true && (
         // The block is its own fact, beside the state rather than instead of it: `blocked` decides
         // nothing about whether this dimension was measured.
         <p className="dimension__error" data-testid={`lint-dimension-blocked-${name}`}>
-          This dimension's findings blocked the run.
+          {ingestText("lintDimensionBlocked")}
         </p>
       )}
 
       {/*
-        THE GATE LINE IS A CONDITIONAL, NOT A CONSTANT. It is true only while the compiler's gate
-        admits the KG alone, and it must never be drawn beside a payload that says otherwise - two
-        lines that contradict each other are worse than either one alone.
+        THE WIKI GATE SENTENCE IS NOT HERE ANY MORE. It is a property of the GATE and it is drawn
+        once, at the level of the per-dimension section (see `LintDimensionBoxes`): inside a box it
+        turned an empty box into a broken one, with an admonition about what its dimension does not
+        do as the only other thing it said. The CONDITION did not move: `blocked: false` on the
+        wiki still decides it, and `blocked: true` below is still declared unexpected.
       */}
-      {name === "wiki" && entry.blocked === false && (
-        // `blocked: false` on the wiki is NOT "it passed": a HIGH finding from the wiki changes
-        // nothing, and the flag alone reads as a pass.
-        <p className="dimension__hint" data-testid="lint-dimension-gate-wiki">
-          {WIKI_GATE_PARTICIPATION}
-        </p>
-      )}
-
       {name === "wiki" && entry.blocked === true && (
         // A wiki that reports a block is a payload this contract does not describe. Declared, so
         // the reader learns the payload is unexpected - never drawn as the gate line it would
@@ -983,106 +1044,116 @@ function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
           role="alert"
           data-testid="lint-dimension-wiki-blocked-unexpected"
         >
-          {WIKI_BLOCKED_UNEXPECTED}
+          {ingestText("wikiBlockedUnexpected")}
         </p>
       )}
     </section>
   );
 }
 
-/** The five sentences, in one place, so no two states can borrow each other's words. */
-const DIMENSION_LINT_NOTHING_MEASURED = "No per-dimension measurement was reported for this run.";
-
 /**
- * The same fact, once the job total makes it consequential, as ONE sentence.
+ * The tier rows of one box, in the producer's threat order.
  *
- * `{}` beside a non-zero total used to be said twice: the statement above and a reconciliation
- * declaration about the same numbers. A reader got two lines to reconcile that were one fact. So
- * when there are findings and no dimension measured any of them, the statement carries its own
- * consequence - no attribution by dimension - and no second line is drawn at all.
+ * ONE mechanism for both cases, so the two can never drift into two formats: a tier is drawn when
+ * its count is present, and a box that ran and found nothing presents all three with an explicit
+ * zero (see `NOTHING_FOUND_BUCKETS`). The `HIGH`/`MEDIUM`/`LOW` words are the payload's own
+ * identifiers and reach the row quoted, never translated.
  *
- * `N` is the job's own `findingCount`, which is the number the reader came for. The `(s)` is
- * deliberate: the payload reports a count and a singular/plural agreement is a presentational
- * guess this sentence does not need to make, and the count is what matters.
+ * ## `data-threat` is the severity channel, and a ZERO does not get one
+ *
+ * The stylesheet keys one colour per tier on that attribute (`.lint-tier[data-threat="HIGH"]`),
+ * so the attribute IS the tone hook. A measured zero must not wear a severity colour: it carries
+ * `data-threat-zero` and `data-threat-count="0"` instead and NO `data-threat`, which is why the
+ * tones are chosen in the markup rather than overridden later by a rule - an override would leave
+ * the hook in place for the next `<span>` a rule matches.
+ *
+ * A tier the payload did not publish is never drawn and never given a colour: absent is absent, and
+ * a colour with no row under it would be a claim nobody made.
  */
-function unattributedSentence(jobTotal: number): string {
+function ThreatRows({
+  testidPrefix,
+  counts,
+}: {
+  testidPrefix: string;
+  counts: Readonly<Partial<Record<Threat, number>>>;
+}) {
   return (
-    "No per-dimension measurement was reported for this run; the job reports " +
-    `${jobTotal} finding(s), so attribution by dimension is unavailable.`
+    <SpacedParts as="p" className="dimension__hint">
+      {/*
+        THE ORDER IS THE LIST'S, and it is enforced HERE - in code - rather than by any layout rule:
+        `THREAT_ORDER` walks descending severity (HIGH, MEDIUM, LOW) and the filter only REMOVES the
+        tiers the payload did not publish, so it can never reorder them. A stylesheet can hide a row
+        but cannot move one: the DOM order, which is what a screen reader and a copy-paste carry, is
+        fixed at this call site.
+      */}
+      {THREAT_ORDER.filter((threat) => counts[threat] !== undefined).map((threat) => {
+        const count = counts[threat] ?? 0;
+        const measuredZero = count === 0;
+        return (
+          <span
+            key={threat}
+            className="lint-strip__threat lint-tier"
+            data-testid={`${testidPrefix}-${threat}`}
+            data-threat-count={String(count)}
+            {...(measuredZero
+              ? { "data-threat-zero": "true" }
+              : { "data-threat": threat })}
+          >
+            {ingestText("threatRow")(threat, count)}
+          </span>
+        );
+      })}
+    </SpacedParts>
   );
 }
-const DIMENSION_LINT_FOUND_NOTHING = "Ran and found nothing.";
-const DIMENSION_LINT_NO_ENTRY = "No entry for this dimension, although the payload reports others.";
-const DIMENSION_LINT_UNREADABLE =
-  "The per-dimension lint in this payload could not be read, so nothing here says what each dimension found.";
 
 /**
- * `blocked: false` on the wiki, in words, because the flag alone says "not blocked" and reads as
- * "passed".
+ * The three tiers, all measured at zero.
  *
- * ## DECLARED COUPLING, NOT AN ASSUMPTION
- *
- * This sentence is TRUE ONLY while the compiler's gate admits the KG alone. Its source is the
- * `llm-wiki-compiler` repository - NOT this one - at
- * `packages/wiki/src/dimensions/blocking-eligibility.ts:40`:
- *
- *     const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
- *
- * A relative path would be a dead end here, so the tree is NAMED: `blocking-eligibility.ts` exists
- * nowhere in this repository, which means NOTHING HERE CAN TEST THIS CITATION - a test asserting
- * that path would assert a file only a developer's laptop has. What this repository can do instead
- * is keep the coupling findable, which is why the repository and the path inside it are written
- * out above: the next reader opens the file that decides this sentence, instead of searching this
- * tree for a filename that was never in it.
- *
- * IF THAT LIST (`BLOCKING_DIMENSIONS = ["kg"]`) CHANGES, THIS SENTENCE BECOMES A LIE. The moment
- * `wiki` joins it, a HIGH finding in the wiki can reject a run and this line would keep telling an
- * operator the opposite. Whoever edits that line in the compiler has to come here and change this
- * sentence with it - which is why the coupling is written down instead of left as an assumption
- * nobody can find. The render is also conditional on `blocked === false` for the same reason: a
- * payload that reports a blocked wiki is a payload this build's contract no longer describes.
+ * `findingCount: 0` on a dimension is a MEASUREMENT, not a silence: the producer looked and found
+ * nothing. That is why all three tiers are stated here instead of none, and why the object is
+ * frozen and built once rather than at each render.
  */
-const WIKI_GATE_PARTICIPATION =
-  "The wiki does not participate in the gate: a HIGH finding here cannot reject a run.";
+const NOTHING_FOUND_BUCKETS: Readonly<Partial<Record<Threat, number>>> = Object.freeze({
+  HIGH: 0,
+  MEDIUM: 0,
+  LOW: 0,
+});
 
 /**
- * A wiki that reports `blocked: true`: the state this contract says cannot happen.
+ * The three reasons a dimension's LINT did not run, each in the operator's own terms.
  *
- * Same coupling as the sentence above, seen from the other side. Only the KG is declared to block,
- * so a blocked wiki is either a compiler whose blocking list grew or a payload this build cannot
- * read - and neither may be drawn as the gate line it contradicts, nor passed over in silence.
+ * A `Record` over the closed union, so a fourth reason on the wire is a compile error here rather
+ * than a box that silently reads `undefined`. The words — and why each one sends an operator
+ * somewhere different — live in the texts module, one key each.
  */
-const WIKI_BLOCKED_UNEXPECTED =
-  "Unexpected payload: this wiki reports blocked: true, but this build's contract says only the " +
-  "KG can block a run, so nothing here explains what that block means.";
-
-/** The three reasons, spelled out: each one sends an operator somewhere different. */
 const DIMENSION_LINT_REASON: Record<DimensionLintSkipReason, string> = {
-  disabled: "it is disabled in this deployment",
-  declined: "the service chose not to run it",
-  "not-attempted": "it was never attempted",
+  disabled: ingestText("lintReasonDisabled"),
+  declined: ingestText("lintReasonDeclined"),
+  "not-attempted": ingestText("lintReasonNotAttempted"),
 };
 
 /**
  * The sentence for one box, and the ONLY place a state becomes words.
  *
  * A reason this build does not know is spelled out raw rather than dropped: deleting a reported
- * reason over its vocabulary would hide the one thing the payload was trying to explain.
+ * reason over its vocabulary would hide the one thing the payload was trying to explain. Every
+ * sentence, including the "No se ejecutó:" prefix, is the texts module's, so no two states can be
+ * collapsed by an edit in this file.
  */
 function dimensionLintSentence(box: DimensionLintBox): string {
   switch (box.kind) {
     case "not-run": {
       const reason = DIMENSION_LINT_REASON[box.reason as DimensionLintSkipReason];
-      const text =
-        reason ?? `the payload gives a reason this build does not know (${box.reason})`;
-      return `Did not run: ${text}.`;
+      const text = reason ?? ingestText("lintDimensionUnknownReason")(box.reason);
+      return ingestText("lintDimensionDidNotRun")(text);
     }
     case "found-nothing":
-      return DIMENSION_LINT_FOUND_NOTHING;
+      return ingestText("lintDimensionFoundNothing");
     case "found-findings":
-      return `Ran and found ${box.findingCount} finding(s).`;
+      return ingestText("lintDimensionFound")(box.findingCount);
     case "no-entry":
-      return DIMENSION_LINT_NO_ENTRY;
+      return ingestText("lintDimensionNoEntry");
   }
 }
 
@@ -1095,15 +1166,12 @@ function dimensionLintSentence(box: DimensionLintBox): string {
  */
 function mismatchSentence(failure: Extract<LintReconciliation, { kind: "mismatch" }>): string {
   if (failure.component === "findings") {
-    return (
-      "The per-dimension counts do not close against the job total: the dimensions plus the " +
-      `findings with no provenance account for ${failure.computed}, while the job reports ` +
-      `${failure.reported}.`
-    );
+    return ingestText("lintMismatchTotal")(failure.computed, failure.reported);
   }
-  return (
-    `The ${failure.component} counts do not close against the job total: the per-dimension counts ` +
-    `account for ${failure.computed}, while the job reports ${failure.reported}.`
+  return ingestText("lintMismatchBucket")(
+    failure.component,
+    failure.computed,
+    failure.reported,
   );
 }
 
@@ -1116,11 +1184,11 @@ function mismatchSentence(failure: Extract<LintReconciliation, { kind: "mismatch
  */
 function AttemptList({ attempts }: { attempts: IngestDimensionState["attempts"] }) {
   if (attempts.length === 0) {
-    return <p className="attempts attempts--empty">No attempts yet.</p>;
+    return <p className="attempts attempts--empty">{ingestText("noAttempts")}</p>;
   }
 
   return (
-    <ol className="attempts" aria-label="Attempts">
+    <ol className="attempts" aria-label={ingestText("attemptsLabel")}>
       {attempts.map((attempt) => {
         const inFlight = attempt.endedAt === undefined;
         const rolledBack = attempt.error !== undefined;
@@ -1135,12 +1203,12 @@ function AttemptList({ attempts }: { attempts: IngestDimensionState["attempts"] 
             {inFlight ? (
               <span className="attempt__state">
                 <span className="spinner" aria-hidden="true" />
-                in flight
+                {ingestText("attemptInFlight")}
               </span>
             ) : rolledBack ? (
-              <span className="attempt__state">rolled back</span>
+              <span className="attempt__state">{ingestText("attemptRolledBack")}</span>
             ) : (
-              <span className="attempt__state">done</span>
+              <span className="attempt__state">{ingestText("attemptDone")}</span>
             )}
             {rolledBack && <span className="attempt__error">{attempt.error}</span>}
           </SpacedParts>

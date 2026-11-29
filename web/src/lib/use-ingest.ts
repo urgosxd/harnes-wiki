@@ -8,6 +8,7 @@ import {
   type PollStopReason,
   type PollTransientFailure,
 } from "./ingest.ts";
+import { ingestText } from "./ingest-texts.ts";
 
 /**
  * Owns the ingest-jobs view: the list, the polled job, and the stop notice.
@@ -28,7 +29,8 @@ import {
  * a list read with no Stack is not an empty list, it is a read of whatever tenant the
  * endpoint happens to be bound to, which is exactly the coupling this product is
  * removing. `blockedProblem` is what the panel shows instead, and an ingest attempt in
- * that state reports `UNRESOLVED_STACK_ID_NOTICE` rather than returning silently.
+ * that state reports the unresolved-Stack notice (`ingestText("unresolvedStackIdNotice")`)
+ * rather than returning silently.
  *
  * ## The panel's choice is a source of its own, and it stops at the job it started
  *
@@ -79,27 +81,16 @@ export type IngestNotice = {
 export const LIST_REFRESH_MS = 5_000;
 
 /**
- * What the ingest surface says when the link names no Stack.
+ * The copy for the two blocked cases is the texts module's, and this file only picks which
+ * one applies:
  *
- * It names the parameter AND the shape of a working link, because the link is the
- * only fix available: there is nothing to type here and no default to fall back on.
- */
-export const MISSING_STACK_ID_PROBLEM =
-  "This page needs a stackId in the link. Ingest reads and writes belong to one " +
-  "Stack, so without it there is nothing safe to read. Open the link you were " +
-  "given, which ends in ?stackId=<stack-id>.";
-
-/**
- * What an ingest attempt says when neither source names a Stack.
+ *  - the link names no Stack and a READ is blocked -> `missingStackIdProblem`;
+ *  - a WRITE names no Stack from either source -> `unresolvedStackIdNotice`.
  *
- * `MISSING_STACK_ID_PROBLEM` is the copy for a blocked READ, where the link is the only
- * fix. A write has two sources now, so its copy has to name both of them — a caller that
- * could have passed a Stack must not be told the link was its only option — and then say
- * the two things that actually work.
+ * Two keys and not one, because the read's only fix is the link while a write also has the
+ * choice on this surface. Neither sentence lives here any more: the rationale is in the
+ * texts module beside the words, so changing one is a one-line diff.
  */
-export const UNRESOLVED_STACK_ID_NOTICE =
-  "This ingest names no Stack: no Stack was chosen for it and the link names none. " +
-  "Choose a Stack, or open a link that ends in ?stackId=<stack-id>.";
 
 /**
  * Per-call options for the two ingest paths that write into a Stack.
@@ -133,7 +124,7 @@ function effectiveStackId(chosen: string | undefined, fromLink: string | null): 
 
 /** The single notice for "neither source named a Stack", on the channel 202s and rejections already use. */
 function unresolvedStackIdNotice(): IngestNotice {
-  return { kind: "error", message: UNRESOLVED_STACK_ID_NOTICE };
+  return { kind: "error", message: ingestText("unresolvedStackIdNotice") };
 }
 
 /**
@@ -774,7 +765,7 @@ export function useIngest({
     resolvedStackId,
     stackIds,
     chooseStackId,
-    blockedProblem: blocked ? MISSING_STACK_ID_PROBLEM : null,
+    blockedProblem: blocked ? ingestText("missingStackIdProblem") : null,
     documents,
     uploading,
     listDocuments,
@@ -859,10 +850,12 @@ function refusalMessage(error: ApiError): string {
   const heardNothing = said === "" || said === `request failed with ${error.status}`;
   if (heardNothing) {
     return error.code
-      ? `The host refused this request: ${error.code}.`
-      : `The ingest service refused this request (${error.status}).`;
+      ? ingestText("refusalHostSaid")(error.code)
+      : ingestText("refusalServiceSaid")(error.status);
   }
-  return error.code && !said.includes(error.code) ? `${error.code}: ${said}` : said;
+  return error.code && !said.includes(error.code)
+    ? ingestText("refusalCodePrefix")(error.code, said)
+    : said;
 }
 
 /**
@@ -881,7 +874,7 @@ function documentRefusalMessage(error: ApiError): string {
   return (
     serviceSaid(error) ??
     DOCUMENT_REFUSAL_FALLBACKS[error.code ?? ""] ??
-    INGESTED_REFUSAL_FALLBACK
+    ingestText("documentRefusalIngested")
   );
 }
 
@@ -892,6 +885,11 @@ function documentRefusalMessage(error: ApiError): string {
  * client's own `request failed with <status>`. Both mean the CALLER has to supply a
  * sentence, and deciding that in one place is what keeps two refusals of the same status
  * from growing two different ideas of what an empty body means.
+ *
+ * The `request failed with <status>` literal is NOT copy and stays HERE on purpose: it is
+ * a comparison against the shape this repository's own `ApiError` builds, so it has to
+ * keep matching that module's string. Moving it into the texts module would hand a
+ * translation a constant that must never change.
  */
 function serviceSaid(error: ApiError): string | undefined {
   const said = error.message.trim();
@@ -910,9 +908,9 @@ export function reconnectingNotice(failure: PollTransientFailure): IngestNotice 
   const said = failure.message.trim();
   return {
     kind: "reconnecting",
-    message:
-      `The job status could not be read just now: ${said === "" ? "no answer." : said} ` +
-      "Still trying, and the last state stays on screen.",
+    message: ingestText("reconnecting")(
+      said === "" ? ingestText("noAnswer") : said,
+    ),
   };
 }
 
@@ -923,15 +921,13 @@ export function noticeForOutcome(outcome: PollOutcome): IngestNotice {
   if (reason === "unavailable") {
     return {
       kind: "unavailable",
-      message:
-        outcome.message ??
-        "This host does not track ingest jobs. The job may still be running; it just cannot be read.",
+      message: outcome.message ?? ingestText("noticeUnavailable"),
     };
   }
   if (reason === "unknown") {
     return {
       kind: "unknown",
-      message: outcome.message ?? "This job is no longer known to the host.",
+      message: outcome.message ?? ingestText("noticeUnknown"),
     };
   }
   if (reason === "stalled") {
@@ -939,12 +935,10 @@ export function noticeForOutcome(outcome: PollOutcome): IngestNotice {
     // stopped is progress, and the fix is a new ingest, not a reload.
     return {
       kind: "stalled",
-      message:
-        outcome.message ??
-        "This job stopped advancing. Its last state is shown; it will not finish.",
+      message: outcome.message ?? ingestText("noticeStalled"),
     };
   }
-  return { kind: "error", message: outcome.message ?? "The job status could not be read." };
+  return { kind: "error", message: outcome.message ?? ingestText("noticeUnreadable") };
 }
 
 /**
@@ -975,16 +969,12 @@ const JOB_CONTROL_REFUSAL_CODES: ReadonlySet<string> = new Set(["job_still_worki
  * Each code carries its OWN fallback sentence, used only when the answer said nothing at
  * all. Sharing one would be false: "this document is ingested; retract it before it can be
  * deleted" is the delete guard's fact, and a not-ingested refusal means there is no ingest
- * in that Stack at all. Stated as a fact, never as an instruction, because a refusal with
- * no body is not something these sentences can tell the operator to go and do.
+ * in that Stack at all. Both sentences — and the rationale above — live in the texts
+ * module; this table only maps a code to the key it reads.
  */
-const INGESTED_REFUSAL_FALLBACK =
-  "This document is ingested; retract it before it can be deleted.";
-
 const DOCUMENT_REFUSAL_FALLBACKS: Readonly<Record<string, string>> = {
-  document_ingested: INGESTED_REFUSAL_FALLBACK,
-  document_not_ingested:
-    "There is no ingest of this document in this Stack, so there is nothing to retract.",
+  document_ingested: ingestText("documentRefusalIngested"),
+  document_not_ingested: ingestText("documentRefusalNotIngested"),
 };
 
 const DOCUMENT_REFUSAL_CODES: ReadonlySet<string> = new Set(
@@ -992,39 +982,13 @@ const DOCUMENT_REFUSAL_CODES: ReadonlySet<string> = new Set(
 );
 
 /**
- * What a `409` with no job-control code means: one ingest at a time, try again later.
+ * What a retry that was ACCEPTED without naming a job says.
  *
- * The exact sentence this surface has shown for the concurrency lock since before the
- * operator controls existed. It is kept byte for byte: the host's own body for that lock
- * says less than this, and the operator has to read "retry", not "failed".
- */
-const INGEST_ALREADY_RUNNING_NOTICE =
-  "Another ingest is running. That is a retry signal, not a failure.";
-
-/**
- * What the surface says when a retraction was refused WITHOUT a sentence.
- *
- * Stated as the deployment fact it is: there is nothing here for the operator to retry, and
- * it must not read as "nothing was there" — nothing was REMOVED, which is a different
- * statement, and the one that is true.
- */
-const RETRACTION_UNAVAILABLE_FALLBACK =
-  "This deployment does not offer source retraction, so nothing was removed from the wiki.";
-
-/**
- * What the surface says when a retry was ACCEPTED but named no job.
- *
- * Not a failure and not a refusal: the run was started. It names the consequence the
- * reader needs — this panel cannot follow it, so the detail is empty rather than showing
- * the previous run — and the one place the new job can be found.
+ * Not a failure and not a refusal: the run was started. The sentence — and why it says what
+ * it says — lives in the texts module under `retryNamedNoJob`.
  */
 function retryNamedNoJobNotice(): IngestNotice {
-  return {
-    kind: "error",
-    message:
-      "The retry was accepted but named no job, so this panel cannot follow the new run. " +
-      "Check the Recent list for it.",
-  };
+  return { kind: "error", message: ingestText("retryNamedNoJob") };
 }
 
 /**
@@ -1043,19 +1007,19 @@ export function noticeFor(error: unknown): IngestNotice {
       if (error.code === "source_retraction_unavailable") {
         return {
           kind: "unavailable",
-          message: serviceSaid(error) ?? RETRACTION_UNAVAILABLE_FALLBACK,
+          message: serviceSaid(error) ?? ingestText("retractionUnavailable"),
         };
       }
       return {
         kind: "unavailable",
         message:
           error.code === "ingest_not_configured"
-            ? "This deployment has no ingest service configured, so job status cannot be read."
-            : "The ingest service does not track jobs.",
+            ? ingestText("noticeNotConfigured")
+            : ingestText("noticeNotTracking"),
       };
     }
     if (error.status === 404) {
-      return { kind: "unknown", message: "This job is no longer known to the host." };
+      return { kind: "unknown", message: ingestText("noticeUnknown") };
     }
     if (error.status === 409) {
       // One status, THREE unrelated facts — and the response is the only thing that tells
@@ -1082,7 +1046,7 @@ export function noticeFor(error: unknown): IngestNotice {
       if (error.code && JOB_CONTROL_REFUSAL_CODES.has(error.code)) {
         return { kind: "error", message: refusalMessage(error) };
       }
-      return { kind: "error", message: INGEST_ALREADY_RUNNING_NOTICE };
+      return { kind: "error", message: ingestText("noticeAlreadyRunning") };
     }
     return { kind: "error", message: error.message };
   }

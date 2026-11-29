@@ -92,6 +92,8 @@
  * with both of its numbers instead of drawn as data.
  */
 
+import { ingestText } from "./ingest-texts.ts";
+
 /** Terminal `ingest.status` values: nothing will change these again. */
 const SETTLED_INGEST = new Set(["succeeded", "unchanged", "failed"]);
 
@@ -999,27 +1001,37 @@ export function compileBlockedByIngestFailure(job: IngestJob): boolean {
  * Deliberately not a status: it names which half is still moving, because
  * "Ingesting", "Compiling" and "Compile failed (source is saved)" lead to
  * different user actions.
+ *
+ * Every word of the line comes from the texts module, INCLUDING the joins: the `·`, the
+ * spacing and the em dash are the format, and a format left at this call site is the first
+ * thing a second locale breaks. What stays here is the DECISION — which half is moving —
+ * never the sentence that says so.
  */
 export function describeJob(job: IngestJob): string {
-  if (job.ingest.status === "failed") return "Ingest failed";
-  if (job.ingest.status === "queued") return "Waiting to start";
-  if (job.ingest.status === "running") return `Ingesting · ${stageLabel(job.ingest.stage)}`;
+  if (job.ingest.status === "failed") return ingestText("describeIngestFailed");
+  if (job.ingest.status === "queued") return ingestText("describeWaitingToStart");
+  if (job.ingest.status === "running") {
+    return ingestText("describeIngesting")(stageLabel(job.ingest.stage));
+  }
 
-  const ingestDone = job.ingest.status === "unchanged" ? "Unchanged" : "Source saved";
+  const ingestDone =
+    job.ingest.status === "unchanged"
+      ? ingestText("describeUnchanged")
+      : ingestText("describeSourceSaved");
   switch (job.compile.status) {
     case "queued":
-      return `${ingestDone} · compile queued`;
+      return ingestText("describeCompileQueued")(ingestDone);
     case "running":
-      return `${ingestDone} · compiling · ${stageLabel(job.compile.stage)}`;
+      return ingestText("describeCompiling")(ingestDone, stageLabel(job.compile.stage));
     case "succeeded":
-      return `${ingestDone} · compiled`;
+      return ingestText("describeCompiled")(ingestDone);
     case "busy":
       // Not a failure: the source is on disk, only the compile needs a retry.
-      return `${ingestDone} · compile busy — retry the compile`;
+      return ingestText("describeCompileBusy")(ingestDone);
     case "skipped":
-      return `${ingestDone} · compile skipped`;
+      return ingestText("describeCompileSkipped")(ingestDone);
     case "failed":
-      return `${ingestDone} · compile failed`;
+      return ingestText("describeCompileFailed")(ingestDone);
     default:
       return ingestDone;
   }
@@ -1030,38 +1042,39 @@ export function describeJob(job: IngestJob): string {
  *
  * The stages are the pipeline's own boundaries, so this is a presentation of the
  * same vocabulary rather than a friendlier renaming: a stage that is not measured
- * can never be displayed.
+ * can never be displayed. The words are the texts module's; the VOCABULARY is the
+ * pipeline's, which is why an unknown word is returned as itself.
  */
 export function stageLabel(stage: string | undefined): string {
   switch (stage) {
     case "detecting":
-      return "detecting source type";
+      return ingestText("stageDetecting");
     case "fetching":
-      return "fetching";
+      return ingestText("stageFetching");
     case "extracting":
-      return "extracting content";
+      return ingestText("stageExtracting");
     case "preparing":
-      return "preparing";
+      return ingestText("stagePreparing");
     case "committing":
-      return "committing";
+      return ingestText("stageCommitting");
     case "projecting":
-      return "projecting";
+      return ingestText("stageProjecting");
     case "journaling":
-      return "journalling";
+      return ingestText("stageJournaling");
     case "detect_changes":
-      return "detecting changes";
+      return ingestText("stageDetectChanges");
     case "extraction":
-      return "extraction";
+      return ingestText("stageExtraction");
     case "page_generation":
-      return "generating pages";
+      return ingestText("stagePageGeneration");
     case "finalize":
-      return "finalizing";
+      return ingestText("stageFinalize");
     case "embeddings":
-      return "embeddings";
+      return ingestText("stageEmbeddings");
     case "queued":
-      return "queued";
+      return ingestText("stageQueued");
     case undefined:
-      return "waiting";
+      return ingestText("stageWaiting");
     default:
       // A stage this build does not know is shown as itself rather than hidden:
       // hiding it would describe work that did not happen.
@@ -1291,10 +1304,7 @@ export async function pollJob(jobId: string, options: PollOptions): Promise<Poll
     }
     return {
       reason: "error",
-      message:
-        `No read of this job has succeeded for ${describeWait(elapsed)}, so following it ` +
-        `has stopped. The last state it reported is shown below; whether it is still ` +
-        `running is unknown. The last attempt said: ${lastFailure}`,
+      message: ingestText("pollNoReadSucceeded")(describeWait(elapsed), lastFailure),
       ...(last ? { job: last } : {}),
     };
   };
@@ -1327,7 +1337,7 @@ export async function pollJob(jobId: string, options: PollOptions): Promise<Poll
       // the contract makes these two codes different.
       return {
         reason: "unavailable",
-        message: "This host does not track ingest jobs, so the status cannot be read.",
+        message: ingestText("pollUnavailable"),
         ...(last ? { job: last } : {}),
       };
     }
@@ -1339,9 +1349,7 @@ export async function pollJob(jobId: string, options: PollOptions): Promise<Poll
       if (!mayLag) {
         return {
           reason: "unknown",
-          message:
-            "This job is no longer known to the host. Settled jobs are kept for one hour " +
-            "and at most 200 per host, so it may have expired.",
+          message: ingestText("pollUnknown"),
           ...(last ? { job: last } : {}),
         };
       }
@@ -1363,7 +1371,7 @@ export async function pollJob(jobId: string, options: PollOptions): Promise<Poll
         message:
           typeof body?.message === "string"
             ? body.message
-            : `The server answered ${response.status}.`,
+            : ingestText("pollServerAnswered")(response.status),
       });
       if (stop) return stop;
       if (options.signal?.aborted) return { reason: "aborted", ...(last ? { job: last } : {}) };
@@ -1393,9 +1401,7 @@ export async function pollJob(jobId: string, options: PollOptions): Promise<Poll
       return {
         reason: "stalled",
         job,
-        message:
-          "This job has not moved for a while, which usually means the process " +
-          "running it stopped mid-way. Its last state is shown below; it will not advance.",
+        message: ingestText("pollStalled"),
       };
     }
     // An abort that arrived while this read was in flight must not schedule
@@ -1443,12 +1449,16 @@ function messageOf(error: unknown): string {
  * How long a read has been failing, in the units a person reads.
  *
  * Exact rather than rounded up to something reassuring: the number is the whole point of
- * the sentence it appears in, since it is the evidence that the retry was bounded.
+ * the sentence it appears in, since it is the evidence that the retry was bounded. The
+ * units themselves are the texts module's, because they are read words and not a number
+ * this file owns; only the arithmetic that produces them lives here.
  */
 function describeWait(ms: number): string {
   const totalSeconds = Math.max(1, Math.round(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds} s`;
+  if (totalSeconds < 60) return ingestText("durationSeconds")(totalSeconds);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return seconds === 0 ? `${minutes} min` : `${minutes} min ${seconds} s`;
+  return seconds === 0
+    ? ingestText("durationMinutes")(minutes)
+    : ingestText("durationMinutesSeconds")(minutes, seconds);
 }

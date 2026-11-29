@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { ApiClient } from "./api.ts";
 import type { IngestJob } from "./ingest.ts";
 import { POLL_MAX_MS, pollJob } from "./ingest.ts";
+import { ingestText } from "./ingest-texts.ts";
 import { noticeForOutcome, useIngest } from "./use-ingest.ts";
 
 /**
@@ -20,10 +21,14 @@ import { noticeForOutcome, useIngest } from "./use-ingest.ts";
  * tenant nobody named.
  */
 
-/** The exact copy the S4 notice must carry: it names both empty sources and the fix. */
-const UNRESOLVED_NOTICE_TEXT =
-  "This ingest names no Stack: no Stack was chosen for it and the link names none. " +
-  "Choose a Stack, or open a link that ends in ?stackId=<stack-id>.";
+/**
+ * The exact copy the S4 notice must carry: it names both empty sources and the fix.
+ *
+ * READ FROM THE TEXTS MODULE, never re-typed: the assertion is that the notice carries THIS
+ * key's sentence whole, so a reworded module moves the expectation with it and a second copy
+ * here could never drift from the panel.
+ */
+const UNRESOLVED_NOTICE_TEXT = ingestText("unresolvedStackIdNotice");
 
 interface Recorded {
   method: string;
@@ -449,10 +454,13 @@ describe("useIngest: retry a job", () => {
     await waitFor(() => expect(view.result.current.following).toBe(false));
   });
 
-  /** The exact copy the panel must show when the 202 names no job. */
-  const NO_JOB_ID_NOTICE =
-    "The retry was accepted but named no job, so this panel cannot follow the new run. " +
-    "Check the Recent list for it.";
+  /**
+   * The exact copy the panel must show when the 202 names no job.
+   *
+   * Read from the texts module: the assertion is about WHICH notice the hook raises, and the
+   * sentence itself is the module's to own.
+   */
+  const NO_JOB_ID_NOTICE = ingestText("retryNamedNoJob");
 
   /**
    * A job that never settles, so the follow is genuinely live when the retry lands.
@@ -589,9 +597,10 @@ describe("useIngest: the controls without a resolved Stack", () => {
  *
  * The sentence is asserted literally, not by pattern: a regex would also match a future
  * invention that happened to mention "retry signal", and the point of the assertion is
- * that this exact copy is what the user reads.
+ * that this exact copy is what the user reads. It is READ from the texts module, so the
+ * expectation moves with a reworded module instead of being a second copy of it.
  */
-const ALREADY_RUNNING_SENTENCE = "Another ingest is running. That is a retry signal, not a failure.";
+const ALREADY_RUNNING_SENTENCE = ingestText("noticeAlreadyRunning");
 
 describe("useIngest: a 409 that is not a job-control refusal keeps its own sentence", () => {
   it("reports `start` hitting the lock with the original sentence, not the host's words", async () => {
@@ -737,7 +746,9 @@ describe("pollJob: a transient read failure is retried, not fatal (S2)", () => {
 
     // The status travels with the failure, and the sentence is the one this loop has
     // always produced for a bare status — no new copy for a case that has words.
-    expect(failures).toEqual([{ status: 502, message: "The server answered 502." }]);
+    expect(failures).toEqual([
+      { status: 502, message: ingestText("pollServerAnswered")(502) },
+    ]);
     expect(calls).toBe(2);
     expect(outcome.reason).toBe("settled");
   });
@@ -769,8 +780,13 @@ describe("pollJob: a transient read failure is retried, not fatal (S2)", () => {
 
       expect(outcome.reason).toBe("error");
       // The bound is the stall window this loop already had, and the notice names it: 45
-      // waits of 2 s, and the 46th read is the one that ends the follow.
-      expect(outcome.message).toContain("No read of this job has succeeded for 1 min 30 s");
+      // waits of 2 s, and the 46th read is the one that ends the follow. The sentence and its
+      // duration formatting are the texts module's, so this asserts THAT key's sentence built
+      // with the wait this loop measured — the last-failure half is appended after it.
+      expect(outcome.message).toContain(
+        ingestText("pollNoReadSucceeded")(ingestText("durationMinutesSeconds")(1, 30), ""),
+      );
+      expect(outcome.message).toContain("Failed to fetch");
       expect(calls).toBe(46);
       expect(now).toBe(90_000);
       // Nothing was invented on the way out: no snapshot was ever read, so none is shown.

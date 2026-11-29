@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { ApiClient, ApiError } from "./api.ts";
+import { ingestText } from "./ingest-texts.ts";
 import { noticeFor, useIngest } from "./use-ingest.ts";
 
 /**
@@ -29,8 +30,13 @@ import { noticeFor, useIngest } from "./use-ingest.ts";
  * would pass on a message that had grown a prefix.
  */
 
-/** The concurrency-lock sentence, exactly as long as it has been shown. */
-const ALREADY_RUNNING_SENTENCE = "Another ingest is running. That is a retry signal, not a failure.";
+/**
+ * The concurrency-lock sentence, exactly as long as it has been shown.
+ *
+ * ONE copy, and it is the texts module's: the assertion below compares the whole sentence, so
+ * a reworded module is still pinned and this file cannot disagree with what the panel renders.
+ */
+const ALREADY_RUNNING_SENTENCE = ingestText("noticeAlreadyRunning");
 
 const json = (body: unknown, status: number): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -118,7 +124,7 @@ describe("use-ingest: the two allow-listed codes are the host's answer, not the 
     // lock's "retry signal" sentence must not appear.
     expect(noticeFor(new ApiError(409, "job_still_working", "request failed with 409"))).toEqual({
       kind: "error",
-      message: "The host refused this request: job_still_working.",
+      message: ingestText("refusalHostSaid")("job_still_working"),
     });
   });
 
@@ -127,7 +133,7 @@ describe("use-ingest: the two allow-listed codes are the host's answer, not the 
     // front of it: the operator has to tell a job that MOVED from one that is WORKING.
     expect(noticeFor(new ApiError(409, "job_changed", "the job moved under this request"))).toEqual({
       kind: "error",
-      message: "job_changed: the job moved under this request",
+      message: ingestText("refusalCodePrefix")("job_changed", "the job moved under this request"),
     });
   });
 });

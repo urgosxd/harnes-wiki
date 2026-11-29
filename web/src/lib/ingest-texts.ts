@@ -1,0 +1,531 @@
+/**
+ * @file src/lib/ingest-texts.ts
+ * @description Every sentence the ingest surface shows, in ONE module, in ONE locale.
+ *
+ * ## Why a texts module and not literals at the call sites
+ *
+ * The ingest surface grew across five files and four phases, and its copy ended up in exactly
+ * the places it was first needed: a `switch` in `ingest.ts`, a `Record` in `IngestJobView.tsx`,
+ * a template in `use-ingest.ts`, a `title` attribute in `IngestJobsPanel.tsx`. That is fine
+ * until the sentences have to change together, and then it is a search: the same fact is
+ * spelled once per nesting level and the copies drift.
+ *
+ * So this file is the ONE place a reader looks for what the surface says. Structure is the
+ * point, not brevity: the map is keyed by locale, `es` is the only entry today, and a key that
+ * is missing here is a COMPILE ERROR where it is read (see `ingestText`), never `undefined`
+ * rendered into a panel.
+ *
+ * ## Sentences with data are FUNCTIONS in the map, not concatenation at the call site
+ *
+ * `describeJob` composes "Source saved · compiling · finalizing" out of a state word and a
+ * stage label. Doing that with `+` in `ingest.ts` would leave the glue — a `·`, a spacing, a
+ * comma — outside this file, which is exactly where a translation breaks first. So the whole
+ * sentence is a function here and the caller passes the data: `ingestText("describeCompiling")(
+ * ingestDone, stageLabel(stage))`.
+ *
+ * ## What this module is NOT
+ *
+ *  - It imports NOTHING, from `ingest.ts`, from a component or from a library: copy is data,
+ *    and a format module that depends on the reader it formats for is a cycle waiting to
+ *    happen. The one function it imports is the vocabulary of a stage, and even that is asked
+ *    for by the caller as an argument instead (`describeIngesting(stageLabel(...))`).
+ *  - It decides no state. `lintStateBody` and friends were `switch`es over a state in a
+ *    component; the STATE is still `jobLintPresence`'s and `readDimensionLint`'s, and this
+ *    module only answers "what does this state read as".
+ *  - It carries no markup, no class names and no test ids. A sentence is text.
+ *
+ * ## Neutral Spanish, and why the wire's own words are left alone
+ *
+ * The copy is neutral Spanish: no regional address, no second person singular, no local verb.
+ * Where a sentence names a value from the wire — a `Stack`, a `payload`, the `HIGH`/`MEDIUM`/
+ * `LOW` threat buckets, `blocked: true`, a stage word — it quotes it exactly, because those are
+ * the producer's identifiers and translating them would hide what the payload said. The same
+ * rule the components already follow for a status word applies here to the copy about it.
+ */
+
+/**
+ * The one locale this build ships.
+ *
+ * `IngestLocale` is derived from the map below, so adding a locale is adding a key to
+ * `INGEST_TEXTS` and nothing else; every reader already asks for the active locale.
+ */
+export const INGEST_TEXTS = {
+  es: {
+    // -----------------------------------------------------------------------
+    // The panel: header, the document list, the form and its controls
+    // -----------------------------------------------------------------------
+
+    /** The panel's own title, in the window's header. */
+    panelTitle: "Trabajos de ingestión",
+    backToChat: "Volver al chat",
+    /** The accessible name of the blocked surface, when the link names no Stack. */
+    stackRequiredLabel: "Stack obligatorio",
+    noStackHeading: "Este enlace no tiene Stack",
+    /** The Stack control's label, its accessible name and the heading of one option. */
+    stackControl: "Stack",
+    chooseStack: "Elegir un Stack…",
+    sourceLabel: "Fuente",
+    /**
+     * The placeholder names the TWO shapes a source may have, because a path is resolved on the
+     * machine running the ingest service and not in this container. The double spaces are
+     * deliberate: they are the visual break between the two examples.
+     */
+    sourcePlaceholder: "https://example.com/article  o  una ruta en el host de origen",
+    compileAfterIngesting: "Compilar después de la ingestión",
+    startIngest: "Iniciar ingestión",
+    starting: "Iniciando…",
+    uploadSectionLabel: "Subir un documento",
+    chooseDocument: "Elegir un documento",
+    uploading: "Subiendo…",
+    uploadHint:
+      "El archivo se guarda aquí y después se entrega al servicio de ingestión por URL. Su extensión decide cómo se analiza, así que conviene conservarla.",
+    documentsSectionLabel: "Documentos subidos",
+    uploadedHeading: "Subidos",
+    noDocuments: "Todavía no hay documentos subidos.",
+    ingestDocument: "Ingestar",
+    /** A row's accessible name keeps the historical "Eliminar <file>" key, per the owner. */
+    deleteDocumentLabel: (filename: string) => `Eliminar ${filename}`,
+    removeFromWiki: "Quitar del wiki",
+    removing: "Quitando…",
+    referenceHint:
+      "Para usar una referencia en lugar de una subida: una URL la descarga el servicio de ingestión, y una ruta se resuelve en la máquina que lo ejecuta, no dentro de esta aplicación.",
+    recentJobsLabel: "Trabajos recientes",
+    recentHeading: "Recientes",
+    refresh: "Actualizar",
+    loading: "Cargando…",
+    noJobs: "Todavía no hay trabajos.",
+    /** A closed job is a fact about the FOLLOW, not a status of the job, so it is its own word. */
+    live: "en vivo",
+    jobDetailLabel: "Detalle del trabajo",
+    deleteJobLabel: (id: string) => `Eliminar el trabajo ${id}`,
+    delete: "Eliminar",
+    deleting: "Eliminando…",
+    retryJobLabel: (id: string) => `Reintentar el trabajo ${id}`,
+    retry: "Reintentar",
+    retrying: "Reintentando…",
+    /** There is no cancel in this product: a working job is refused, not interrupted. */
+    jobControlHint: "Un trabajo que sigue en marcha se rechaza, no se detiene.",
+    updatingAutomatically: "Actualizando automáticamente…",
+    emptyDetail: "Iniciar una ingestión, o elegir un trabajo de la lista para seguirlo.",
+    dismiss: "Descartar",
+
+    /**
+     * The document mark, in its three states.
+     *
+     * `documentNoData` and `documentNoDataTitle` are the third state — the wiki could not be
+     * read — and the title is part of the contract rather than decoration: it is the only place
+     * the reason is stated, and it says out loud that unknown is NOT "not ingested", because the
+     * user would act on the difference.
+     */
+    documentNoDataMark: "sin datos",
+    documentNoDataTitle:
+      "Sin datos: no se pudo leer el wiki, así que se desconoce si este documento está ingestado en este Stack. Eso no es lo mismo que no ingestado.",
+    documentIngestedMark: "✓",
+    documentIngestedTitle: "Ingestado: el wiki tiene estos mismos bytes en este Stack ahora mismo.",
+
+    // -----------------------------------------------------------------------
+    // One job: the two fixed phases, the attempts, the payload's dimensions
+    // -----------------------------------------------------------------------
+
+    /** The job's own accessible name. The id is data, so it is an argument. */
+    jobSectionLabel: (id: string) => `Trabajo de ingestión ${id}`,
+    /** `Ingest` and `Compile` are the two state machines, and each is a heading and a label. */
+    ingestTitle: "Ingestión",
+    compileTitle: "Compilación",
+    ingestStagesLabel: "Etapas de la ingestión",
+    compileStagesLabel: "Etapas de la compilación",
+    compileBlockedHint:
+      "La compilación nunca comenzó: la ingestión de la que depende falló. Volver a guardar la fuente es lo que lo resuelve, no esperar.",
+    compileRetryBusyHint: "La fuente está guardada. Solo la compilación necesita un reintento.",
+    compileRetryFailedHint:
+      "La fuente está guardada. Volver a ejecutar la compilación para terminar el wiki.",
+    closedAtLabel: "Cerrado",
+    compilerDimensions: "Dimensiones del compilador",
+    stageRowLabel: "Etapa",
+    /** Not a stage name: the run closed, so there is no stage it is in. */
+    noCurrentStage: "sin etapa actual",
+    stageSeparator: " · ",
+    stageNotReported: "La etapa no se informa para este trabajo.",
+    /**
+     * Chunks and requests, as the compile's own `detail`. `undefined` and `0` are different
+     * facts and the caller drops the line entirely for the first; a zero stated here is a
+     * measurement.
+     */
+    detailChunks: (count: number) => `${count} ${count === 1 ? "fragmento" : "fragmentos"}`,
+    detailRequests: (count: number) => `${count} ${count === 1 ? "petición" : "peticiones"}`,
+    /** The two counts joined into one line, so the separator lives here and not at the call site. */
+    detailEmbedded: (parts: readonly string[]) => `Incrustado ${parts.join(" en ")}`,
+    /** Indeterminate: the pipeline knows a total only on `page_generation` and `finalize`. */
+    workingIndeterminate: "Trabajando: esta etapa no informa un total",
+    progressCount: (completed: number, total: number) => `${completed} de ${total}`,
+    /**
+     * The trailing marker that stops "109 de 109" reading as a frozen "=": the counters reach
+     * the total while the stage is still closing, and without this word a complete-looking pair
+     * on a RUNNING stage reads as stuck.
+     */
+    stillWorking: " — sigue trabajando",
+    compileProgressLabel: "Progreso de la compilación",
+    attemptsLabel: "Intentos",
+    noAttempts: "Todavía no hay intentos.",
+    /** An attempt with no `endedAt` is in flight; one with an `error` rolled back. */
+    attemptInFlight: "en curso",
+    attemptRolledBack: "revertido",
+    attemptDone: "hecho",
+
+    /**
+     * Why a DIMENSION did not run, from the payload's `dimensions[]`.
+     *
+     * Four different facts and each sends a reader somewhere else: `not-in-route` is a
+     * configuration answer, `disabled` is the service's, `declined` is the caller's, and
+     * `not-attempted` is the pipeline admitting it never got there. Never one shared word.
+     */
+    dimensionSkipNotInRoute: "Esta dimensión no participa en el flujo de esta ingestión.",
+    dimensionSkipDisabled: "La dimensión está deshabilitada en este despliegue.",
+    dimensionSkipDeclined: "El servicio eligió no ejecutarla.",
+    dimensionSkipNotAttempted: "Nunca se alcanzó.",
+
+    // -----------------------------------------------------------------------
+    // The list's one-line summary, and the pipeline's stage vocabulary
+    // -----------------------------------------------------------------------
+
+    /**
+     * `describeJob`'s line. Deliberately not a status: it names which HALF is still moving,
+     * because "Ingestando", "Compilando" and "Compilación fallida" lead to different actions.
+     */
+    describeIngestFailed: "La ingestión falló",
+    describeWaitingToStart: "Esperando para comenzar",
+    describeIngesting: (stage: string) => `Ingestando · ${stage}`,
+    describeUnchanged: "Sin cambios",
+    describeSourceSaved: "Fuente guardada",
+    describeCompileQueued: (ingestDone: string) => `${ingestDone} · compilación en cola`,
+    describeCompiling: (ingestDone: string, stage: string) =>
+      `${ingestDone} · compilando · ${stage}`,
+    describeCompiled: (ingestDone: string) => `${ingestDone} · compilado`,
+    /** `busy` is NOT a failure: the source is on disk, only the compile needs a retry. */
+    describeCompileBusy: (ingestDone: string) =>
+      `${ingestDone} · compilación ocupada — reintentar la compilación`,
+    describeCompileSkipped: (ingestDone: string) => `${ingestDone} · compilación omitida`,
+    describeCompileFailed: (ingestDone: string) => `${ingestDone} · compilación fallida`,
+
+    /**
+     * One sentence per stage, because the stages are the pipeline's own boundaries: a stage
+     * that is not measured can never be displayed, so an unlisted word is shown as itself.
+     */
+    stageDetecting: "detectando el tipo de fuente",
+    stageFetching: "descargando",
+    stageExtracting: "extrayendo contenido",
+    stagePreparing: "preparando",
+    stageCommitting: "confirmando",
+    stageProjecting: "proyectando",
+    stageJournaling: "registrando",
+    stageDetectChanges: "detectando cambios",
+    stageExtraction: "extracción",
+    stagePageGeneration: "generando páginas",
+    stageFinalize: "finalizando",
+    /** The wire's own word, kept: it names the output, not an action. */
+    stageEmbeddings: "embeddings",
+    stageQueued: "en cola",
+    stageWaiting: "esperando",
+
+    // -----------------------------------------------------------------------
+    // The lint strip: one aggregate verdict per job, after the compile
+    // -----------------------------------------------------------------------
+
+    /**
+     * What the strip is a result OF.
+     *
+     * `job.lint` is ONE aggregate key on the job, and a heading that says only "Lint" leaves the
+     * reader to decide the scope — "informó 77 hallazgos" fills that gap with a per-dimension
+     * claim nothing here can support. So the label says job-level and names no dimension.
+     */
+    lintScopeLabel: "Compuerta de lint — resultado a nivel del trabajo",
+    /** The five state badges, and each one is a distinct word on purpose. */
+    lintBadgePending: "pendiente",
+    lintBadgeNotRun: "no ejecutado",
+    lintBadgeClean: "limpio",
+    lintBadgeReported: "hallazgos",
+    lintBadgeUnreadable: "ilegible",
+    /** Three verdicts, three sentences: none may borrow another's words. */
+    lintVerdictProceed: "El lint autorizó este trabajo a continuar.",
+    lintVerdictReview: "El lint pidió que una persona revise este trabajo antes de darlo por bueno.",
+    lintVerdictDismiss: "El lint descartó este trabajo, así que sus resultados no deberían tomarse como válidos.",
+    /**
+     * The five states, in words that cannot be mistaken for one another. `pending` and
+     * `not-run` are the two absences and they mean OPPOSITE things, so they never share text.
+     */
+    lintPending:
+      "El lint todavía no se ejecutó. Es un veredicto posterior al hecho, así que llega cuando la ingestión termina.",
+    lintNotRun:
+      "El lint no se ejecutó para este trabajo, así que nada aquí dice si el contenido lo aprobaría.",
+    lintClean: "El lint se ejecutó y no encontró nada que informar.",
+    lintUnreadable:
+      "El resultado de lint de este trabajo no se pudo leer, así que nada aquí dice si el contenido lo aprobaría.",
+    lintReported: (count: number) =>
+      `El lint se ejecutó e informó ${count} ${count === 1 ? "hallazgo" : "hallazgos"}.`,
+    lintBlocked: "El lint bloqueó esta ingestión: el trabajo se detuvo por lo que encontró.",
+    /**
+     * One threat bucket, as the strip and the per-dimension boxes both draw it. It is a row and
+     * not a sentence, which is why it is here: the separator and the order are format, and the
+     * threat name is the payload's identifier, quoted.
+     */
+    threatRow: (threat: string, count: number) => `${threat}: ${count}`,
+    /**
+     * The per-rule note.
+     *
+     * ITS OWN KEY on purpose: this sentence stops being true the moment the findings list
+     * arrives, and when it does, the replacement is one line — "se muestran N de M" for a
+     * truncated list — edited HERE and not searched for across components. Nothing else in the
+     * strip depends on it, so it can change alone.
+     */
+    lintPerRuleDetail:
+      "El detalle por regla no se expone por trabajo; aquí solo se informan los totales anteriores.",
+
+    // -----------------------------------------------------------------------
+    // Each dimension's contribution to that verdict
+    // -----------------------------------------------------------------------
+
+    /** The section's heading and its accessible name: it is one block, not a second strip. */
+    lintPerDimension: "Lint por dimensión",
+    lintDimensionUnreadable:
+      "El lint por dimensión de este payload no se pudo leer, así que nada aquí dice qué encontró cada dimensión.",
+    /** `{}` with a zero total: nothing was MEASURED. Not "did not run", and no boxes. */
+    lintDimensionNothingMeasured:
+      "No se informó ninguna medición por dimensión para este trabajo.",
+    /**
+     * The same fact once the job total makes it consequential, as ONE sentence.
+     *
+     * `{}` beside a non-zero total used to be said twice — this statement AND a reconciliation
+     * declaration about the same numbers — which is one fact wearing two voices. So the
+     * sentence carries its own consequence and no second line is drawn. `N` is the job's own
+     * `findingCount`, which is the number the reader came for; the `(s)` is deliberate, because
+     * the payload reports a count and singular/plural agreement is a guess this sentence does
+     * not need to make.
+     */
+    lintDimensionUnattributed: (jobTotal: number) =>
+      "No se informó ninguna medición por dimensión para este trabajo; el trabajo informa " +
+      `${jobTotal} hallazgo(s), así que la atribución por dimensión no está disponible.`,
+    /** It RAN and found nothing: a measurement, and it is stated as one. */
+    lintDimensionFoundNothing: "Se ejecutó y no encontró nada.",
+    lintDimensionFound: (count: number) => `Se ejecutó y encontró ${count} hallazgo(s).`,
+    /** A dimension with no entry while others have one: declared, never painted as a state. */
+    lintDimensionNoEntry:
+      "No hay entrada para esta dimensión, aunque el payload informa otras.",
+    /** The three reasons a dimension's LINT did not run, each in the operator's own terms. */
+    lintReasonDisabled: "está deshabilitada en este despliegue",
+    lintReasonDeclined: "el servicio eligió no ejecutarla",
+    lintReasonNotAttempted: "nunca se intentó",
+    /**
+     * A reason this build does not know is spelled out RAW rather than dropped: deleting a
+     * reported reason over its vocabulary would hide the one thing the payload was explaining.
+     */
+    lintDimensionUnknownReason: (reason: string) =>
+      `el payload da una razón que esta compilación no conoce (${reason})`,
+    lintDimensionDidNotRun: (reason: string) => `No se ejecutó: ${reason}.`,
+    /** A dimension's box, addressed by name. */
+    lintDimensionLabel: (name: string) => `Lint de ${name}`,
+    /** The block's own fact, beside the state rather than instead of it. */
+    lintDimensionBlocked: "Los hallazgos de esta dimensión bloquearon el trabajo.",
+    /** Findings the payload could not attribute; only drawn when there are some. */
+    lintDimensionUnstamped: (count: number) =>
+      `${count} ${count === 1 ? "hallazgo" : "hallazgos"} sin procedencia: ` +
+      "el payload no dice qué dimensión los produjo.",
+    /**
+     * `blocked: false` on the wiki, in words, because the flag alone reads as "passed".
+     *
+     * DECLARED COUPLING, NOT AN ASSUMPTION: this sentence is TRUE ONLY while the compiler's gate
+     * admits the KG alone. Its source is the `llm-wiki-compiler` repository — NOT this one — at
+     * `packages/wiki/src/dimensions/blocking-eligibility.ts:40`:
+     *
+     *     const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
+     *
+     * That file exists nowhere in this repository, so NOTHING HERE CAN TEST THIS CITATION: a
+     * test asserting that path would assert a file only a developer's laptop has. What this
+     * repository can do is keep the coupling findable, which is why the repository and the path
+     * inside it are written out: the next reader opens the file that decides this sentence.
+     *
+     * IF THAT LIST CHANGES, THIS SENTENCE BECOMES A LIE. The moment `wiki` joins it, a HIGH
+     * finding in the wiki can reject a run and this line would keep telling an operator the
+     * opposite — which is why whoever edits that line in the compiler has to change this
+     * sentence with it.
+     *
+     * WHERE IT IS DRAWN: once, at the level of the per-dimension SECTION, never inside a box. It
+     * is a property of the GATE and not of the wiki's box, and a box whose only sentence is an
+     * admonition about what its dimension does not do reads as a broken box.
+     */
+    wikiGateParticipation:
+      "El wiki no participa en la compuerta: un hallazgo HIGH aquí no puede rechazar un trabajo.",
+    /** The same coupling from the other side: a blocked wiki is a payload nothing explains. */
+    wikiBlockedUnexpected:
+      "Payload inesperado: este wiki informa blocked: true, pero el contrato de esta compilación dice que solo el KG puede bloquear un trabajo, así que nada aquí explica qué significa ese bloqueo.",
+    /**
+     * The arithmetic the CLIENT enforces, with BOTH numbers.
+     *
+     * "Inconsistente" alone leaves a reader nothing to report to whoever produced the payload:
+     * `computed` is what the client added up and `reported` is what the job claims.
+     */
+    lintMismatchTotal: (computed: number, reported: number) =>
+      "Los recuentos por dimensión no cuadran con el total del trabajo: las dimensiones más " +
+      `los hallazgos sin procedencia suman ${computed}, mientras que el trabajo informa ${reported}.`,
+    lintMismatchBucket: (component: string, computed: number, reported: number) =>
+      `Los recuentos de ${component} no cuadran con el total del trabajo: los recuentos por ` +
+      `dimensión suman ${computed}, mientras que el trabajo informa ${reported}.`,
+
+    // -----------------------------------------------------------------------
+    // The poll loop's own sentences
+    // -----------------------------------------------------------------------
+
+    /** A host without job tracking is a deployment fact, not a job that vanished. */
+    pollUnavailable:
+      "Este host no rastrea trabajos de ingestión, así que el estado no se puede leer.",
+    /** 404 is retention: the window is named, because it explains what happened. */
+    pollUnknown:
+      "Este trabajo ya no es conocido por el host. Los trabajos cerrados se conservan durante una hora y como máximo 200 por host, así que puede haber expirado.",
+    pollServerAnswered: (status: number) => `El servidor respondió ${status}.`,
+    /**
+     * Not `unknown`: the job IS known and its last state is on screen. What stopped is
+     * progress, and the honest word is the difference between a user waiting and a user acting.
+     */
+    pollStalled:
+      "Este trabajo no avanzó durante un rato, lo que suele significar que el proceso que lo ejecutaba se detuvo a mitad de camino. Su último estado se muestra abajo; no va a avanzar.",
+    /**
+     * The bounded retry, stated as evidence: how long nothing answered, and what the last
+     * attempt said. Exact rather than rounded up to something reassuring.
+     */
+    pollNoReadSucceeded: (waited: string, lastFailure: string) =>
+      `Ninguna lectura de este trabajo funcionó durante ${waited}, así que se dejó de seguirlo. ` +
+      "El último estado que informó se muestra abajo; si sigue en marcha es algo que se " +
+      `desconoce. El último intento dijo: ${lastFailure}`,
+    /** The wait, in the units a person reads. `s` and `min` are what those units are called. */
+    durationSeconds: (seconds: number) => `${seconds} s`,
+    durationMinutes: (minutes: number) => `${minutes} min`,
+    durationMinutesSeconds: (minutes: number, seconds: number) => `${minutes} min ${seconds} s`,
+
+    // -----------------------------------------------------------------------
+    // The notices the hook raises, and the refusals they carry
+    // -----------------------------------------------------------------------
+
+    /**
+     * What a poll that ended without a server sentence says, by reason. Four different facts and
+     * four different pieces of advice: `503` may change, `404` is retention, and a stalled job
+     * is known but dead.
+     */
+    noticeUnavailable:
+      "Este host no rastrea trabajos de ingestión. El trabajo puede seguir en marcha; simplemente no se puede leer.",
+    noticeUnknown: "Este trabajo ya no es conocido por el host.",
+    noticeStalled:
+      "Este trabajo dejó de avanzar. Se muestra su último estado; no va a terminar.",
+    noticeUnreadable: "No se pudo leer el estado del trabajo.",
+    /** A `503` with no code is "not configured" or "not tracked", and they are not the same. */
+    noticeNotConfigured:
+      "Este despliegue no tiene configurado ningún servicio de ingestión, así que el estado de los trabajos no se puede leer.",
+    noticeNotTracking: "El servicio de ingestión no rastrea trabajos.",
+    /**
+     * The concurrency lock. Kept as its own fact and its own sentence: the host's own body for
+     * that lock says less than this, and the operator has to read "reintentar", not "falló".
+     */
+    noticeAlreadyRunning: "Hay otra ingestión en marcha. Eso es una señal para reintentar, no un fallo.",
+    /**
+     * A job-control refusal. The CODE is the fact, so it is the subject of the sentence when the
+     * body said nothing usable — `request failed with 409` reads like a transient network fault
+     * and invites exactly the retry loop this surface refuses.
+     */
+    refusalHostSaid: (code: string) => `El host rechazó esta petición: ${code}.`,
+    refusalServiceSaid: (status: number) =>
+      `El servicio de ingestión rechazó esta petición (${status}).`,
+    /**
+     * The host DID say something: its sentence reaches the screen with the code in front of it,
+     * because the operator has to tell a job that MOVED from one that is WORKING.
+     */
+    refusalCodePrefix: (code: string, said: string) => `${code}: ${said}`,
+    /**
+     * A document refusal's OWN fallback, used only when the answer said nothing at all.
+     *
+     * The two document refusals are OPPOSITES, so one shared sentence would state the opposite
+     * of one of them: "this document is ingested; retract it before it can be deleted" is the
+     * delete guard's fact, and "there is no ingest in that Stack" is the retraction's. Stated as
+     * a fact and never as an instruction, because a refusal with no body is not something these
+     * sentences can tell the operator to go and do.
+     */
+    documentRefusalIngested:
+      "Este documento está ingestado; hay que retirarlo antes de poder eliminarlo.",
+    documentRefusalNotIngested:
+      "No hay ninguna ingestión de este documento en este Stack, así que no hay nada que retirar.",
+    /**
+     * A deployment gap, stated as the deployment fact it is: it names what the operator can act
+     * on, and it must not read as "nothing was there" — nothing was REMOVED.
+     */
+    retractionUnavailable:
+      "Este despliegue no ofrece la retirada de fuentes, así que no se quitó nada del wiki.",
+    /**
+     * Not a failure and not a refusal: the run WAS started. It names the consequence the reader
+     * needs — this panel cannot follow it, so the detail is empty rather than showing the
+     * previous run — and the one place the new job can be found.
+     */
+    retryNamedNoJob:
+      "El reintento se aceptó pero no nombró ningún trabajo, así que este panel no puede seguir la nueva ejecución. Hay que buscarla en la lista de recientes.",
+    /**
+     * A read that failed while the follow KEEPS GOING. Both halves are load-bearing: what the
+     * read said, and that the job is still being followed. Without the second it reads like the
+     * failure the loop used to end on.
+     */
+    reconnecting: (said: string) =>
+      `El estado del trabajo no se pudo leer en este momento: ${said} ` +
+      "Se sigue intentando, y el último estado permanece en pantalla.",
+    /** The `reconnecting` half for an attempt that never got an answer at all. */
+    noAnswer: "sin respuesta.",
+    /**
+     * The link names no `stackId`, and a READ is blocked.
+     *
+     * It names the parameter AND the shape of a working link, because the link is the only fix
+     * available: there is nothing to type here and no default to fall back on.
+     */
+    missingStackIdProblem:
+      "Esta página necesita un stackId en el enlace. Las lecturas y escrituras de ingestión " +
+      "pertenecen a un solo Stack, así que sin él no hay nada que sea seguro leer. Abrir el " +
+      "enlace que se recibió, que termina en ?stackId=<stack-id>.",
+    /**
+     * A WRITE names no Stack: absent from the link AND never chosen here.
+     *
+     * `missingStackIdProblem` is the copy for a blocked read, where the link is the only fix. A
+     * write has two sources now, so its copy has to name both — a caller that could have passed
+     * a Stack must not be told the link was its only option — and then say the two things that
+     * actually work.
+     */
+    unresolvedStackIdNotice:
+      "Esta ingestión no nombra ningún Stack: no se eligió uno para ella y el enlace tampoco " +
+      "nombra ninguno. Elegir un Stack, o abrir un enlace que termine en ?stackId=<stack-id>.",
+  },
+} as const;
+
+/** The locales this build ships. Derived from the map, so it cannot list a locale that is not one. */
+export type IngestLocale = keyof typeof INGEST_TEXTS;
+
+/** The locale the surface reads today. Spanish is the only one, and it is not a default: it is the entry. */
+export const INGEST_LOCALE: IngestLocale = "es";
+
+/** Every key this build carries, for a caller that has to enumerate the copy (tests included). */
+export type IngestTextKey = keyof (typeof INGEST_TEXTS)[IngestLocale];
+
+/**
+ * The sentence for `key` in the active locale — the ONE way this surface reads copy.
+ *
+ * ## Type safety is the whole reason a key can be missing only at compile time
+ *
+ * The return type is the KEY'S OWN TYPE, not `string`: a key whose value is a plain sentence
+ * returns that sentence, and a key whose value is a template returns that FUNCTION, so a
+ * component that forgets to pass a datum is a compile error rather than `${undefined}` on
+ * screen. Because `IngestLocale` is the map's own key union, a key that does not exist — or a
+ * locale that does not exist — cannot be read at all; there is no `undefined` to render and no
+ * runtime fallback to invent one.
+ *
+ * ## One accessor, not three
+ *
+ * A second helper for templates, or a `t("key", ...args)` that loses the signature, would put
+ * the format back at the call site. So there is ONE function: read the key, then call what it
+ * returns if it is a function.
+ */
+export function ingestText<Key extends IngestTextKey>(
+  key: Key,
+): (typeof INGEST_TEXTS)[IngestLocale][Key] {
+  return INGEST_TEXTS[INGEST_LOCALE][key];
+}

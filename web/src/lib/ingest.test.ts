@@ -21,6 +21,7 @@ import {
   type IngestJob,
   type JobLintState,
 } from "./ingest.ts";
+import { ingestText } from "./ingest-texts.ts";
 
 /**
  * WHY THESE ASSERTIONS
@@ -107,13 +108,13 @@ describe("settling", () => {
       compile: { status: "skipped", progress: null },
     });
     expect(isJobSettled(unchanged)).toBe(true);
-    expect(describeJob(unchanged)).toContain("Unchanged");
+    expect(describeJob(unchanged)).toContain(ingestText("describeUnchanged"));
 
     const succeeded = job({
       ingest: { status: "succeeded", attempts: [] },
       compile: { status: "skipped", progress: null },
     });
-    expect(describeJob(succeeded)).toContain("Source saved");
+    expect(describeJob(succeeded)).toContain(ingestText("describeSourceSaved"));
     expect(describeJob(succeeded)).not.toEqual(describeJob(unchanged));
   });
 
@@ -122,8 +123,15 @@ describe("settling", () => {
       ingest: { status: "succeeded", attempts: [] },
       compile: { status: "busy", progress: null },
     });
-    expect(describeJob(busy)).not.toMatch(/failed/i);
-    expect(describeJob(busy)).toMatch(/retry the compile/i);
+    // The two sentences are compared THROUGH the texts module, one key each: a `busy` compile
+    // must read as the retry signal it is and never as the failure sentence beside it. A
+    // second copy of either string here would let a reworded module go unnoticed.
+    expect(describeJob(busy)).not.toBe(
+      ingestText("describeCompileFailed")(ingestText("describeSourceSaved")),
+    );
+    expect(describeJob(busy)).toContain(
+      ingestText("describeCompileBusy")(ingestText("describeSourceSaved")),
+    );
     expect(compileRetryable(busy)).toBe(true);
   });
 
@@ -168,14 +176,19 @@ describe("settling", () => {
           compile: { status: "running", stage: "finalize", progress: null },
         }),
       ),
-    ).toMatch(/compiling · finalizing/);
+    ).toBe(
+      ingestText("describeCompiling")(
+        ingestText("describeSourceSaved"),
+        ingestText("stageFinalize"),
+      ),
+    );
   });
 });
 
 describe("stages", () => {
   it("renders the pipeline's own stage names", () => {
-    expect(stageLabel("page_generation")).toBe("generating pages");
-    expect(stageLabel("detect_changes")).toBe("detecting changes");
+    expect(stageLabel("page_generation")).toBe(ingestText("stagePageGeneration"));
+    expect(stageLabel("detect_changes")).toBe(ingestText("stageDetectChanges"));
   });
 
   it("shows an unknown stage as itself rather than hiding it", () => {
@@ -183,7 +196,7 @@ describe("stages", () => {
   });
 
   it("says 'waiting' when no stage is reported yet", () => {
-    expect(stageLabel(undefined)).toBe("waiting");
+    expect(stageLabel(undefined)).toBe(ingestText("stageWaiting"));
   });
 });
 
@@ -261,7 +274,7 @@ describe("stop reasons that are not failures", () => {
     });
 
     expect(outcome.reason).toBe("unavailable");
-    expect(outcome.message).toMatch(/does not track ingest jobs/);
+    expect(outcome.message).toBe(ingestText("pollUnavailable"));
   });
 
   it("reports 404 as an expired/unknown job, with the retention window named", async () => {
@@ -274,7 +287,7 @@ describe("stop reasons that are not failures", () => {
     });
 
     expect(outcome.reason).toBe("unknown");
-    expect(outcome.message).toMatch(/one hour/);
+    expect(outcome.message).toBe(ingestText("pollUnknown"));
     // The two reasons must never be the same outcome.
     expect(outcome.reason).not.toBe("unavailable");
   });
@@ -321,7 +334,7 @@ describe("stop reasons that are not failures", () => {
     expect(outcome.reason).toBe("stalled");
     // It DID return the last state: the UI can still show where it stopped.
     expect(outcome.job?.ingest.stage).toBe("committing");
-    expect(outcome.message).toMatch(/stopped mid-way|not advanced|will not advance/);
+    expect(outcome.message).toBe(ingestText("pollStalled"));
     expect(delays.length).toBeLessThan(5);
   });
 
@@ -409,7 +422,7 @@ describe("stop reasons that are not failures", () => {
     });
 
     expect(outcome.reason).toBe("unknown");
-    expect(outcome.message).toMatch(/one hour/);
+    expect(outcome.message).toBe(ingestText("pollUnknown"));
     // Exactly tolerance+1 reads before giving up.
     expect((fetchMock as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(
       MISSING_TOLERANCE + 1,

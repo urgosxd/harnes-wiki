@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
+import { DIMENSION_FINDINGS_TESTID, DimensionFindings } from "./dimension-findings.tsx";
 import {
   COMPILE_STAGES,
   INGEST_STAGES,
@@ -10,6 +11,7 @@ import {
   type IngestJob,
   type JobLintState,
 } from "../lib/ingest.ts";
+import { ingestText } from "../lib/ingest-texts.ts";
 
 /**
  * WHAT THESE TESTS ARE ALLOWED TO CATCH
@@ -84,10 +86,11 @@ describe("IngestJobView: a lint that has not run is not a lint that found nothin
     render(<IngestJobView job={job({ ingest: { status: "succeeded", attempts: [] } })} />);
 
     expect(screen.getByTestId("lint-state-not-run")).toBeDefined();
-    // The absence is stated as an absence. "clean" and "no findings" both describe a run
-    // that happened; neither may stand in for one that did not.
-    expect(strip().textContent ?? "").not.toMatch(/clean/i);
-    expect(strip().textContent ?? "").not.toMatch(/no findings/i);
+    // The absence is stated as an absence. The clean sentence and the "found nothing" one both
+    // describe a run that happened; neither may stand in for one that did not. Both are read
+    // from the module, so a reworded sentence keeps this assertion honest.
+    expect(strip().textContent ?? "").not.toContain(ingestText("lintClean"));
+    expect(strip().textContent ?? "").not.toContain(ingestText("lintDimensionFoundNothing"));
   });
 
   it("reads a present lint with no findings as an ANSWER, distinct from not running", () => {
@@ -161,6 +164,13 @@ describe("IngestJobView: the lint strip reports what the wire carries and nothin
 
     expect(sentences.every((text) => text.trim() !== "")).toBe(true);
     expect(new Set(sentences).size).toBe(3);
+    // And each one IS its own key, in the producer's order: a collapse in the module would fail
+    // here as well as at the set above.
+    expect(sentences).toEqual([
+      ingestText("lintVerdictProceed"),
+      ingestText("lintVerdictReview"),
+      ingestText("lintVerdictDismiss"),
+    ]);
   });
 
   it("says the ingest was blocked when the lint blocked it", () => {
@@ -170,7 +180,7 @@ describe("IngestJobView: the lint strip reports what the wire carries and nothin
       />,
     );
 
-    expect(screen.getByTestId("lint-blocked").textContent ?? "").toMatch(/blocked/i);
+    expect(screen.getByTestId("lint-blocked").textContent).toBe(ingestText("lintBlocked"));
   });
 
   it("says the per-rule detail is not exposed, without linking anywhere", () => {
@@ -180,20 +190,25 @@ describe("IngestJobView: the lint strip reports what the wire carries and nothin
       />,
     );
 
-    expect(strip().textContent ?? "").toMatch(/per-rule detail is not exposed/i);
+    expect(strip().textContent ?? "").toContain(ingestText("lintPerRuleDetail"));
     expect(strip().querySelector("a")).toBeNull();
   });
 
   it("shows no per-rule note when there is nothing to detail", () => {
     render(<IngestJobView job={job({ lint: lint({ findingCount: 0 }) })} />);
 
-    expect(strip().textContent ?? "").not.toMatch(/per-rule detail is not exposed/i);
+    expect(strip().textContent ?? "").not.toContain(ingestText("lintPerRuleDetail"));
   });
 });
 
 describe("IngestJobView: the lint strip states its SCOPE, without promising coverage", () => {
-  /** The exact scope label the owner decided on. Pinned character for character. */
-  const SCOPE_LABEL = "Lint gate — job-level result";
+  /**
+   * The exact scope label the owner decided on, read from the module.
+   *
+   * Pinned through `ingestText`, so the label is asserted character for character WITHOUT a
+   * second copy of it here: a reworded module moves the expectation with it.
+   */
+  const SCOPE_LABEL = ingestText("lintScopeLabel");
 
   it("labels the strip as a job-level result, in those exact words", () => {
     // 77 findings with two dimensions in the payload: today's wording ("Lint ran and reported
@@ -229,7 +244,7 @@ describe("IngestJobView: the lint strip states its SCOPE, without promising cove
       const { unmount } = render(<IngestJobView job={job(overrides)} />);
       const text = strip().textContent ?? "";
       expect(text).not.toMatch(/\bwiki\b|\bkg\b/i);
-      expect(text).toMatch(/job-level/i);
+      expect(text).toContain(ingestText("lintScopeLabel"));
       unmount();
     }
   });
@@ -287,7 +302,7 @@ describe("IngestJobView: garbage in the lint key is never a clean bill of health
       expect(screen.queryByTestId("lint-state-clean")).toBeNull();
       expect(screen.queryByTestId("lint-state-not-run")).toBeNull();
       expect(screen.queryByTestId("lint-state-pending")).toBeNull();
-      expect(strip().textContent ?? "").toMatch(/could not be read/i);
+      expect(strip().textContent ?? "").toContain(ingestText("lintUnreadable"));
     });
   }
 
@@ -310,7 +325,8 @@ describe("IngestJobView: garbage in the lint key is never a clean bill of health
     expect(notRun.trim()).not.toBe("");
     expect(pending).not.toBe(notRun);
     for (const text of [pending, notRun]) {
-      expect(text).not.toMatch(/clean|found nothing/i);
+      expect(text).not.toContain(ingestText("lintClean"));
+      expect(text).not.toContain(ingestText("lintDimensionFoundNothing"));
     }
   });
 });
@@ -343,11 +359,11 @@ describe("IngestJobView: compiler dimensions are a report, not a phase", () => {
       "kg: provider refused the batch",
     );
     expect(cards[2]?.querySelector('[data-testid="dimension-skip-reason"]')?.textContent).toBe(
-      "The dimension is disabled in this deployment.",
+      ingestText("dimensionSkipDisabled"),
     );
 
     // Their own section, under a name that cannot be mistaken for a phase.
-    expect(screen.getByText("Compiler dimensions")).toBeDefined();
+    expect(screen.getByText(ingestText("compilerDimensions"))).toBeDefined();
   });
 
   it("gives the four skip reasons four different sentences", () => {
@@ -367,6 +383,13 @@ describe("IngestJobView: compiler dimensions are a report, not a phase", () => {
 
     expect(sentences.every((text) => text.trim() !== "")).toBe(true);
     expect(new Set(sentences).size).toBe(4);
+    // Each reason is its own key, in the order the wire names them: four facts, four sentences.
+    expect(sentences).toEqual([
+      ingestText("dimensionSkipNotInRoute"),
+      ingestText("dimensionSkipDisabled"),
+      ingestText("dimensionSkipDeclined"),
+      ingestText("dimensionSkipNotAttempted"),
+    ]);
   });
 
   it("keeps the lint out of the cards entirely", () => {
@@ -390,8 +413,10 @@ describe("IngestJobView: compiler dimensions are a report, not a phase", () => {
     const { container } = render(<IngestJobView job={job()} />);
 
     expect(screen.queryAllByTestId("dimension-card")).toHaveLength(0);
-    expect(screen.queryByText("Compiler dimensions")).toBeNull();
-    expect(container.textContent ?? "").not.toMatch(/no dimensions/i);
+    expect(screen.queryByText(ingestText("compilerDimensions"))).toBeNull();
+    // A probe, not copy: no block means nothing to say about the array, and this fails if a
+    // future edit invents a "no hay dimensiones" warning for an absence nobody reported.
+    expect(container.textContent ?? "").not.toMatch(/sin dimensiones|ninguna dimensi/i);
   });
 });
 
@@ -518,7 +543,7 @@ describe("IngestJobView: the stepper marks where the work is, not where it has b
 
     // And no duration text anywhere on the surface.
     expect(container.textContent ?? "").not.toMatch(
-      /completed at|elapsed|took \d|duration|startedAt|completedAt|in \d+ m?s/i,
+      /completado a las|transcurrido|duró|duración|iniciado a las|en \d+ (s|min)\b/i,
     );
   });
 
@@ -526,7 +551,7 @@ describe("IngestJobView: the stepper marks where the work is, not where it has b
     render(<IngestJobView job={job({ ingest: { status: "queued", attempts: [] } })} />);
 
     const steppers = screen.getAllByTestId("stage-stepper");
-    expect(steppers[0]?.textContent ?? "").toMatch(/stage is not reported/i);
+    expect(steppers[0]?.textContent ?? "").toContain(ingestText("stageNotReported"));
     expect(steppers[0]?.querySelector('[data-current="true"]')).toBeNull();
   });
 });
@@ -597,13 +622,19 @@ describe("IngestJobView: the blocks read in pipeline order", () => {
     expect(
       compile.compareDocumentPosition(lintStrip) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    // And the whole order, top to bottom: Ingest, Compile, Lint.
-    const blocks = [...container.querySelectorAll('.job__dimensions > [aria-label="Ingest"], .job__dimensions > [aria-label="Compile"], .job__dimensions > [aria-label="Lint gate — job-level result"]')];
-    expect(blocks.map((node) => node.getAttribute("aria-label"))).toEqual([
-      "Ingest",
-      "Compile",
-      "Lint gate — job-level result",
-    ]);
+    // And the whole order, top to bottom: Ingest, Compile, Lint. The three labels are READ from
+    // the module, so the selector and the expectation cannot outlive a reworded heading.
+    const labels = [
+      ingestText("ingestTitle"),
+      ingestText("compileTitle"),
+      ingestText("lintScopeLabel"),
+    ];
+    const blocks = [
+      ...container.querySelectorAll(
+        labels.map((label) => `.job__dimensions > [aria-label="${label}"]`).join(", "),
+      ),
+    ];
+    expect(blocks.map((node) => node.getAttribute("aria-label"))).toEqual(labels);
   });
 
   it("keeps no lint history: a replaced lint replaces the strip", () => {
@@ -678,31 +709,37 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     return value as NonNullable<JobLintState["byDimension"]>;
   }
 
-  // The five sentences, character for character. Pinned here so a rewording is a failure.
-  const NOTHING_MEASURED = "No per-dimension measurement was reported for this run.";
+  /*
+    THE FIVE SENTENCES, AND THE GATE LINE, READ FROM THE TEXTS MODULE.
+
+    Each one is `ingestText(key)` rather than a second copy of the sentence: the assertions below
+    compare rendered text against the module, so the module owns the words and this suite owns the
+    PROPERTY — five states whose sentences must stay pairwise different, three reasons that must
+    stay three, and a gate line that must not appear inside a box.
+  */
+  const NOTHING_MEASURED = ingestText("lintDimensionNothingMeasured");
   /** The same fact once the job total is non-zero: one statement, both halves, no second voice. */
-  function nothingMeasuredWithTotal(total: number): string {
-    return (
-      "No per-dimension measurement was reported for this run; the job reports " +
-      `${total} finding(s), so attribution by dimension is unavailable.`
-    );
-  }
-  const NOT_RUN_DISABLED = "Did not run: it is disabled in this deployment.";
-  const NOT_RUN_DECLINED = "Did not run: the service chose not to run it.";
-  const NOT_RUN_NOT_ATTEMPTED = "Did not run: it was never attempted.";
-  const FOUND_NOTHING = "Ran and found nothing.";
-  const FOUND_THREE = "Ran and found 3 finding(s).";
-  const NO_ENTRY = "No entry for this dimension, although the payload reports others.";
-  const WIKI_GATE =
-    "The wiki does not participate in the gate: a HIGH finding here cannot reject a run.";
+  const nothingMeasuredWithTotal = (total: number) =>
+    ingestText("lintDimensionUnattributed")(total);
+  const NOT_RUN_DISABLED = ingestText("lintDimensionDidNotRun")(
+    ingestText("lintReasonDisabled"),
+  );
+  const NOT_RUN_DECLINED = ingestText("lintDimensionDidNotRun")(
+    ingestText("lintReasonDeclined"),
+  );
+  const NOT_RUN_NOT_ATTEMPTED = ingestText("lintDimensionDidNotRun")(
+    ingestText("lintReasonNotAttempted"),
+  );
+  const FOUND_NOTHING = ingestText("lintDimensionFoundNothing");
+  const FOUND_THREE = ingestText("lintDimensionFound")(3);
+  const NO_ENTRY = ingestText("lintDimensionNoEntry");
+  const WIKI_GATE = ingestText("wikiGateParticipation");
   /**
    * `wiki.blocked: true` is a payload this contract does not describe: the gate's blocking list
    * holds the KG alone, so a blocked wiki is declared instead of read as a gate that does not
    * apply to it.
    */
-  const WIKI_BLOCKED_UNEXPECTED =
-    "Unexpected payload: this wiki reports blocked: true, but this build's contract says only the " +
-    "KG can block a run, so nothing here explains what that block means.";
+  const WIKI_BLOCKED_UNEXPECTED = ingestText("wikiBlockedUnexpected");
 
   function block(): HTMLElement | null {
     return screen.queryByTestId("lint-dimensions");
@@ -821,7 +858,9 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     const text = block()?.textContent ?? "";
     expect(text).not.toContain(NOTHING_MEASURED);
     expect(text).not.toMatch(/do not close against the job total/i);
-    expect(text.match(/No per-dimension measurement/g)).toHaveLength(1);
+    // The statement appears ONCE (its own full stop also matches the semicolon of the longer
+    // form, so a second voice would count 2) and never as the plain zero-total sentence.
+    expect(text.match(new RegExp(ingestText("lintDimensionNothingMeasured"), "g"))).toHaveLength(1);
     // Still no boxes: half a breakdown is not a breakdown.
     expect(boxes()).toHaveLength(0);
   });
@@ -879,11 +918,114 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     expect(sentence("wiki")).toBe(FOUND_THREE);
     expect(screen.getByTestId("lint-dimension-threat-wiki-HIGH").textContent).toContain("2");
     expect(screen.getByTestId("lint-dimension-threat-wiki-LOW").textContent).toContain("1");
-    // A bucket nobody measured renders nothing, never a `0`.
+    // A tier this box did not report renders nothing, never a `0`: only HIGH and LOW were
+    // published, so HIGH and LOW are the only rows.
     expect(screen.queryByTestId("lint-dimension-threat-wiki-MEDIUM")).toBeNull();
     expect(box("wiki").textContent ?? "").not.toMatch(/MEDIUM/);
-    // The dimension that found nothing publishes no bucket at all.
-    expect(screen.queryByTestId("lint-dimension-threat-kg-HIGH")).toBeNull();
+    // The dimension that RAN AND FOUND NOTHING states all three tiers at zero (see the zero-box
+    // test below): a measured zero is not the same claim as a tier nobody reported.
+    expect(screen.getByTestId("lint-dimension-threat-kg-HIGH").textContent).toContain("0");
+  });
+
+  it("draws the tiers HIGH, MEDIUM, LOW in that order, one distinct hook each", () => {
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 6,
+            findingsByThreat: { HIGH: 3, MEDIUM: 2, LOW: 1 },
+            verdict: "review",
+            byDimension: {
+              wiki: dim({ findingCount: 6, findingsByThreat: { HIGH: 3, MEDIUM: 2, LOW: 1 } }),
+              kg: dim(),
+            },
+          }),
+        })}
+      />,
+    );
+
+    // The reconciliation closes, so the boxes are drawn at all.
+    expect(boxes()).toHaveLength(2);
+
+    /*
+      ORDER IS ENFORCED IN CODE, NOT BY THE STYLESHEET.
+
+      The box walks `THREAT_ORDER` — the producer's descending severity order — and filters it, so
+      the rendered order is a property of the list in `IngestJobView.tsx` and not of layout: a later
+      `order:`, `flex-direction` or `column-reverse` cannot reorder the severities, and a stylesheet
+      that hid one would leave the DOM order (what a screen reader and a copy-paste carry) intact.
+      Asserting the DOM is therefore asserting the guarantee, not the rendering.
+
+      `[data-threat]` matches the severity hook only: a zero row carries `data-threat-zero` and
+      `data-threat-count` and NEITHER of those is this attribute.
+    */
+    const tiers = [...box("wiki").querySelectorAll("[data-threat]")];
+    expect(tiers.map((node) => node.getAttribute("data-threat"))).toEqual([
+      "HIGH",
+      "MEDIUM",
+      "LOW",
+    ]);
+    expect(tiers.map((node) => node.textContent)).toEqual([
+      ingestText("threatRow")("HIGH", 3),
+      ingestText("threatRow")("MEDIUM", 2),
+      ingestText("threatRow")("LOW", 1),
+    ]);
+    // Distinct hooks, one per tier: the stylesheet keys one colour per value, so a tier that
+    // borrowed another's attribute would borrow its colour too, and colour would stop being a
+    // second channel beside the word.
+    expect(new Set(tiers.map((node) => node.getAttribute("data-threat"))).size).toBe(3);
+
+    /*
+      AND A WIKI `HIGH` IS DRAWN. Not being able to block a run is not being able to be HIGH: this
+      box has no filter, no suppression and no special case for the wiki, so a payload that stamps
+      a HIGH finding with `wiki` shows it.
+    */
+    expect(box("wiki").textContent).toContain(ingestText("threatRow")("HIGH", 3));
+    expect(box("wiki").querySelector('[data-threat="HIGH"]')).not.toBeNull();
+  });
+
+  it("keeps the tier tone out of the JOB-LEVEL strip, which is a total and not a severity", () => {
+    /*
+      THE TWO SURFACES WEAR DIFFERENT LOOKS ON PURPOSE, and this is the seam between them.
+
+      A per-dimension BOX speaks about one tier per row, so its row carries the tone hook
+      (`data-threat`, the attribute the stylesheet keys a colour on). The job-level STRIP speaks
+      about the job's own aggregate: one number per tier of the whole run. It keeps the plain
+      `lint-strip__threat` look it has always had, and the per-dimension work has no business
+      repainting it.
+
+      Pinned as an ABSENCE on one surface and a PRESENCE on the other, in the SAME render: an edit
+      that handed the hook to every threat row would satisfy the presence assertion while silently
+      colouring the job total, so the absence is the half that bites. And it is absent rather than
+      overridden, so no later rule can key a colour onto it.
+    */
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 2,
+            findingsByThreat: { HIGH: 2 },
+            byDimension: {
+              wiki: dim({ findingCount: 2, findingsByThreat: { HIGH: 2 } }),
+              kg: dim(),
+            },
+          }),
+        })}
+      />,
+    );
+
+    // A REPORTED lint with findings: the only state that draws a job-level threat row at all.
+    expect(strip().getAttribute("data-lint-state")).toBe("reported");
+
+    // The job-level row: its previous look intact, and NO tone hook — not overridden, absent.
+    const jobRow = screen.getByTestId("lint-threat-HIGH");
+    expect(jobRow.className).toBe("lint-strip__threat");
+    expect(jobRow.getAttribute("data-threat")).toBeNull();
+
+    // On the same payload, the per-dimension row DOES carry it: the tone is a per-dimension fact.
+    expect(screen.getByTestId("lint-dimension-threat-wiki-HIGH").getAttribute("data-threat")).toBe(
+      "HIGH",
+    );
   });
 
   it("invents no per-dimension verdict: the verdict is the job's, a box shows a contribution", () => {
@@ -929,7 +1071,7 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     const warned = screen.getByTestId("lint-dimension-mismatch");
     expect(warned.getAttribute("role")).toBe("alert");
     const text = warned.textContent ?? "";
-    expect(text).toMatch(/not close against the job total/i);
+    expect(text).toContain(ingestText("lintMismatchTotal")(3, 8));
     // "inconsistent" alone would be a warning nobody can act on: both numbers are named.
     expect(text).toContain("3");
     expect(text).toContain("8");
@@ -1025,18 +1167,60 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     expect(block()?.getAttribute("data-unstamped-count")).toBe("unreported");
   });
 
-  it("says the wiki does not take part in the gate, and never says it about the KG", () => {
+  it("says the wiki does not take part in the gate ONCE, for the section and never in a box", () => {
     // `blocked: false` on the wiki is NOT a pass: only the KG can reject a run today, so a HIGH
-    // finding from the wiki changes nothing. The box has to say that in words, because the flag
-    // alone reads as "this dimension passed".
+    // finding from the wiki changes nothing. The sentence is a property of the GATE and not of one
+    // dimension's box, so it is drawn once for the section: inside the box it made an empty box
+    // read as a broken one, with an admonition about what its dimension does NOT do as the only
+    // other thing it said.
     render(
       <IngestJobView job={job({ lint: lint({ findingCount: 0, byDimension: { wiki: dim(), kg: dim() } }) })} />,
     );
 
-    expect(box("wiki").textContent ?? "").toContain(WIKI_GATE);
-    expect(box("kg").textContent ?? "").not.toMatch(/gate/i);
+    // Section level: exactly one gate line, and it is the module's sentence.
+    const gateLines = block()?.querySelectorAll('[data-testid="lint-dimension-gate-wiki"]') ?? [];
+    expect(gateLines).toHaveLength(1);
+    expect(gateLines[0]?.textContent).toBe(WIKI_GATE);
+    // And NO box carries it — neither the wiki's, which is the one it used to sit in, nor the KG's.
+    expect(box("wiki").textContent ?? "").not.toContain(WIKI_GATE);
+    expect(box("kg").textContent ?? "").not.toContain(WIKI_GATE);
+    // A box is not a place for an admonition: the wiki's box says what it measured, and that is
+    // its sentence plus the three zero tiers.
+    expect(box("wiki").textContent ?? "").toContain(sentence("wiki"));
     // The gate sentence belongs to `blocked: false` and to nothing else.
     expect(screen.queryByTestId("lint-dimension-wiki-blocked-unexpected")).toBeNull();
+  });
+
+  it("draws a zero box with the three tiers stated as zeros, in the finding box's format", () => {
+    // "Se ejecutó y no encontró nada." with no numbers reads flat and leaves "there is nothing"
+    // indistinguishable from "nobody told me anything". A measured zero IS a measurement, so all
+    // three tiers are drawn — same row, same format as a box with findings — and only the tiers
+    // it did not measure are absent there.
+    render(
+      <IngestJobView job={job({ lint: lint({ findingCount: 0, byDimension: { wiki: dim(), kg: dim() } }) })} />,
+    );
+
+    const zero = box("wiki");
+    const tiers = [...zero.querySelectorAll(".lint-strip__threat")];
+    expect(tiers.map((node) => node.textContent)).toEqual(
+      (["HIGH", "MEDIUM", "LOW"] as const).map((threat) => ingestText("threatRow")(threat, 0)),
+    );
+    /*
+      Marked as the measured zeros they are, so no stylesheet can give one a severity tone: a zero
+      is a value, not an absent tier.
+
+      The tone hook is ABSENT rather than overridden. `data-threat` is the attribute the stylesheet
+      keys a colour on, so a zero that carried it would wear HIGH's red no matter what a later rule
+      said — and colour would be claiming severity where the payload measured none. A zero carries
+      `data-threat-zero` and `data-threat-count` instead, and no `data-threat`.
+    */
+    for (const tier of tiers) {
+      expect(tier.getAttribute("data-threat-zero")).toBe("true");
+      expect(tier.getAttribute("data-threat-count")).toBe("0");
+      expect(tier.getAttribute("data-threat")).toBeNull();
+    }
+    // The sentence still states the fact in words, and the row states it in numbers.
+    expect(sentence("wiki")).toBe(FOUND_NOTHING);
   });
 
   it("declares a blocked wiki as an UNEXPECTED payload instead of drawing the gate line", () => {
@@ -1075,7 +1259,9 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     expect(sentence("wiki")).toBe(FOUND_NOTHING);
     expect(box("wiki").getAttribute("data-lint-box")).toBe("found-nothing");
     // The contribution is reported beside the state, never instead of it.
-    expect(screen.getByTestId("lint-dimension-blocked-wiki").textContent ?? "").toMatch(/block/i);
+    expect(screen.getByTestId("lint-dimension-blocked-wiki").textContent).toBe(
+      ingestText("lintDimensionBlocked"),
+    );
     expect(screen.queryByTestId("lint-dimension-blocked-kg")).toBeNull();
   });
 
@@ -1117,6 +1303,51 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
       expect((strips[0] as HTMLElement).contains(node as Node)).toBe(false);
       expect(node.closest('[data-testid="lint-dimensions"]')).not.toBeNull();
     }
+  });
+
+  it("draws ZERO DOM nodes for the findings-list seam: not a placeholder, not an empty wrapper", () => {
+    /*
+      THE SEAM IS INERT. A per-dimension list of findings is what the owner wants next, and the wire
+      does not carry one: `lint.byDimension` carries counts only, and the measurement (cap,
+      truncation, ordering, payload size) is the compiler's pending spec. So the box is READY to
+      receive the section and draws nothing at all until there is data: no wrapper waiting for
+      content, no aria-hidden placeholder, no heading announcing a list nobody wrote.
+
+      `innerHTML === ""` is the strongest form of that claim: React emitted no element, so there is
+      no node to find and nothing for a stylesheet to make visible later.
+    */
+    const absent = render(<DimensionFindings />);
+    expect(absent.container.innerHTML).toBe("");
+    absent.unmount();
+
+    // An EMPTY list is the same fact as an absent one here: nothing to show, so nothing rendered.
+    const empty = render(<DimensionFindings findings={[]} />);
+    expect(empty.container.innerHTML).toBe("");
+    empty.unmount();
+
+    // And at the call site, inside a real box: the payload carries counts, so the seam is silent
+    // there too - while the box still draws everything it does own.
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 3,
+            findingsByThreat: { HIGH: 3 },
+            byDimension: {
+              wiki: dim({ findingCount: 3, findingsByThreat: { HIGH: 3 } }),
+              kg: dim(),
+            },
+          }),
+        })}
+      />,
+    );
+    expect(boxes()).toHaveLength(2);
+    expect(screen.queryByTestId(DIMENSION_FINDINGS_TESTID)).toBeNull();
+    expect(
+      box("wiki").querySelector(`[data-testid="${DIMENSION_FINDINGS_TESTID}"]`),
+    ).toBeNull();
+    // The seam displaced nothing: the tiers a box with findings owns are still drawn.
+    expect(screen.getByTestId("lint-dimension-threat-wiki-HIGH").textContent).toContain("3");
   });
 
   it("issues no request while drawing the per-dimension boxes", () => {

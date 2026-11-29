@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "./App.tsx";
+import { ingestText } from "./lib/ingest-texts.ts";
 
 /**
  * The ingest surface makes NO tenant-scoped request when the link names no Stack, and
@@ -94,11 +95,16 @@ describe("ingest scoping at the App boundary", () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
 
       expect(ingestCalls(seen)).toHaveLength(0);
-      expect(screen.getByRole("alert").textContent).toContain("needs a stackId in the link");
-      expect(screen.queryByText("Start ingest")).toBeNull();
-      expect(screen.queryByLabelText("Choose a document")).toBeNull();
+      // The blocked surface states the reason in the panel's own words. The sentence is read
+      // from the module, so the assertion still pins the fact (the link must name a stackId)
+      // without holding a second copy of the copy.
+      expect(screen.getByRole("alert").textContent).toBe(ingestText("missingStackIdProblem"));
+      expect(screen.getByRole("alert").textContent).toContain("stackId");
+      // Nothing that would write is offered, and the way back to the chat is.
+      expect(screen.queryByText(ingestText("startIngest"))).toBeNull();
+      expect(screen.queryByLabelText(ingestText("chooseDocument"))).toBeNull();
       // Chat is not the thing being blocked: it is one click away, still empty of ingest.
-      fireEvent.click(screen.getByText("Back to chat"));
+      fireEvent.click(screen.getByText(ingestText("backToChat")));
       expect(screen.queryAllByRole("textbox").length).toBeGreaterThan(0);
       expect(ingestCalls(seen)).toHaveLength(0);
       // Nothing tenant-scoped was requested in this state, before or after the switch:

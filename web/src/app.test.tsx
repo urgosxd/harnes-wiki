@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "./App.tsx";
+import { ingestText } from "./lib/ingest-texts.ts";
 
 /**
  * WHAT THIS FILE PINS
@@ -279,11 +280,13 @@ describe("App ingest scoping from the link", () => {
     // S3: the link it tells people to open no longer carries a user.
     expect(alert.textContent).toContain("?stackId=<stack-id>");
     expect(alert.textContent).not.toContain("?user=");
-    // And there is no ingest surface behind it to read from.
-    expect(screen.queryByLabelText("Source")).toBeNull();
+    // And there is no ingest surface behind it to read from. The label is the ingest panel's
+    // own, read from the module so the same sentence lives in exactly one place.
+    expect(screen.queryByLabelText(ingestText("sourceLabel"))).toBeNull();
 
-    // The rule this exists for: no job list, no document list, no poll, no create.
-    await waitFor(() => expect(screen.getByText("Back to chat")).toBeDefined());
+    // The rule this exists for: no job list, no document list, no poll, no create. The way
+    // back is the panel's control, and it is present.
+    await waitFor(() => expect(screen.getByText(ingestText("backToChat"))).toBeDefined());
     expect(dataReads(calls)).toEqual([]);
   });
 
@@ -322,10 +325,10 @@ describe("App ingest scoping from the link", () => {
     );
 
     fireEvent.click(screen.getByText("Ingest jobs"));
-    fireEvent.change(screen.getByLabelText("Source"), {
+    fireEvent.change(screen.getByLabelText(ingestText("sourceLabel")), {
       target: { value: "https://example.com/a" },
     });
-    fireEvent.click(screen.getByText("Start ingest"));
+    fireEvent.click(screen.getByText(ingestText("startIngest")));
 
     // The create carries it in the body...
     await waitFor(() =>
@@ -366,10 +369,10 @@ describe("App ingest scoping from the link", () => {
     render(<App />);
     await screen.findByText("New chat");
     fireEvent.click(screen.getByText("Ingest jobs"));
-    fireEvent.change(screen.getByLabelText("Source"), {
+    fireEvent.change(screen.getByLabelText(ingestText("sourceLabel")), {
       target: { value: "https://example.com/a" },
     });
-    fireEvent.click(screen.getByText("Start ingest"));
+    fireEvent.click(screen.getByText(ingestText("startIngest")));
 
     // The server's own message reaches the screen, not just its status code: a bare
     // "request failed with 400" names nothing the user can act on.
