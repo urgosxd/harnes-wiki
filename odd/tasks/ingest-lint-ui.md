@@ -105,6 +105,93 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
 - Un job se considera asentado por el par `ingest`/`compile`, nunca por `dimensions` ni por
   `lint`.
 
+## Addendum — el módulo de textos, la paleta por severidad y la costura de hallazgos
+
+Decisiones que esta entrega suma al alcance original, más dos ajustes de forma que vinieron con
+ellas. Van acá porque son las que un lector futuro va a querer "arreglar" sin saber por qué
+están así.
+
+### A1 — La copia de la sección es un MÓDULO, y el español es el único locale
+
+- Vive en `web/src/lib/ingest-texts.ts`: **161 claves** en un solo mapa `es`, de las cuales **34
+tienen valor de función** (plantillas con datos).
+- Un solo accesor tipado, `ingestText(key)`, que devuelve **el tipo de la clave** y no `string`:
+una clave que vale una oración devuelve la oración, y una que vale una plantilla devuelve **esa
+función**, así que un call site al que le falta un dato es un error de compilación y no un
+`${undefined}` en pantalla. `IngestLocale` sale del propio mapa (`keyof typeof INGEST_TEXTS`), así
+que ni una clave inexistente ni un locale inexistente se pueden leer: no hay `undefined` que
+renderizar ni fallback de runtime que inventar.
+- El módulo **no importa nada**, ni un tipo, así que no puede entrar en un ciclo de imports: los
+imports van en la otra dirección, y eso es deliberado.
+- **La sección de ingest ahora está en español**, y el español no es un default: es la entrada
+(`INGEST_LOCALE = "es"`). Traducir es agregar un mapa de otro locale con TODAS las claves, porque
+el compilador no deja leer un locale incompleto.
+- Toda cadena visible de la sección sale de ahí: el panel, los resúmenes de RECENT, los botones,
+las dos tarjetas de fase, la franja de lint con sus cinco estados, las cajas por dimensión con sus
+cinco estados, las cuatro causas de `skipped`, los avisos y las alertas de reconciliación. Los
+tests dejaron de tener copias literales: comparan contra el módulo, así que las pruebas de
+cardinalidad siguen mordiendo (colapsar dos claves hace fallar `expected 4 to be 5` y
+`expected 2 to be 3`) sin que la copia viva en dos lugares.
+
+### A2 — La paleta por severidad, y por qué el color NO lo fija ningún test
+
+HIGH, MEDIUM y LOW, descendentes, y el orden lo garantiza el CÓDIGO (`THREAT_ORDER` recorrido y
+filtrado en `IngestJobView.tsx`), no el layout: ningún `order:` ni `column-reverse` puede
+reordenar lo que lee un lector de pantalla o copia el portapapeles. Con hallazgos se dibujan solo
+los tiers que el payload publicó: un bucket ausente no es un cero medido.
+
+Hay **dos paletas** porque ningún color solo pasa WCAG AA contra los dos fondos (AA contra blanco
+techo la luminancia relativa en ~0.176; AA contra `#0f1115` la exige en ~0.200):
+
+| Tier | Oscuro sobre `#0f1115` | Claro sobre `#ffffff` |
+| --- | --- | --- |
+| HIGH | `#ff8a80` · 8.28:1 | `#b3261e` · 6.54:1 |
+| MEDIUM | `#e0b341` · 9.62:1 | `#7a5b00` · 6.32:1 |
+| LOW | `#8ab4f8` · 8.97:1 | `#1a56b8` · 6.85:1 |
+
+El tono se cuelga del atributo `data-threat` (`.lint-tier[data-threat="HIGH"]` en
+`web/src/styles.css`). Un cero medido **no lleva ese atributo**: lleva `data-threat-zero` y
+`data-threat-count="0"`, así que no puede vestir el rojo de HIGH ni por herencia ni por una regla
+posterior. La fila de la franja del job tampoco lo lleva: conserva `lint-strip__threat` y nada más,
+porque es un total del job y no una severidad.
+
+**El color no está fijado por ningún test, y no se puede fingir que sí**: jsdom no aplica la hoja
+de estilos, así que ninguna aserción ve un color. Lo que los tests sí fijan es la COSTURA: qué
+elemento lleva `data-threat` y cuál no. Fijar el color de verdad necesita **verificación visual**
+(las dos paletas, en los dos `prefers-color-scheme`), que es trabajo pendiente y no una promesa.
+El color tampoco es el único canal: la fila siempre trae la palabra del tier y su conteo.
+
+### A3 — La costura de los hallazgos es INERTE, a propósito
+
+`web/src/components/dimension-findings.tsx` acepta `readonly unknown[]`, **no inventa forma de
+finding**, no agrega ningún campo al wire y **renderiza cero nodos** (ni wrapper vacío, ni
+placeholder): el test afirma `innerHTML === ""`. El call site ya existe dentro de cada caja, así
+que cuando llegue la lista no hay que tocar el layout.
+
+Espera la spec del compilador —**cap, truncación, orden y tamaño del payload**—, porque una lista
+dibujada antes de esas cuatro decisiones es una promesa que este panel no puede cumplir. El texto
+de los dos casos (lista completa y "mostrando N de M") ya tiene su clave: `lintPerRuleDetail`, que
+es propia justamente porque esa oración deja de ser cierta cuando la lista llega truncada.
+
+### A4 — `wiki:created` es DATO del compilador, no un bug de acá
+
+El valor del wire **es literalmente** la cadena `"wiki:created"`, con dos puntos adentro. Se pasa
+tal cual y se renderiza **verbatim**: nada le saca los dos puntos, nada lo prefija ni lo
+reformatea, y un test fija el texto renderizado byte a byte. Si a alguien le suena raro, el
+vocabulario a cambiar es el del compilador, no el de este panel.
+
+### Dos ajustes de forma que vinieron con lo mismo
+
+- **La oración de la compuerta del wiki pasó al nivel de la SECCIÓN.** Es una propiedad de la
+  compuerta y no de una dimensión: adentro de la caja, una caja vacía quedaba con una advertencia
+  sobre lo que su dimensión NO hace como única otra cosa que decía, y eso se lee como una caja
+  rota. La condición no se movió: sigue dependiendo de `blocked === false`, y un wiki con
+  `blocked: true` se sigue declarando payload inesperado.
+- **Ninguna caja queda sin ancla numérica.** Una caja que corrió y no encontró nada dibuja los
+  tres tiers con ceros explícitos (`HIGH 0 · MEDIUM 0 · LOW 0`), en el mismo formato que una caja
+  con hallazgos, porque una medición en cero ES una medición y la prosa sola no distingue "no hay
+  nada" de "nadie me dijo nada".
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -113,6 +200,8 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
 - F3c — Cierre de la verificación independiente: `jobLintPresence` pasa a ser guard-first (un solo punto de entrada, `unreadable` como quinto estado) y se fijan los casos de garbage. Route: inline. Commit `2fa343e`.
 - F4 — Tipos y lectores del lint por dimensión en `web/src/lib/ingest.ts`: `DimensionLintState`, `DimensionLintReading`, `readDimensionLint` y `lintReconciliation`, la única aritmética del cliente. Route: worker. Commit `898f314`.
 - F5 — Render de la contribución por dimensión en `web/src/components/IngestJobView.tsx`, `SpacedParts` como separador de texto en las filas etiqueta/valor, y la oración condicional de la compuerta del wiki. Route: worker. Commit `d418dff`.
+- F6 — Copia de la sección de ingest a un módulo tipado en `web/src/lib/ingest-texts.ts` (161 claves, 34 plantillas, un solo accesor, español como único locale) y migración de todos los call sites y de los tests. Route: worker. Commit `3dd5911`.
+- F7 — Paleta por severidad y costura de hallazgos: `THREAT_ORDER` como garantía de orden, `data-threat` como hook de color con dos paletas AA, el cero sin hook, la compuerta al nivel de sección, el ancla numérica de las cajas en cero y `dimension-findings.tsx` inerte. Route: worker. Commit `3dd5911`.
 
 ## Open risks
 
@@ -200,3 +289,29 @@ del RED: los cuatro casos nuevos de `spaced-parts.test.tsx` fallaban antes del f
 `['a', 'b']` donde se esperaba `['a', 'sep', 'b']`; después, 7/7 verdes y la suite de `web` pasa de
 498 a 502 tests. El fragment ya no se declara como boundary en ningún comentario del componente ni
 del test.
+
+L5 (EVIDENCIA de la entrega del módulo de textos y de la paleta por severidad; **base `dc6732a`**,
+entrega `3dd5911`, medida sobre ese árbol): (a) LA COPIA SE FUE A UN MÓDULO Y LA SECCIÓN QUEDÓ EN
+ESPAÑOL. `web/src/lib/ingest-texts.ts` tiene 161 claves en un solo mapa `es` —34 con valor de
+función— y un solo accesor tipado que devuelve el tipo de la clave; el módulo no importa nada, así
+que no hay ciclo posible. Migrar los call sites incluyó los tests, que ahora comparan contra el
+módulo en vez de repetir la copia: las pruebas de cardinalidad no se debilitaron y se midió con
+mutaciones (colapsar dos claves de estado → `expected 4 to be 5`; colapsar dos de veredicto →
+`expected 2 to be 3`). (b) LA PALETA. Dos paletas porque ningún color solo pasa AA contra
+`#0f1115` y contra `#ffffff`: oscuro 8.28 / 9.62 / 8.97:1, claro 6.54 / 6.32 / 6.85:1. El tono se
+cuelga de `data-threat`, el cero medido no lleva ese atributo y la fila de la franja del job
+tampoco, porque es un total. El orden HIGH/MEDIUM/LOW es del código (`THREAT_ORDER` filtrado), no
+del CSS. **El color no lo fija ningún test**: jsdom no aplica la hoja de estilos, así que eso
+requiere verificación visual y queda declarado como pendiente. (c) LA COSTURA DE HALLAZGOS SIGUE
+INERTE: `dimension-findings.tsx` acepta `readonly unknown[]`, no inventa forma de finding, no
+agrega campo al wire y renderiza cero nodos (`innerHTML === ""`); espera la spec del compilador
+—cap, truncación, orden y tamaño del payload— y su texto ya tiene clave (`lintPerRuleDetail`).
+(d) `wiki:created` ES DATO DEL COMPILADOR: el wire manda literalmente `"wiki:created"`, este panel
+lo pasa y lo renderiza verbatim, un test lo fija byte a byte, y nada de acá le saca los dos puntos.
+(e) Dos correcciones de forma que entraron con lo mismo: la oración de la compuerta del wiki
+subió al nivel de la sección —sigue condicionada a `blocked === false` y un wiki `blocked: true`
+sigue declarándose inesperado— y las cajas en cero ganaron ancla numérica (`HIGH 0 · MEDIUM 0 ·
+LOW 0`). (f) GATES observados en `3dd5911`: `cd web && npx tsc --noEmit && npx vitest run &&
+npm run build` → tsc limpio, 507 tests en 24 archivos verdes, build de producción OK; y el test
+nuevo de costura fija que `lint-threat-HIGH` conserva `lint-strip__threat` sin `data-threat`
+mientras `lint-dimension-threat-wiki-HIGH` lleva `data-threat="HIGH"`.
