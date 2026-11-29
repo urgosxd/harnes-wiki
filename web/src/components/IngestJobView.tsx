@@ -5,8 +5,8 @@ import {
   isCompileSettled,
   isIngestSettled,
   stageLabel,
-  type CompileDimension,
-  type IngestDimension,
+  type CompileDimensionState,
+  type IngestDimensionState,
   type IngestJob,
   type JobDimensionRow,
 } from "../lib/ingest.ts";
@@ -323,7 +323,7 @@ function StageRow({
  * count says nothing, a real zero is stated. The producer omits zeros for the same
  * reason, so a zero here is a genuine measurement rather than a default.
  */
-function detailLine(detail: CompileDimension["detail"]): string | null {
+function detailLine(detail: CompileDimensionState["detail"]): string | null {
   if (detail === undefined) return null;
   const parts: string[] = [];
   if (detail.chunks !== undefined) {
@@ -335,7 +335,7 @@ function detailLine(detail: CompileDimension["detail"]): string | null {
   return parts.length > 0 ? `Embedded ${parts.join(" in ")}` : null;
 }
 
-function ProgressIndicator({ compile }: { compile: CompileDimension }) {
+function ProgressIndicator({ compile }: { compile: CompileDimensionState }) {
   // A bar only means something while the work is MOVING. An animation on a settled
   // compile invents motion for a job that already ended, which is the one thing this
   // surface must not do — and it is not only the blocked case: `skipped` and `failed`
@@ -421,7 +421,7 @@ function ProgressIndicator({ compile }: { compile: CompileDimension }) {
  * loop visible instead of adding a policy of its own. An attempt with no
  * `endedAt` is in flight; one with `error` rolled back.
  */
-function AttemptList({ attempts }: { attempts: IngestDimension["attempts"] }) {
+function AttemptList({ attempts }: { attempts: IngestDimensionState["attempts"] }) {
   if (attempts.length === 0) {
     return <p className="attempts attempts--empty">No attempts yet.</p>;
   }

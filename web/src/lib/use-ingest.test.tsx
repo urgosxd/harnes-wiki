@@ -1000,8 +1000,10 @@ describe("useIngest: it re-attaches to a running job on mount (S6)", () => {
     // Two different kinds of dead: a settled job, and a job whose ingest FAILED while its
     // compile still reads `queued` — nothing will ever start that compile, so adopting it
     // would open the panel on a corpse.
-    const blocked = listJob("job_blocked", "2026-01-01T00:00:08.000Z");
-    blocked.ingest = { status: "failed", stage: "committing", attempts: [], error: "boom" };
+    const blocked: IngestJob = {
+      ...listJob("job_blocked", "2026-01-01T00:00:08.000Z"),
+      ingest: { status: "failed", stage: "committing", attempts: [], error: "boom" },
+    };
     const h = autoResumeHarness([
       listJob("job_done", "2026-01-01T00:00:05.000Z", "succeeded"),
       blocked,

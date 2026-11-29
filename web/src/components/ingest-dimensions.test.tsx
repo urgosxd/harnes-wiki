@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
-import type { IngestJob } from "../lib/ingest.ts";
+import type { DimensionOutcome, IngestJob } from "../lib/ingest.ts";
 
 /**
  * WHAT THESE TESTS ARE ALLOWED TO CATCH
@@ -42,6 +42,20 @@ function job(overrides: Partial<IngestJob> = {}): IngestJob {
     compile: { status: "succeeded", stage: "finalize", progress: null },
     ...overrides,
   };
+}
+
+/**
+ * Junk that a WHOLE `IngestJob` fixture has to carry to pin the tolerance rule.
+ *
+ * `IngestJob.dimensions` is the typed `DimensionOutcome[]` now, so a fixture that hands the
+ * panel `42`, a bare string, an entry whose `name` is a number, a dimension whose name this
+ * build's wire does not name, or an entry whose `summary` is not a string can only be built
+ * through this cast. It lives here, at the fixture's own edge, so the wire type every real
+ * reader depends on stays exact - and the assertions below are unchanged, which is the point:
+ * they prove the panel still tolerates what the type now forbids.
+ */
+function rawDimensions(value: unknown): readonly DimensionOutcome[] {
+  return value as readonly DimensionOutcome[];
 }
 
 /** The exact payload the requester pasted, with the counts filled in. */
@@ -88,9 +102,9 @@ describe("IngestJobView: the payload's dimensions (S2)", () => {
     render(
       <IngestJobView
         job={job({
-          dimensions: [
+          dimensions: rawDimensions([
             { name: "qa", status: "failed", summary: "qa: 2 findings" },
-          ],
+          ]),
         })}
       />,
     );
@@ -106,7 +120,9 @@ describe("IngestJobView: the payload's dimensions (S2)", () => {
     // A missing summary is an absent fact, not an empty one: the row is shown with its
     // name and badge and no summary line, rather than a blank <p> or the word "null".
     render(
-      <IngestJobView job={job({ dimensions: [{ name: "wiki", status: "succeeded" }] })} />,
+      <IngestJobView
+        job={job({ dimensions: rawDimensions([{ name: "wiki", status: "succeeded" }]) })}
+      />,
     );
 
     const rendered = rows();
@@ -120,7 +136,7 @@ describe("IngestJobView: the payload's dimensions (S2)", () => {
     // not justify hiding a dimension whose name and status are perfectly readable.
     render(
       <IngestJobView
-        job={job({ dimensions: [{ name: "kg", status: "succeeded", summary: 42 }] })}
+        job={job({ dimensions: rawDimensions([{ name: "kg", status: "succeeded", summary: 42 }]) })}
       />,
     );
 
@@ -245,12 +261,12 @@ describe("IngestJobView: a dimension that repeats a fixed row is not shown twice
     render(
       <IngestJobView
         job={job({
-          dimensions: [
+          dimensions: rawDimensions([
             { name: "Ingest", status: "succeeded" },
             { name: "  COMPILE ", status: "running" },
             { name: "compile", status: "succeeded" },
             { name: "wiki", status: "succeeded", summary: "wiki:created" },
-          ],
+          ]),
         })}
       />,
     );
@@ -312,7 +328,9 @@ describe("IngestJobView: nothing in the payload can throw or be invented (S5)", 
 
   for (const [label, dimensions] of UNUSABLE) {
     it(`falls back to the two fixed sections for ${label}`, () => {
-      const { container } = render(<IngestJobView job={job({ dimensions })} />);
+      const { container } = render(
+        <IngestJobView job={job({ dimensions: rawDimensions(dimensions) })} />,
+      );
 
       expect(rows()).toHaveLength(0);
       expect(screen.getByTestId("dimension-ingest")).toBeDefined();
@@ -327,13 +345,13 @@ describe("IngestJobView: nothing in the payload can throw or be invented (S5)", 
     render(
       <IngestJobView
         job={job({
-          dimensions: [
+          dimensions: rawDimensions([
             42,
             { name: "wiki", status: "succeeded", summary: "wiki:created" },
             { status: "failed" },
             null,
             { name: "kg", status: "succeeded", summary: "kg:12 chunks, 3 entities" },
-          ],
+          ]),
         })}
       />,
     );
@@ -360,10 +378,10 @@ describe("IngestJobView: a dimension's badge is its own (S6)", () => {
             progress: null,
             message: "Compiled wiki and kg.",
           },
-          dimensions: [
+          dimensions: rawDimensions([
             { name: "wiki", status: "succeeded", summary: "wiki:created" },
             { name: "kg", status: "failed", summary: "kg: provider refused the batch" },
-          ],
+          ]),
         })}
       />,
     );
@@ -389,10 +407,10 @@ describe("IngestJobView: a dimension's badge is its own (S6)", () => {
     render(
       <IngestJobView
         job={job({
-          dimensions: [
+          dimensions: rawDimensions([
             { name: "wiki", status: "succeeded" },
             { name: "embeddings", status: "running" },
-          ],
+          ]),
         })}
       />,
     );

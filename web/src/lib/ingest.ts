@@ -45,6 +45,32 @@
  * The producer also publishes per-dimension results (`wiki`, `kg`, …). Those are RENDERED
  * — `dimensionRows` narrows them to rows the panel can show — and they deliberately do not
  * feed `isJobSettled`, which keeps reading the `ingest`/`compile` pair.
+ *
+ * ## Lint lives inside that snapshot, and a missing lint is not an empty one
+ *
+ * Lint travels in the ingest-job snapshot and is always POST-HOC: a verdict about a run that
+ * already closed, never a per-stage progress report. There is no stream, so it arrives by
+ * polling like everything else here, and there is no lint percentage to invent for the same
+ * reason there is none anywhere else in this file.
+ *
+ * `lint` is optional on the job, and absent is NOT clean: "linted and found nothing" and
+ * "never linted" complete the same empty panel, and drawing the second as the first is a claim
+ * about work that never happened. A zero `findingCount` cannot tell them apart either, so the
+ * PRESENCE of the key is the only discriminant — `jobLintPresence` is the ONE entry point that
+ * answers it, and it does not trust its input: `readJobLint`, the untyped guard, runs first and
+ * answers `absent`, `reported` or `unreadable`, so a payload nothing has checked can never be
+ * read as `clean`. An absent lint has TWO meanings: PENDING while the ingest is still moving,
+ * "did not run" once it has settled. `blocked` is never used as a proxy for "it ran", and
+ * `unreadable` is not an outcome about the run — it is this build failing to read the answer.
+ *
+ * ## Lint is one value, not a history
+ *
+ * `lint` is a single key, written when the run settles and replaced afterwards. Nothing here
+ * keeps a list of past lints and no surface may render "previous lints": a retry shows the
+ * latest verdict and only that.
+ *
+ * The report's per-finding shape is the blocked detail phase's business and is deliberately not
+ * declared here: typing it from a screenshot would typecheck exactly as well as the real thing.
  */
 
 /** Terminal `ingest.status` values: nothing will change these again. */
@@ -85,21 +111,49 @@ export type CompileStage = (typeof COMPILE_STAGES)[number];
  * rolled back — the pipeline's existing retry loop made visible, not a new
  * retry policy.
  */
-export interface IngestAttempt {
+export interface AttemptRecord {
   attempt: number;
+  /** When THIS attempt started. Attempts carry it; the dimension-level `startedAt` does not. */
   startedAt: string;
   endedAt?: string;
   error?: string;
 }
 
-export interface IngestDimension {
-  status: IngestStatus;
-  stage?: IngestStage;
-  startedAt?: string;
-  endedAt?: string;
-  attempts: IngestAttempt[];
-  message?: string;
-  error?: string;
+/**
+ * The ingest half of a job: one state machine, reported as it is.
+ *
+ * `unchanged` lives here and stays distinct from `succeeded`: identical content was re-sent,
+ * nothing was written and nothing was journalled. Both are terminal, and they answer different
+ * questions, so both are kept.
+ */
+export interface IngestDimensionState {
+  readonly status: IngestStatus;
+  /**
+   * The stage it is in RIGHT NOW.
+   *
+   * There is no history. The snapshot carries the current stage and nothing before it, so no
+   * renderer can draw a trail of completed stages from this field, and none may pretend to.
+   */
+  readonly stage?: IngestStage;
+  /**
+   * Declared by the contract and NEVER written — not by the producer, not by this module.
+   *
+   * Nothing may read its absence as "did not start" and no surface may render it: a start
+   * time nobody wrote would be an invented one. There is also no `completedAt`: the contract's
+   * closing field is `endedAt`, and a second ending under another name would be a second
+   * spelling of the same fact.
+   */
+  readonly startedAt?: string;
+  /** When it closed. Absent while it is still moving. */
+  readonly endedAt?: string;
+  /**
+   * Every attempt at the transaction, in order.
+   *
+   * An attempt with no `endedAt` is in flight; one with `error` rolled back.
+   */
+  readonly attempts: readonly AttemptRecord[];
+  readonly message?: string;
+  readonly error?: string;
 }
 
 /** A real `completed` of `total` pair, or `null` when the denominator is unknown. */
@@ -108,12 +162,42 @@ export interface JobProgress {
   total: number;
 }
 
-export interface CompileDimension {
-  status: CompileStatus;
-  stage?: CompileStage;
-  startedAt?: string;
-  endedAt?: string;
-  progress: JobProgress | null;
+/** Counts that do NOT fit in `progress`, when the producer publishes them. */
+export interface CompileDetail {
+  chunks?: number;
+  requests?: number;
+}
+
+/**
+ * The compile half of a job: the second state machine, which fails on its own.
+ *
+ * A job whose ingest succeeded and whose compile is `busy` is normal and common — the source IS
+ * on disk and only the compile needs a retry.
+ */
+export interface CompileDimensionState {
+  readonly status: CompileStatus;
+  /**
+   * The stage it is in RIGHT NOW.
+   *
+   * Current stage only: no history, so nothing here says which stages already finished.
+   */
+  readonly stage?: CompileStage;
+  /**
+   * Declared by the contract and NEVER written — see `IngestDimensionState.startedAt`.
+   *
+   * Its absence is not evidence that the compile never started, and there is no `completedAt`:
+   * the closing field is `endedAt`.
+   */
+  readonly startedAt?: string;
+  /** When it closed. Absent while it is still moving. */
+  readonly endedAt?: string;
+  /**
+   * The payload's own pair, or `null` when the pipeline does not know its denominator.
+   *
+   * `null` means an indeterminate indicator beside the stage name, never a percentage computed
+   * here: the pipeline knows its total only on `page_generation` and `finalize`.
+   */
+  readonly progress: JobProgress | null;
   /**
    * Counts that do NOT fit in `progress`, when the producer publishes them.
    *
@@ -126,29 +210,84 @@ export interface CompileDimension {
    * Optional because the producer does not emit it yet; absent means simply absent,
    * never zero, so a renderer must not infer "no chunks" from a missing field.
    */
-  detail?: { chunks?: number; requests?: number };
-  message?: string;
-  error?: string;
+  readonly detail?: CompileDetail;
+  readonly message?: string;
+  readonly error?: string;
+  /**
+   * Whether the service says this compile can be retried as it stands.
+   *
+   * Absent means the service said nothing, and that is not a `false`. It also does not replace
+   * `compileRetryable` below, which answers a different question — whether the SOURCE is on
+   * disk, so a retry would not send a user back to re-upload a file that already landed.
+   */
+  readonly retryable?: boolean;
 }
 
+/**
+ * One dimension's result in the payload's `dimensions` array.
+ *
+ * Closed on `status`, so a renderer that handles a success is made to answer for the failure
+ * and the skip instead of defaulting both to a blank row, and each variant carries exactly the
+ * payload that variant can have: a summary, an error, or a reason. None of the three is
+ * optional, because a `succeeded` with no summary is not a shape the producer sends, and an
+ * optional one would let a panel draw a success it cannot describe.
+ *
+ * `name` identifies WHICH dimension; `status` identifies which variant. They answer different
+ * questions and neither substitutes for the other.
+ */
+export type DimensionOutcome =
+  | { readonly name: DimensionName; readonly status: "succeeded"; readonly summary: string }
+  | { readonly name: DimensionName; readonly status: "failed"; readonly error: string }
+  | { readonly name: DimensionName; readonly status: "skipped"; readonly reason: DimensionSkipReason };
+
 export interface IngestJob {
-  id: string;
-  source: string;
-  createdAt: string;
-  updatedAt: string;
-  ingest: IngestDimension;
-  compile: CompileDimension;
+  readonly id: string;
+  readonly source: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  /** The ingest half. */
+  readonly ingest: IngestDimensionState;
+  readonly compile: CompileDimensionState;
+  /**
+   * The lint half, when the run was linted at all.
+   *
+   * Optional, and absent is NOT clean: read it through `jobLintPresence`, which is the one place
+   * that answers the difference, and never by testing `findingCount` or `blocked`.
+   */
+  readonly lint?: JobLintState;
   /**
    * Per-dimension results, as the producer publishes them.
    *
-   * `unknown` on purpose, and this is the only field in this module with that type. The
-   * producer is an EXTERNAL service: it can add a dimension this build has never heard of,
-   * and it can answer a shape nobody promised. A declared `Array<{name: string}>` would be
-   * a promise this side cannot keep — it would typecheck while the value was `42`, and the
-   * first non-object entry would throw inside render. So the payload stays unknown here and
-   * `dimensionRows` below narrows it, entry by entry, to something renderable.
+   * Typed here, and the tolerance stays where reading happens: `dimensionRows` below takes
+   * `unknown` on its own signature and narrows entry by entry. Typing this field is what makes
+   * a dropped result a compile error at the panel; keeping the reader's parameter loose is what
+   * keeps a payload that lies about its shape from throwing inside render, and it is also what
+   * lets the tolerance be tested with values this wire type forbids.
    */
-  dimensions?: unknown;
+  readonly dimensions?: readonly DimensionOutcome[];
+  /**
+   * Why the job is in the state it is in, and whether the reason was seen or inferred.
+   *
+   * `kind` is the honest half: `observed` is what the service reported, `derived` is something
+   * inferred. Declared from the contract and not read here yet — nothing in this module consumes
+   * it, and a surface must not present a `derived` reason as the service's own words.
+   */
+  readonly statusReason?: { reason: string; kind: "observed" | "derived" };
+  /**
+   * When the service first noticed the job was not moving.
+   *
+   * Declared and NOT read here, in particular not by the stall check: `pollJob` decides
+   * `stalled` from this client's own window on an unchanged snapshot, which answers a different
+   * question (how long has THIS tab watched it) and must not be replaced by a server timestamp.
+   */
+  readonly stalledSince?: string;
+  /**
+   * When the job was abandoned, when the service says it was.
+   *
+   * Declared and not read: an abandoned job's last snapshot still renders, and this module has
+   * no verdict that uses the field yet.
+   */
+  readonly abandonedAt?: string;
 }
 
 /** The `202` answer: the job identity plus both dimensions as they started. */
@@ -156,16 +295,222 @@ export interface IngestJobAccepted {
   jobId: string;
   status: IngestStatus;
   stage: IngestStage | "queued";
-  ingest: IngestDimension;
-  compile: CompileDimension;
+  ingest: IngestDimensionState;
+  compile: CompileDimensionState;
+}
+
+// ---------------------------------------------------------------------------
+// Lint, as the ingest-job snapshot carries it
+//
+// Lint is POST-HOC. A snapshot carries a finished verdict about a run that already
+// closed - never a per-stage progress report, and never a percentage to invent.
+// The per-finding report is the blocked detail phase's business and is deliberately
+// NOT declared here: typing it from a screenshot would typecheck exactly as well as
+// the real thing, and nothing at a call site could tell the difference.
+// ---------------------------------------------------------------------------
+
+/** What the lint decided about the run. */
+export type LintDecision = "proceed" | "review" | "dismiss";
+
+/** The three buckets a finding count is reported under. */
+export type Threat = "HIGH" | "MEDIUM" | "LOW";
+
+/** The dimensions this contract names today. */
+export type DimensionName = "wiki" | "kg";
+
+/**
+ * Why a dimension did not run.
+ *
+ * Four different facts, and each sends a reader somewhere else: `not-in-route` is a
+ * configuration answer, `disabled` is the service's, `declined` is the caller's, and
+ * `not-attempted` is the pipeline admitting it never got there. One shared "skipped" would
+ * erase the reason the operator needs in order to act.
+ */
+export type DimensionSkipReason = "not-in-route" | "disabled" | "declined" | "not-attempted";
+
+/**
+ * The lint half of an ingest-job snapshot.
+ *
+ * All four fields are required, because the producer publishes the whole object or nothing:
+ * a partially-filled lint is a state nobody wrote and nobody can read.
+ */
+export interface JobLintState {
+  /** What the lint decided: carry on, send it to review, or dismiss it. */
+  readonly verdict: LintDecision;
+  /**
+   * The counts, bucketed by threat.
+   *
+   * Partial on purpose: the producer reports a bucket it has something to say about. A
+   * missing `HIGH` is a bucket with nothing in it, not a zero anyone measured - the total is
+   * `findingCount`, and this is the breakdown beneath it.
+   */
+  readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
+  /** Total findings. `0` is an answer about the run, never a stand-in for "not run". */
+  readonly findingCount: number;
+  /** Whether the lint stopped the run. A verdict about the run, NEVER a proxy for "it ran". */
+  readonly blocked: boolean;
+}
+
+/**
+ * How a job's `lint` key can read, and the only honest way to tell the cases apart.
+ *
+ * Present with `findingCount === 0` -> `"clean"`; present with `findingCount > 0` ->
+ * `"reported"`. Absent splits in two, and which half depends on the INGEST: a job whose ingest
+ * has not settled yet gets `"pending"`, one whose ingest has settled gets `"not-run"`. A value
+ * this build cannot read is `"unreadable"`, and it is NOT an outcome of the lint - it is this
+ * build failing to hear what the lint said.
+ *
+ * ## Presence is the discriminant, and a zero count cannot be one
+ *
+ * A zero count is indistinguishable from an observed nothing: nothing in the payload says
+ * whether `findingCount: 0` means "linted and found nothing" or "no lint was ever attempted",
+ * so a zero-count test would render silence as a clean bill of health - a claim about work that
+ * never happened, made in the one place a reader cannot check it. Presence of the key on
+ * `IngestJob.lint` is therefore the ONLY discriminant, and it has to be tested as presence.
+ *
+ * ## One absence, two meanings, derived from a field that is already there
+ *
+ * Lint is POST-HOC: it is a verdict about a run that already closed, so a run that has not
+ * closed cannot have one yet. That makes an absent key mean opposite things on two jobs:
+ *
+ *   - ingest `queued` or `running` -> `"pending"`. The lint is still coming. Reporting "did not
+ *     run" here would answer a question whose answer has not been written yet;
+ *   - ingest `succeeded`, `unchanged` or `failed` -> `"not-run"`. The ingest has an answer and the
+ *     lint does not, which is a fact about this run and not a promise about a later one.
+ *
+ * That is the ONLY inference this module makes, and it is a reading of two fields the wire
+ * already carries - never a guess about what happened. It is also why the ingest status is part
+ * of this function's parameter: asking "did lint run" without knowing whether the job settled is
+ * unanswerable, and an answerable function that skipped the status would have to invent one.
+ *
+ * ## `blocked` never decides presence
+ *
+ * `blocked` must never be used as a proxy for "it ran": it is the lint's verdict about the run,
+ * so `blocked: false` beside an absent lint is a default and not an observation. `blocked: true`
+ * with `findingCount: 0` stays `"clean"` for exactly that reason: the run WAS linted, it found
+ * nothing, and the block came from something else.
+ *
+ * ## `unreadable` is not an outcome, and not an absence either
+ *
+ * A payload this build cannot read and a payload that never arrived are different facts: the
+ * first is a broken contract, the second is the producer saying nothing. Reporting the first as
+ * `"clean"` clears a run nobody checked; reporting it as `"not-run"` states a measured absence
+ * that was never measured. So `"unreadable"` is its own state, and it is the ONLY state that
+ * means "this build could not read the answer" rather than "this is the answer".
+ *
+ * `lint` is also a single value, not a history: it is written when the run settles and replaced
+ * afterwards, so a retry reads as the latest verdict and nothing accumulates per job.
+ */
+export type JobLintPresence = "pending" | "not-run" | "clean" | "reported" | "unreadable";
+
+/**
+ * Which of the five states this job's lint is in - and the ONE entry point that answers it.
+ *
+ * It does NOT trust its parameter's type. `job.lint` is typed `JobLintState`, which describes
+ * what the producer SHOULD send; a payload that lies about its shape reaches this function
+ * through a cast, and a version of this function that read `findingCount` directly answered
+ * `"clean"` for `{verdict: "nope"}` - a lint nobody could read, rendered as a clean bill of
+ * health. So the first thing it does is hand the key to `readJobLint`, the untyped guard:
+ *
+ *   - `unreadable` -> `"unreadable"`. Garbage is never an outcome, never pending and never
+ *     "did not run";
+ *   - `absent` -> `"pending"` or `"not-run"`, by whether the ingest has settled. This is the
+ *     only inference here, and it reads a field the wire already carries;
+ *   - `reported` -> `"clean"` or `"reported"`, by `findingCount`. `blocked` decides nothing.
+ *
+ * One function, so a surface asks instead of re-deriving the rule from the fields and getting
+ * one of the five cases wrong. `readJobLint` stays exported for a caller that needs the readable
+ * payload's fields - the presence rule itself is this function's, not that one's.
+ */
+export function jobLintPresence(job: Pick<IngestJob, "lint" | "ingest">): JobLintPresence {
+  // The guard FIRST, so garbage can never reach the branches below. Reading the key's presence
+  // without this would make an unreadable payload indistinguishable from an observed nothing.
+  const reading = readJobLint(job.lint);
+  if (reading.kind === "unreadable") return "unreadable";
+  if (reading.kind === "absent") {
+    // Lint is post-hoc, so an ingest that has not settled has no verdict to report yet - and an
+    // ingest that has settled and still carries none never ran one.
+    return SETTLED_INGEST.has(job.ingest.status) ? "not-run" : "pending";
+  }
+  return reading.state.findingCount > 0 ? "reported" : "clean";
+}
+
+/**
+ * What an untyped `lint` key actually read as.
+ *
+ * `absent` and `unreadable` are kept apart on purpose: `undefined` is the producer saying
+ * nothing, and garbage is a payload this build cannot read. Collapsing both into "not run"
+ * would report a broken contract as a measured absence.
+ */
+export type JobLintReading =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly raw: unknown }
+  | { readonly kind: "reported"; readonly state: JobLintState };
+
+const LINT_DECISIONS: ReadonlySet<string> = new Set<LintDecision>(["proceed", "review", "dismiss"]);
+
+const THREATS: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
+
+/**
+ * Read a job's `lint` key from a payload the compiler has NOT checked.
+ *
+ * This is the guard a surface needs before it draws a verdict: the wire type says what the
+ * producer sends, and a decoder that trusts it would render `{verdict: "nope"}` as a lint that
+ * ran, found nothing and cleared the job. So the checks are positive and complete - the verdict
+ * is one of the three, the count is a finite number at least zero, `blocked` is a boolean, and
+ * `findingsByThreat` is either absent or an object of finite numbers - and anything that fails
+ * one of them is `unreadable` with the raw value attached, NEVER coerced into `clean`.
+ *
+ * `undefined` is not garbage: it is the absence `jobLintPresence` reasons about.
+ */
+export function readJobLint(raw: unknown): JobLintReading {
+  if (raw === undefined) return { kind: "absent" };
+  if (typeof raw !== "object" || raw === null) return { kind: "unreadable", raw };
+
+  const record = raw as Record<string, unknown>;
+  const { verdict, findingCount, blocked, findingsByThreat } = record;
+
+  if (typeof verdict !== "string" || !LINT_DECISIONS.has(verdict)) {
+    return { kind: "unreadable", raw };
+  }
+  if (typeof findingCount !== "number" || !Number.isFinite(findingCount) || findingCount < 0) {
+    return { kind: "unreadable", raw };
+  }
+  if (typeof blocked !== "boolean") return { kind: "unreadable", raw };
+
+  const buckets: Partial<Record<Threat, number>> = {};
+  if (findingsByThreat !== undefined) {
+    if (typeof findingsByThreat !== "object" || findingsByThreat === null) {
+      return { kind: "unreadable", raw };
+    }
+    const counts = findingsByThreat as Record<string, unknown>;
+    for (const threat of THREATS) {
+      const value = counts[threat];
+      // A bucket the payload did not report stays absent: a zero nobody measured would be a
+      // finding count the producer never published.
+      if (value === undefined) continue;
+      if (typeof value !== "number" || !Number.isFinite(value)) return { kind: "unreadable", raw };
+      buckets[threat] = value;
+    }
+  }
+
+  return {
+    kind: "reported",
+    state: {
+      verdict: verdict as LintDecision,
+      findingsByThreat: buckets,
+      findingCount,
+      blocked,
+    },
+  };
 }
 
 /** True when this dimension will not change again. */
-export function isIngestSettled(ingest: IngestDimension): boolean {
+export function isIngestSettled(ingest: IngestDimensionState): boolean {
   return SETTLED_INGEST.has(ingest.status);
 }
 
-export function isCompileSettled(compile: CompileDimension): boolean {
+export function isCompileSettled(compile: CompileDimensionState): boolean {
   return SETTLED_COMPILE.has(compile.status);
 }
 
@@ -205,6 +550,22 @@ export interface JobDimensionRow {
 }
 
 /**
+ * One dimension entry that survived the narrowing, with every per-variant field it carried.
+ *
+ * `status` decides which of `summary`, `error` and `reason` the wire sends, and this record keeps
+ * whichever ones are readable instead of choosing for the caller: a card that could only show a
+ * summary would lose a failure's error, and one that rejected an out-of-variant field would
+ * delete a reported result over its shape rather than its content.
+ */
+export interface DimensionOutcomeRecord {
+  readonly name: string;
+  readonly status: string;
+  readonly summary?: string;
+  readonly error?: string;
+  readonly reason?: string;
+}
+
+/**
  * The renderable rows of a job's `dimensions` array, in the producer's order.
  *
  * Tolerance is a rule here, not a defensive habit. The array is external, so a non-array,
@@ -222,22 +583,65 @@ export interface JobDimensionRow {
  * unusable one are the same fact here: no extra row, and nothing lost.
  *
  * Names are NOT deduplicated and NOT reordered: repetition and order are the payload's.
+ *
+ * ## Why this parameter is `{ dimensions?: unknown }` and not the payload's own type
+ *
+ * `IngestJob.dimensions` is typed, so this could take `Pick<IngestJob, "dimensions">` and read a
+ * shape the compiler already checked. It takes the loose carrier instead, because the tolerance
+ * above is a RULE with its own tests, and those tests have to hand it values the wire type
+ * forbids — `42`, `null`, a bare string, an entry whose `name` is a number — to prove they are
+ * tolerated rather than merely described. Anything shaped like this is assignable here, a typed
+ * `IngestJob` included, so a caller pays nothing for it.
  */
-export function dimensionRows(job: Pick<IngestJob, "dimensions">): JobDimensionRow[] {
+export function dimensionRows(job: { dimensions?: unknown }): JobDimensionRow[] {
+  // A projection of the same narrowing `dimensionOutcomes` publishes, so there is one set of
+  // tolerance rules rather than two that can drift: a row is a dimension without its
+  // per-variant payload, and its shape is what it always was.
+  return dimensionOutcomes(job).map((record) =>
+    record.summary === undefined
+      ? { name: record.name, status: record.status }
+      : { name: record.name, status: record.status, summary: record.summary },
+  );
+}
+
+/**
+ * Every usable dimension entry, with the payload its variant carried.
+ *
+ * Same tolerance as `dimensionRows`, one field wider: the entry is the pair `name` + `status`, and
+ * `summary`, `error` and `reason` are each dropped alone when they are not readable strings. An
+ * empty result means "nothing to add" - the fixed `ingest`/`compile` sections render on every job
+ * regardless. Names are NOT deduplicated and NOT reordered: repetition and order are the payload's.
+ */
+export function dimensionOutcomes(job: { dimensions?: unknown }): DimensionOutcomeRecord[] {
   const raw = job.dimensions;
   if (!Array.isArray(raw)) return [];
 
-  const rows: JobDimensionRow[] = [];
+  const records: DimensionOutcomeRecord[] = [];
   for (const entry of raw) {
     if (typeof entry !== "object" || entry === null) continue;
     const record = entry as Record<string, unknown>;
     const name = typeof record.name === "string" ? record.name.trim() : "";
     const status = typeof record.status === "string" ? record.status.trim() : "";
     if (name === "" || status === "") continue;
-    const summary = typeof record.summary === "string" ? record.summary.trim() : "";
-    rows.push(summary === "" ? { name, status } : { name, status, summary });
+    records.push({
+      name,
+      status,
+      ...textField("summary", record.summary),
+      ...textField("error", record.error),
+      ...textField("reason", record.reason),
+    });
   }
-  return rows;
+  return records;
+}
+
+/** One optional text field, present only when the payload carried a non-blank string. */
+function textField<Key extends "summary" | "error" | "reason">(
+  key: Key,
+  value: unknown,
+): Partial<Record<Key, string>> {
+  if (typeof value !== "string") return {};
+  const text = value.trim();
+  return text === "" ? {} : ({ [key]: text } as Record<Key, string>);
 }
 
 /**

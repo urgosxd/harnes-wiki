@@ -10,10 +10,14 @@ import {
   compileRetryable,
   compileBlockedByIngestFailure,
   dimensionRows,
+  jobLintPresence,
+  readJobLint,
   POLL_INITIAL_MS,
   POLL_MAX_MS,
   stageLabel,
+  type DimensionOutcome,
   type IngestJob,
+  type JobLintState,
 } from "./ingest.ts";
 
 /**
@@ -40,6 +44,17 @@ function job(overrides: Partial<IngestJob> = {}): IngestJob {
     compile: { status: "queued", progress: null },
     ...overrides,
   };
+}
+
+/**
+ * A lint the wire type forbids, handed to the presence rule anyway.
+ *
+ * `IngestJob.lint` is typed, so a `{verdict: "nope"}` can only reach `jobLintPresence` through
+ * a cast — exactly where the untyped payload arrives in reality. The cast lives here, so the
+ * wire type every real reader depends on stays exact.
+ */
+function castLint(value: unknown): JobLintState {
+  return value as JobLintState;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -521,7 +536,16 @@ describe("compileBlockedByIngestFailure", () => {
  * dead job forever.
  */
 describe("dimensionRows", () => {
-  const withDimensions = (dimensions: unknown) => job({ dimensions });
+  /**
+   * The junk carrier, and the whole point of it.
+   *
+   * `IngestJob.dimensions` is the typed `DimensionOutcome[]` now, so a fixture that hands the
+   * reader `42`, `null`, a bare string, or an entry with a numeric `name` cannot be a whole
+   * `IngestJob` any more. The tolerance rule did not move: it is pinned on this function's OWN
+   * signature, which is the edge that has to survive an external payload, so the fixtures below
+   * stay exactly as unusable as they were and are handed over through the loose carrier.
+   */
+  const withDimensions = (dimensions: unknown) => ({ dimensions });
 
   it("reads name, status and summary in the producer's order", () => {
     const rows = dimensionRows(
@@ -591,6 +615,209 @@ describe("dimensionRows", () => {
   });
 });
 
+/**
+ * The wire's `dimensions` array, and the one field that identifies a dimension.
+ *
+ * The producer publishes one variant per outcome: a success carries a summary, a failure an
+ * error, a skip a reason. The pin here is that the three are accepted as the wire declares them
+ * AND that `status` is what narrows them - `name` only says which dimension a row is about, and
+ * it is the same two-value type on every variant, so nothing may branch on it to learn an
+ * outcome.
+ */
+describe("dimension outcomes on the wire", () => {
+  const OUTCOMES: readonly DimensionOutcome[] = [
+    { name: "wiki", status: "succeeded", summary: "wiki:created" },
+    { name: "kg", status: "failed", error: "kg: provider refused the batch" },
+    { name: "wiki", status: "skipped", reason: "not-in-route" },
+  ];
+
+  it("accepts all three variants on a job's dimensions", () => {
+    const carrying = job({ dimensions: OUTCOMES });
+    expect(carrying.dimensions).toHaveLength(3);
+
+    // And they still reach the panel through the tolerant reader: a failure has no summary,
+    // a skip has no summary either, and neither loses its row for it.
+    expect(dimensionRows(carrying)).toEqual([
+      { name: "wiki", status: "succeeded", summary: "wiki:created" },
+      { name: "kg", status: "failed" },
+      { name: "wiki", status: "skipped" },
+    ]);
+  });
+
+  it("narrows each variant by status, while name only says which dimension", () => {
+    const describeOutcome = (outcome: DimensionOutcome): string => {
+      switch (outcome.status) {
+        case "succeeded":
+          return `${outcome.name}: ${outcome.summary}`;
+        case "failed":
+          return `${outcome.name} failed: ${outcome.error}`;
+        case "skipped":
+          return `${outcome.name} skipped: ${outcome.reason}`;
+      }
+    };
+    expect(OUTCOMES.map(describeOutcome)).toEqual([
+      "wiki: wiki:created",
+      "kg failed: kg: provider refused the batch",
+      "wiki skipped: not-in-route",
+    ]);
+
+    // `name` is shared by all three variants and has the same type on every one of them, so
+    // it cannot be a discriminant: the only thing it answers is WHICH dimension.
+    const names: ReadonlyArray<DimensionOutcome["name"]> = OUTCOMES.map((outcome) => outcome.name);
+    expect(names).toEqual(["wiki", "kg", "wiki"]);
+
+    const failed: DimensionOutcome = { name: "kg", status: "failed", error: "refused" };
+    // @ts-expect-error a `failed` outcome has no `summary`: the payload is per-variant, and
+    // `tsc --noEmit` is what holds this line to it.
+    expect(failed.summary).toBeUndefined();
+  });
+});
+
+/**
+ * The lint half of the snapshot, and the two traps in reading it.
+ *
+ * A zero count is indistinguishable from an observed nothing, so the only discriminant is the
+ * PRESENCE of the key. `blocked` answers a different question - whether the lint stopped the
+ * run - and using it as a proxy for "it ran" is the mistake one of these cases pins. The other
+ * trap is the absent key: lint is POST-HOC, so the same absence means "still coming" while the
+ * ingest is moving and "never ran" once it has settled. Both are derived from the two fields the
+ * wire already carries, and neither is a guess.
+ *
+ * The `jobLintPresence({})` case this suite used to carry is GONE ON PURPOSE: without the ingest
+ * status, "did lint run" is unanswerable, and the type now refuses to let anyone ask it that
+ * way instead of quietly answering with one of the two meanings.
+ */
+describe("jobLintPresence: presence and the ingest status, never a count and never `blocked`", () => {
+  it("reads an absent lint on a settled, succeeded ingest as NOT RUN", () => {
+    expect(jobLintPresence(job({ ingest: { status: "succeeded", attempts: [] } }))).toBe("not-run");
+  });
+
+  it("reads an absent lint on `unchanged` as NOT RUN", () => {
+    // Nothing was written and nothing was journalled, but the ingest still HAS an answer: the
+    // lint that answer never arrived is a fact about this run.
+    expect(jobLintPresence(job({ ingest: { status: "unchanged", attempts: [] } }))).toBe("not-run");
+  });
+
+  it("reads an absent lint on a FAILED ingest as NOT RUN", () => {
+    // A failed ingest is still a settled one, so it still gets an answer about lint rather than
+    // the "still coming" benefit of the doubt.
+    expect(
+      jobLintPresence(job({ ingest: { status: "failed", attempts: [], error: "boom" } })),
+    ).toBe("not-run");
+  });
+
+  it("reads an absent lint on a QUEUED ingest as PENDING, not as did-not-run", () => {
+    expect(jobLintPresence(job({ ingest: { status: "queued", attempts: [] } }))).toBe("pending");
+  });
+
+  it("reads an absent lint on a RUNNING ingest as PENDING, not as did-not-run", () => {
+    // The fixture the rest of this suite builds: ingest running, no lint. Lint is post-hoc, so
+    // there is nothing to report yet - and reporting "did not run" would answer a question whose
+    // answer has not been written.
+    expect(jobLintPresence(job())).toBe("pending");
+  });
+
+  it("keeps a blocked lint with no findings clean, because `blocked` is not `it ran`", () => {
+    // The trap: `blocked: true` reads like the loudest possible evidence that lint ran, and a
+    // reader that leans on it here would report findings this job does not have. The ingest is
+    // still running, so only the PRESENT key can save this from reading as pending.
+    expect(
+      jobLintPresence({
+        ingest: { status: "running", attempts: [] },
+        lint: { verdict: "dismiss", findingsByThreat: {}, findingCount: 0, blocked: true },
+      }),
+    ).toBe("clean");
+  });
+
+  it("reads a present lint with findings as reported, whatever the buckets say", () => {
+    expect(
+      jobLintPresence({
+        ingest: { status: "succeeded", attempts: [] },
+        lint: { verdict: "review", findingsByThreat: { HIGH: 2, LOW: 1 }, findingCount: 3, blocked: false },
+      }),
+    ).toBe("reported");
+  });
+
+  it("reads a garbage lint as UNREADABLE on a RUNNING ingest, never as pending", () => {
+    // The trap: this function used to trust its parameter's type, so a cast `{verdict: "nope"}`
+    // fell through the count test and answered "clean". Garbage must not borrow the "not yet"
+    // of a running ingest either - that is a different fact from a payload that cannot be read.
+    expect(
+      jobLintPresence({
+        ingest: { status: "running", attempts: [] },
+        lint: castLint({ verdict: "nope" }),
+      }),
+    ).toBe("unreadable");
+  });
+
+  it("reads a garbage lint as UNREADABLE on a SETTLED ingest, never as not-run", () => {
+    expect(
+      jobLintPresence({
+        ingest: { status: "succeeded", attempts: [] },
+        lint: castLint({ verdict: "nope" }),
+      }),
+    ).toBe("unreadable");
+  });
+});
+
+/**
+ * The guard, exercised on the values it exists for.
+ *
+ * Every entry below is something the wire could plausibly carry and this build cannot read, and
+ * the answer for all of them is the same: `unreadable`, with the raw value attached. The defect
+ * being pinned is the one a cast makes reachable - a decoder that trusts the type renders
+ * `{verdict: "nope"}` as a lint that ran, found nothing and cleared the job.
+ */
+describe("readJobLint: garbage is unreadable, never clean", () => {
+  const GARBAGE: Array<[string, unknown]> = [
+    ["an unknown verdict", { verdict: "nope" }],
+    ["a count that is a string", { findingCount: "3" }],
+    ["a bare string", "yes"],
+    ["an array", []],
+    ["null", null],
+    ["an empty object", {}],
+    [
+      "a blocked that is not a boolean",
+      { verdict: "proceed", findingCount: 0, blocked: "yes", findingsByThreat: {} },
+    ],
+    [
+      "a negative count",
+      { verdict: "proceed", findingCount: -1, blocked: false, findingsByThreat: {} },
+    ],
+    [
+      "a NaN count",
+      { verdict: "proceed", findingCount: Number.NaN, blocked: false, findingsByThreat: {} },
+    ],
+    [
+      "a threat bucket that is not a number",
+      { verdict: "proceed", findingCount: 1, blocked: false, findingsByThreat: { HIGH: "2" } },
+    ],
+  ];
+
+  for (const [label, raw] of GARBAGE) {
+    it(`reads ${label} as unreadable, with the raw value attached`, () => {
+      expect(readJobLint(raw)).toEqual({ kind: "unreadable", raw });
+    });
+  }
+
+  it("reads undefined as absent, because absence is not garbage", () => {
+    // The producer saying nothing is the case `jobLintPresence` reasons about; a payload this
+    // build cannot read is a broken contract. Collapsing them would report breakage as a
+    // measured absence.
+    expect(readJobLint(undefined)).toEqual({ kind: "absent" });
+  });
+
+  it("reads a valid object as reported, echoing the same state", () => {
+    const readable = {
+      verdict: "review",
+      findingsByThreat: { HIGH: 2, LOW: 1 },
+      findingCount: 3,
+      blocked: false,
+    };
+    expect(readJobLint(readable)).toEqual({ kind: "reported", state: readable });
+  });
+});
+
 describe("the settle rule stays on ingest/compile (S7)", () => {
   const settledPair = {
     ingest: { status: "succeeded" as const, attempts: [] },
@@ -613,7 +840,7 @@ describe("the settle rule stays on ingest/compile (S7)", () => {
         { name: "kg", status: "succeeded", summary: "kg:12 chunks, 3 entities" },
       ],
     });
-    const done = job({ ...settledPair, dimensions: running.dimensions });
+    const done = job({ ...settledPair, dimensions: running.dimensions ?? [] });
 
     expect(isJobSettled(running)).toBe(false);
 
