@@ -173,6 +173,22 @@ export const INGEST_TEXTS = {
     attemptDone: "hecho",
 
     /**
+     * The label of a DIMENSION's summary, and the reason it exists at all.
+     *
+     * The compiler FORMATS `summary` as `<dimension>:<detail>` — `wiki:created`,
+     * `kg:1 chunks, 1 entities` — and the prefix is the producer's format, not something this
+     * surface may read. Rendered bare and inline the string reads like an error message
+     * (`wiki:created` beside a green badge looks like a failure nobody explained); preceded by a
+     * label the same bytes read like the datum they are. So the fix is PRESENTATION, and it is one
+     * word here: nothing on this surface splits, strips, trims or re-joins the value.
+     *
+     * A word and not a sentence, because it is a ROW LABEL: it names what the value is, exactly
+     * like `stageRowLabel` names the stage beside it. It carries no punctuation — the separator
+     * belongs to `SpacedParts`, which owns "label and value on one row" for this whole panel.
+     */
+    dimensionSummaryLabel: "Resumen",
+
+    /**
      * Why a DIMENSION did not run, from the payload's `dimensions[]`.
      *
      * Four different facts and each sends a reader somewhere else: `not-in-route` is a

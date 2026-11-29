@@ -311,10 +311,6 @@ function FinishedAt({ endedAt }: { endedAt: string | undefined }) {
  * make a per-dimension claim out of a job-wide one.
  */
 function DimensionCard({ dimension }: { dimension: DimensionOutcomeRecord }) {
-  // The per-variant payload, whichever one the entry carried. `status` says which one the wire
-  // SENDS; an entry carrying another is still shown rather than deleted over its shape.
-  const outcome = dimension.error ?? dimension.summary;
-
   return (
     <section
       className="dimension"
@@ -331,18 +327,73 @@ function DimensionCard({ dimension }: { dimension: DimensionOutcomeRecord }) {
         {dimension.name}
         <StatusBadge status={dimension.status} />
       </SpacedParts>
+      {/*
+        THREE VARIANTS, THREE TREATMENTS, and the payload's own field decides which one - not the
+        `status` word, which a payload can contradict.
+
+          - `reason`: it did not run, and the reason IS the content;
+          - `error`: it failed, and that sentence is already a MESSAGE. It gets no label: putting a
+            datum's label in front of "the provider refused the batch" would announce a summary
+            that does not exist, and the error is prose the producer wrote about what went wrong;
+          - `summary`: it ran, and the value is a FORMATTED DATUM (`<dimension>:<detail>`). This is
+            the one that gets the label - see `DimensionSummary`.
+
+        `error` keeps precedence over `summary`, as it always has: the two fields never arrive
+        together on the wire, and an entry that carries both is still best read by what went wrong.
+      */}
       {dimension.reason !== undefined ? (
         <p className="dimension__message" data-testid="dimension-skip-reason">
           {skipReasonText(dimension.reason)}
         </p>
+      ) : dimension.error !== undefined ? (
+        <p className="dimension__message" data-testid="dimension-outcome">
+          {dimension.error}
+        </p>
       ) : (
-        outcome !== undefined && (
-          <p className="dimension__message" data-testid="dimension-outcome">
-            {outcome}
-          </p>
-        )
+        dimension.summary !== undefined && <DimensionSummary summary={dimension.summary} />
       )}
     </section>
+  );
+}
+
+/**
+ * A dimension's `summary`, as a LABELLED DATUM rather than bare prose.
+ *
+ * ## Why a label, and why nothing here parses the value
+ *
+ * The compiler FORMATS `summary` as `<dimension>:<detail>` — the wiki's is
+ * `` `wiki:${handle.writeStatus}` `` upstream and the KG's is `"kg:1 chunks, 1 entities"`. That
+ * prefix is the producer's FORMAT and the upstream type forbids reading it, so this module must
+ * not split on `:`, trim, replace or interpret any part of it: the string reaches the screen
+ * byte-identical, and only what sits BESIDE it is this build's business.
+ *
+ * Rendered bare, `wiki:created` under a green badge reads like an error nobody explained. The same
+ * bytes behind a label read like the measurement they are. So the change is presentation, and it is
+ * exactly two things: a word from the texts module, and a space.
+ *
+ * ## The label cannot weld to the value
+ *
+ * The pair goes through `SpacedParts`, the project's one mechanism for "label and value on one
+ * row", because a flex `gap` is layout and `textContent` is what a copy-paste and a screen reader
+ * carry: adjacent siblings would read `Resumenwiki:created`. The value keeps its own
+ * `data-testid="dimension-outcome"` and its own element, so its `textContent` is the raw string and
+ * nothing else — which is what the exact-equality tests assert, and what makes a future `split(":")`
+ * fail the build instead of reshaping a datum on someone's screen.
+ *
+ * The label reuses `dimension__stage-label`, the one existing "label inside a dimension" style:
+ * this change adds no stylesheet rule, so the row borrows the vocabulary already on this card
+ * instead of inventing class names nothing styles.
+ */
+function DimensionSummary({ summary }: { summary: string }) {
+  return (
+    <SpacedParts as="div" className="dimension__summary" data-testid="dimension-summary">
+      <span className="dimension__stage-label" data-testid="dimension-outcome-label">
+        {ingestText("dimensionSummaryLabel")}
+      </span>
+      <p className="dimension__message" data-testid="dimension-outcome">
+        {summary}
+      </p>
+    </SpacedParts>
   );
 }
 

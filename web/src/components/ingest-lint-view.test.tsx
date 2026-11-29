@@ -366,6 +366,84 @@ describe("IngestJobView: compiler dimensions are a report, not a phase", () => {
     expect(screen.getByText(ingestText("compilerDimensions"))).toBeDefined();
   });
 
+  /**
+   * THE SUMMARY IS A DATUM, SO IT GETS A LABEL - AND THE VALUE STAYS BYTE-IDENTICAL.
+   *
+   * The compiler FORMATS `summary` as `<dimension>:<detail>` (`wiki:created`, `kg:1 chunks, 1
+   * entities`). Rendered bare and inline, `wiki:created` reads like an error message; with a label
+   * in front of it, the same string reads like a measurement. What changes is presentation ONLY:
+   * the prefix is the producer's format and nothing here splits, strips or normalises it.
+   */
+  it("labels the summary as a datum, and keeps the value exactly as the producer sent it", () => {
+    render(
+      <IngestJobView
+        job={job({
+          dimensions: [{ name: "wiki", status: "succeeded", summary: "wiki:created" }],
+        })}
+      />,
+    );
+
+    const card = screen.getByTestId("dimension-card");
+    const label = card.querySelector<HTMLElement>('[data-testid="dimension-outcome-label"]');
+    const value = card.querySelector<HTMLElement>('[data-testid="dimension-outcome"]');
+    const row = card.querySelector<HTMLElement>('[data-testid="dimension-summary"]');
+    // The label and the value are two elements, and the row that holds them is a third: absent
+    // hooks fail here instead of comparing `undefined` to `undefined`.
+    expect(label).not.toBeNull();
+    expect(value).not.toBeNull();
+    expect(row).not.toBeNull();
+    // The label is the texts module's own key, in its own element.
+    expect(label?.textContent).toBe(ingestText("dimensionSummaryLabel"));
+    // EXACT equality, not `toContain`: a future `split(":")`, `replace(...)` or trim on the
+    // producer's format fails HERE, in the build, instead of silently reshaping a value on a
+    // user's screen. The element holding the value carries nothing but the value.
+    expect(value?.textContent).toBe("wiki:created");
+    // One row, read as a sentence: the label and the value are separate parts joined by a real
+    // space text node, never welded into `Resumenwiki:created`.
+    expect(row?.textContent).toBe(`${ingestText("dimensionSummaryLabel")} wiki:created`);
+  });
+
+  it("keeps a value with a comma in it verbatim, which is the shape a naive parse mangles", () => {
+    // `kg` emits `"kg:1 chunks, 1 entities"`: a colon AND a comma inside the detail. A parser that
+    // split on the colon, or re-joined the parts, would lose one of the two - so the assertion is
+    // equality against the whole string.
+    render(
+      <IngestJobView
+        job={job({
+          dimensions: [
+            { name: "kg", status: "succeeded", summary: "kg:1 chunks, 1 entities" },
+          ],
+        })}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("dimension-card").querySelector('[data-testid="dimension-outcome"]')
+        ?.textContent,
+    ).toBe("kg:1 chunks, 1 entities");
+  });
+
+  it("does not label a failed outcome's error, which is already a message and not a datum", () => {
+    // The `Resumen` label belongs to the SUMMARY variant alone. A failure's `error` is prose the
+    // producer wrote about what went wrong; putting a datum's label in front of it would read as
+    // "the summary is that the provider refused the batch".
+    render(
+      <IngestJobView
+        job={job({
+          dimensions: [
+            { name: "kg", status: "failed", error: "kg: provider refused the batch" },
+          ],
+        })}
+      />,
+    );
+
+    const card = screen.getByTestId("dimension-card");
+    expect(card.querySelector('[data-testid="dimension-outcome-label"]')).toBeNull();
+    expect(card.querySelector('[data-testid="dimension-outcome"]')?.textContent).toBe(
+      "kg: provider refused the batch",
+    );
+  });
+
   it("gives the four skip reasons four different sentences", () => {
     // Four different facts that send an operator four different places. One shared word
     // would erase the reason the operator needs in order to act.
