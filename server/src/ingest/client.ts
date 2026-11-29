@@ -176,6 +176,33 @@ export class IngestClient {
     );
   }
 
+  /**
+   * Run the wiki's corpus lint for one Stack, and hand back its summary unread.
+   *
+   * `POST /api/lint` returns counts by severity (`errors` / `warnings` / `info`) plus a
+   * FLAT `results` array. Those severities are a different axis from the HIGH/MEDIUM/LOW
+   * `threat` tiers the rest of this product talks about, so nothing here maps one onto the
+   * other: reading a severity as a threat tier would relabel findings nobody re-assessed.
+   *
+   * The body is NOT inspected. `health` and `results` travel exactly as the service wrote
+   * them, including the fields this product does not use, because a client that understands
+   * one field is the client that drops the next one the provider adds.
+   *
+   * No request body: the service's lint route takes none, and a body invented here would be
+   * this adapter guessing a contract it does not own. If the service ever demands one, its
+   * refusal is the fact to report, not a shape to invent.
+   *
+   * NO result is remembered anywhere. Every call is a request, which is the whole point:
+   * a corpus summary served from an earlier run would be shown as current, and "current" is
+   * the only thing a lint result is good for.
+   *
+   * The Stack travels in the query like the job reads (`stackQuery`), because this is the
+   * `?stackId=` family of the service's API rather than one of its `/stacks/*` resources.
+   */
+  async lintCorpus(stackId?: string): Promise<UpstreamResponse> {
+    return this.request("POST", `/api/lint${stackQuery(stackId)}`);
+  }
+
   /** Read one job snapshot. 404 (unknown id) and 503 (no tracking) are distinct. */
   async getJob(id: string, stackId?: string): Promise<UpstreamResponse> {
     return this.request("GET", `/api/ingest/jobs/${encodeURIComponent(id)}${stackQuery(stackId)}`);
