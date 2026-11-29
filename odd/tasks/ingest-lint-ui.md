@@ -61,10 +61,10 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
 
 ## Tasks
 
-- F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `(uncommitted)`.
-- F3 — Vista en `web/src/components/IngestJobView.tsx`: franja de lint después del compile, cinco estados, cuatro oraciones de `skipped`, capa aparte de dimensiones del compilador, sin historial y sin duraciones. Route: worker. Commit `(uncommitted)`.
-- F3b — Retry sin id en `web/src/lib/use-ingest.ts`: un retry aceptado que no nombra job limpia el detalle anterior y explica dónde está la corrida nueva. Route: worker. Commit `(uncommitted)`.
-- F3c — Cierre de la verificación independiente: `jobLintPresence` pasa a ser guard-first (un solo punto de entrada, `unreadable` como quinto estado) y se fijan los casos de garbage. Route: inline. Commit `(uncommitted)`.
+- F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
+- F3 — Vista en `web/src/components/IngestJobView.tsx`: franja de lint después del compile, cinco estados, cuatro oraciones de `skipped`, capa aparte de dimensiones del compilador, sin historial y sin duraciones. Route: worker. Commit `170b010`.
+- F3b — Retry sin id en `web/src/lib/use-ingest.ts`: un retry aceptado que no nombra job limpia el detalle anterior y explica dónde está la corrida nueva. Route: worker. Commit `1ae4c51`.
+- F3c — Cierre de la verificación independiente: `jobLintPresence` pasa a ser guard-first (un solo punto de entrada, `unreadable` como quinto estado) y se fijan los casos de garbage. Route: inline. Commit `2fa343e`.
 
 ## Open risks
 
