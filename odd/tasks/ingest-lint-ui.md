@@ -19,6 +19,14 @@ S6 — Sin detalle por regla: el job solo lleva agregados y el detalle no está 
 
 S7 — Fail-visible: un lint que no parsea produce aviso visible, nunca panel vacío.
 
+S8 — El lint por dimensión llega por el wire como campo OPCIONAL y ADITIVO: `lint.byDimension` (una entrada por dimensión con `findingCount`, `findingsByThreat`, `blocked` y `skippedReason` opcional) y `lint.unstampedCount`. Ausente, `{}` y `0` son tres hechos distintos y ninguno se dibuja como otro.
+
+S9 — La aritmética es del CLIENTE, en un solo lugar: `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === lint.findingCount`, y por bucket `=` mientras `unstampedCount` falta y `≤` cuando está. Si no cierra, NO se dibuja ninguna caja: se nombran el componente que falló y los dos números.
+
+S10 — Cada dimensión es una CONTRIBUCIÓN, no un segundo veredicto: cinco estados con oraciones distintas, sin badge de veredicto, y `blocked` no decide ninguno de los cinco. `byDimension: {}` con un total distinto de cero es UNA sola oración.
+
+S11 — La oración de la compuerta del wiki se renderiza solo con `blocked === false` y un wiki `blocked: true` se declara payload inesperado. Es un acoplamiento DECLARADO a `BLOCKING_DIMENSIONS = ["kg"]` del compilador (`blocking-eligibility.ts:40`), cita que vive en el árbol del compilador y no es verificable desde este repo.
+
 ## Contract
 
 Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
@@ -37,6 +45,42 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
   `reason` es una de cuatro causas distintas y se traduce por separado:
   `not-in-route` (configuración), `disabled` (el servicio), `declined` (el caller) y
   `not-attempted` (el pipeline nunca llegó).
+- `lint.byDimension` y `lint.unstampedCount` son OPCIONALES y aditivos, y llegan al browser
+  tal como los publica el compilador (commit `f13a2053` de ese árbol). El server de este repo no
+  tipa ni filtra el snapshot: lo reenvía, así que un productor viejo que no manda los campos
+  sigue funcionando y un cliente viejo los ignora. `byDimension` es
+  `{ wiki?: { findingCount, findingsByThreat, blocked, skippedReason? }, kg?: … }`, y
+  `skippedReason` es una de TRES causas (`disabled`, `declined`, `not-attempted`), no de las
+  cuatro de `dimensions[]`: `not-in-route` es una respuesta sobre la dimensión entera, no sobre
+  su lint.
+- `readDimensionLint(job.lint)` es el único lector de esa mitad y tampoco confía en el wire:
+  `absent | nothing-measured | measured | unreadable`. Una dimensión SIN entrada mientras el
+  payload reporta otras es `no-entry`, declarada y nunca pintada como uno de los cinco estados;
+  un `skippedReason` que este build no conoce se escribe crudo en vez de borrarse; una clave de
+  dimensión que este build no puede nombrar es `unreadable`, no se ignora, porque su conteo es
+  parte de la suma que hay que reconciliar.
+- La aritmética es del CLIENTE: `lintReconciliation(job)` es el ÚNICO punto que exige
+  `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === lint.findingCount` y, por bucket,
+  `=` mientras `unstampedCount` está ausente y `≤` cuando está presente (con el campo, la
+  diferencia es lo que nadie atribuyó; sin él, nada explica el hueco). Al productor no se lo
+  cree. Si no cierra, `LintDimensionBoxes` no dibuja NINGUNA caja y nombra los DOS números: el
+  que sumó el cliente y el que reporta el job.
+- Cinco estados por dimensión con cinco oraciones distintas: `{}` (no se midió), con
+  `skippedReason` (no corrió, con la causa), `findingCount: 0` (corrió y no encontró nada),
+  `findingCount > 0` (corrió y encontró N, con los buckets que publicó) y `no-entry`. La caja no
+  lleva badge ni valor de veredicto, y `blocked` no decide el estado: solo se enuncia aparte
+  cuando es `true`. `{}` con un total distinto de cero es UNA sola oración —no hubo medición por
+  dimensión y el job reporta N hallazgos, así que no hay atribución—, no esa frase más una
+  declaración de reconciliación sobre los mismos números.
+- La compuerta se enuncia como acoplamiento DECLARADO, no como supuesto: la oración "el wiki no
+  participa de la compuerta" se renderiza solo con `blocked === false`, y un wiki con
+  `blocked: true` se declara payload inesperado en vez de contradecirla. La cita vive en el árbol
+  del compilador (`blocking-eligibility.ts:40`, `BLOCKING_DIMENSIONS = ["kg"]`) y NO es
+  verificable desde este repo: si esa lista cambia, la oración pasa a ser mentira.
+- Ninguna etiqueta se pega a su valor: el separador es un nodo de TEXTO (`SpacedParts`), no un
+  `gap` de flex, porque `textContent` —lo que copia el portapapeles y anuncia un lector de
+  pantalla— no ve el layout. Lo cubre un test que camina el DOM renderizado y falla en cualquier
+  palabra soldada, no siete `toContain`.
 - Los nombres de etapa son los del pipeline: ingest `detecting · fetching · extracting ·
   preparing · committing · projecting · journaling`; compile `detect_changes · extraction ·
   page_generation · finalize · embeddings`. El snapshot trae la etapa ACTUAL y nada más: no
@@ -65,6 +109,8 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
 - F3 — Vista en `web/src/components/IngestJobView.tsx`: franja de lint después del compile, cinco estados, cuatro oraciones de `skipped`, capa aparte de dimensiones del compilador, sin historial y sin duraciones. Route: worker. Commit `170b010`.
 - F3b — Retry sin id en `web/src/lib/use-ingest.ts`: un retry aceptado que no nombra job limpia el detalle anterior y explica dónde está la corrida nueva. Route: worker. Commit `1ae4c51`.
 - F3c — Cierre de la verificación independiente: `jobLintPresence` pasa a ser guard-first (un solo punto de entrada, `unreadable` como quinto estado) y se fijan los casos de garbage. Route: inline. Commit `2fa343e`.
+- F4 — Tipos y lectores del lint por dimensión en `web/src/lib/ingest.ts`: `DimensionLintState`, `DimensionLintReading`, `readDimensionLint` y `lintReconciliation`, la única aritmética del cliente. Route: worker. Commit `898f314`.
+- F5 — Render de la contribución por dimensión en `web/src/components/IngestJobView.tsx`, `SpacedParts` como separador de texto en las filas etiqueta/valor, y la oración condicional de la compuerta del wiki. Route: worker. Commit `d418dff`.
 
 ## Open risks
 
@@ -78,10 +124,18 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
   No se arregla acá: es una unidad de trabajo aparte, posterior a esta entrega, y necesita que el
   stop sepa qué aviso le pertenece (o que cada acción nombre al dueño del aviso) en vez de
   limpiar el estado a ciegas.
-- **El lint por dimensión no existe en el wire.** El snapshot trae UN agregado por job. Lo que
-  S1 pide ver "por dimensión" hoy se puede mostrar solo como el agregado del job más el
-  reporte de resultados del compilador (`dimensions[]`), que no es un lint por dimensión.
-  Cerrarlo requiere que el productor publique un lint por dimensión; no es trabajo de UI.
+- **El lint por dimensión ya viaja en el wire, y eso deja tres límites abiertos.** El
+  compilador lo publica desde su commit `f13a2053` (`lint.byDimension` con una entrada por
+  dimensión y `lint.unstampedCount` para lo que no se pudo atribuir), así que S1 se puede
+  mostrar de verdad y ya no como "el agregado del job más `dimensions[]`". Lo que sigue sin
+  estar cerrado: (a) las dimensiones con lint son las del contrato (`wiki`, `kg`) — una
+  dimensión nueva del compilador llega como `unreadable` hasta que se agregue acá, porque su
+  conteo es parte de la suma que el cliente reconcilia y descartarla haría la suma falsa;
+  (b) el acoplamiento de la compuerta (`blocking-eligibility.ts:40`,
+  `BLOCKING_DIMENSIONS = ["kg"]`) se cita desde otro árbol y no es verificable desde este repo,
+  así que un cambio allí convierte la oración en mentira sin que ningún test de acá lo note;
+  (c) el detalle por regla sigue sin existir: esto agrega agregados por dimensión, no hallazgos
+  por regla, así que S6 no cambia.
 - **El detalle por regla necesita un endpoint de corpus, con otro alcance.** `findingCount` y
   `findingsByThreat` son lo único que el job lleva. Listar reglas y hallazgos implica leer
   todo el corpus del Stack, que es una consulta distinta (y más cara) que leer un job. Por eso
@@ -102,3 +156,18 @@ la corrida cierre, y `blocked` no decide presencia; (c) un retry crea un job NUE
 panel keyea en el id y un retry aceptado sin id limpia el detalle anterior en vez de dejar el
 lint de la corrida vieja como si fuera el nuevo; (d) sin Fase 4: no `POST /api/lint`, no
 proxy, no detalle por regla — el job solo lleva agregados.
+
+L3 (decisiones del owner D1/D2/D3, relayadas por el coordinador; esta entrada registra lo que
+la entrega implementa y el commit que lo evidencia, en el orden del coordinador y no como cita
+textual): (a) el wire se tipa con los dos campos OPCIONALES y aditivos —`lint.byDimension` y
+`lint.unstampedCount`—, así que un cliente viejo no se entera y un productor viejo sigue
+andando, y la reconciliación (`Σ dimensiones + sin atribuir === total`, con la pata de buckets
+`=` sin `unstampedCount` y `≤` con él) queda en UN solo lugar del cliente porque al productor
+no se lo cree (commit `898f314`); (b) el render muestra la contribución por dimensión en un
+bloque propio, con cinco estados y oraciones distintas, `blocked` fuera de la decisión de estado
+y ninguna caja cuando los números no cierran, nombrando los dos números (commit `d418dff`);
+(c) la separación etiqueta/valor se arregla ESTRUCTURALMENTE con `SpacedParts` —un nodo de
+texto real, no un `gap` de CSS— y la oración de la compuerta del wiki se enuncia condicionada a
+`blocked === false`, declarando el acoplamiento a `BLOCKING_DIMENSIONS = ["kg"]` del
+compilador (commit `d418dff`). Evidencia del lado del productor: el commit `f13a2053` del árbol
+del compilador agregó esos campos al wire; la cita no es verificable desde este repo.
