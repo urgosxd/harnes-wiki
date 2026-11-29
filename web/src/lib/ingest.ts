@@ -340,6 +340,67 @@ export type Threat = "HIGH" | "MEDIUM" | "LOW";
 export type DimensionName = "wiki" | "kg";
 
 /**
+ * The threats, DESCENDING, and the ONE declaration of that order in this build.
+ *
+ * It is the producer's threat order and the order guarantee of every tier row on this surface: the
+ * strip, each dimension's boxes and the findings list itself all walk THIS list and only filter it,
+ * so no layout rule can reorder what a screen reader reads or a copy-paste carries. Declared beside
+ * the `Threat` type it orders, because two copies of an order are two orders the day one is edited.
+ */
+export const THREAT_ORDER: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
+
+/**
+ * The severity axis of ONE finding.
+ *
+ * A different axis from `Threat`, and it is here because the wire carries it: the corpus panel's
+ * counts are keyed `errors` / `warnings` / `info` while the job's are HIGH / MEDIUM / LOW. NO
+ * DIMENSION BOX DRAWS THIS FIELD - the box speaks `threat`, and a row that carried both axes would
+ * ask a reader to compare two measurements nobody compared.
+ */
+export type FindingSeverity = "error" | "warning" | "info";
+
+/**
+ * One finding, exactly as the producer reports it.
+ *
+ * THERE IS NO `location` AND NO `entityType`: the producer names a `file` and, sometimes, a `line`,
+ * and anything else a renderer printed would be a location nobody published. `rule` and `message`
+ * are wire values - an identifier and the producer's own sentence - so they reach the screen
+ * verbatim and are never translated.
+ */
+export interface JobLintFinding {
+  readonly rule: string;
+  readonly severity: FindingSeverity;
+  readonly threat: Threat;
+  readonly message: string;
+  /** The file the finding is about, when the producer named one. Absent is absent. */
+  readonly file?: string;
+  /** The line inside `file`, when the producer named one. Only ever read beside a `file`. */
+  readonly line?: number;
+}
+
+/**
+ * One dimension's page of findings, as `lint.findingsByDimension[name]` reports it.
+ *
+ * ALL THREE FIELDS ARE REQUIRED on the wire, and they are the declaration this client refuses to
+ * reconstruct: the producer caps a page at 200 entries and says how many it left out, so
+ * `findings.length + omittedCount` IS the dimension's `findingCount`. This build never caps and
+ * never counts on the producer's behalf - it declares what was declared, and refuses to draw a list
+ * whose length contradicts the count above it.
+ *
+ * Producer reference: `llm-wiki-compiler`, `main` at `426dffd5` (that tree is NOT in this
+ * repository, so nothing here can verify it - the same declared coupling every other producer
+ * citation on this surface carries).
+ */
+export interface DimensionFindingsPage {
+  /** The entries the producer shipped, in ITS order: threat, then rule, then file. Never re-sorted. */
+  readonly findings: readonly JobLintFinding[];
+  /** Whether the producer cut the page. Either flag alone is a declaration of an incomplete list. */
+  readonly truncated: boolean;
+  /** How many entries the producer left out of this page. */
+  readonly omittedCount: number;
+}
+
+/**
  * Why a dimension did not run.
  *
  * Four different facts, and each sends a reader somewhere else: `not-in-route` is a
@@ -414,6 +475,15 @@ export interface JobLintState {
    * that). Read it through `readDimensionLint`, never directly, and never give it a verdict.
    */
   readonly byDimension?: Readonly<Partial<Record<DimensionName, DimensionLintState>>>;
+  /**
+   * Each dimension's own findings, when this build's producer reports them.
+   *
+   * `byDimension[name].findingCount` is the AUTHORITATIVE total and this page has to account for
+   * it: `findings.length + omittedCount` must equal it, or the list is not drawn at all. Absent is
+   * not empty and empty is not absent - absent means the payload ships no list, which is said in
+   * words rather than drawn as a clean dimension.
+   */
+  readonly findingsByDimension?: Readonly<Partial<Record<DimensionName, DimensionFindingsPage>>>;
   /**
    * Findings the producer could not attribute to a dimension.
    *
@@ -521,8 +591,6 @@ export type JobLintReading =
 
 const LINT_DECISIONS: ReadonlySet<string> = new Set<LintDecision>(["proceed", "review", "dismiss"]);
 
-const THREATS: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
-
 /** The dimensions this contract names today, in the order a panel draws them. */
 export const DIMENSIONS: readonly DimensionName[] = ["wiki", "kg"];
 
@@ -559,7 +627,7 @@ export function readJobLint(raw: unknown): JobLintReading {
       return { kind: "unreadable", raw };
     }
     const counts = findingsByThreat as Record<string, unknown>;
-    for (const threat of THREATS) {
+    for (const threat of THREAT_ORDER) {
       const value = counts[threat];
       // A bucket the payload did not report stays absent: a zero nobody measured would be a
       // finding count the producer never published.
@@ -720,7 +788,7 @@ function readDimensionLintEntry(
       return undefined;
     }
     const counts = findingsByThreat as Record<string, unknown>;
-    for (const threat of THREATS) {
+    for (const threat of THREAT_ORDER) {
       const bucket = counts[threat];
       // Absent stays absent: a zero nobody measured is a count the producer never published.
       if (bucket === undefined) continue;
@@ -827,7 +895,7 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
     };
   }
 
-  for (const threat of THREATS) {
+  for (const threat of THREAT_ORDER) {
     const computed = counted(threat);
     const reported = aggregate.state.findingsByThreat[threat] ?? 0;
     const closes = unstamped === undefined ? computed === reported : computed <= reported;

@@ -1,97 +1,393 @@
 /**
  * @file src/components/dimension-findings.tsx
- * @description THE SEAM for a per-dimension list of findings. It draws nothing, and that is the
- * whole of its current contract.
+ * @description ONE dimension's findings, under its box: the producer's page, drawn in the
+ * producer's order, with its own declaration of what it left out.
  *
- * ## Why this file exists while it renders nothing
+ * ## What the wire carries, and what this file therefore does
  *
- * The owner wants, under each dimension's box, the findings that dimension produced. The wire does
- * not carry them: `lint.byDimension[name]` carries `findingCount`, `findingsByThreat` and `blocked`
- * — counts only. There is no list to render, and the measurement that would make one safe to render
- * (how many a payload may carry, how it is truncated, in which order, at what payload size) is the
- * COMPILER's pending spec, not something a client may guess.
+ * `lint.findingsByDimension[name]` is a PAGE: `{ findings, truncated, omittedCount }`, every entry
+ * `{ rule, severity, threat, message, file?, line? }`. The producer caps a page at 200 entries and
+ * computes the two declarations itself, so this file CAPS NOTHING and COUNTS NOTHING of its own: it
+ * repeats what the payload declared.
  *
- * So this component is a SEAM and not a feature: the box below is ready to receive the section, the
- * call site exists and is inert, and the day the spec lands the work is this file plus one sentence.
+ * There is NO `location` and NO `entityType` on the wire. A location is COMPOSED here from `file`
+ * and `line` - `file:line` when a finite line was named, `file` alone otherwise - and a finding the
+ * payload did not locate renders NO location at all. A placeholder, or the word `undefined`, would
+ * be a location nobody published.
  *
- * ## What it refuses to do
+ * ## The order: grouped by threat, and inside a group the producer's own
  *
- *  - It INVENTS NO SHAPE. No `Finding`, no `findings: Finding[]` on `JobLintState`, no field added to
- *    any wire type and no decoder written ahead of the contract: a shape typed from a screenshot
- *    would typecheck exactly as well as the real one and no call site could tell the difference.
- *  - It CALLS NOTHING. No fetch, no poll, no derived payload: there is nothing to ask for, and a
- *    request here would be a second source of truth beside the job snapshot.
- *  - It emits NO ELEMENT while there is no data — not a wrapper waiting for content, not an
- *    `aria-hidden` placeholder, not a heading announcing a list. An empty container is a promise,
- *    and a screen reader reads a promise as content.
+ * Findings arrive flat, ordered by threat then rule then file. This section GROUPS them by
+ * `threat`, descending (HIGH, MEDIUM, LOW) through `THREAT_ORDER` - the same single declaration the
+ * strip and the boxes walk - and PRESERVES the arrival order inside each group. It never re-sorts
+ * and never re-ranks: that ordering is the producer's decision, and a client that reordered it
+ * would impose a ranking nobody published.
  *
- * ## What it already knows about the copy, and where that copy will live
+ * The group heading wears the EXISTING tier hook (`data-threat` + `.lint-tier`). Findings live on
+ * the threat axis, so they reuse the palette the strip already has; the corpus panel's severity
+ * palette is a different axis and is not touched from here.
  *
- * Two states are already decided and neither is implemented here:
+ * ## `severity` is deliberately NOT drawn, and not even read
  *
- *  - a list that arrives UNTRUNCATED is one sentence, with no count in it — the list is the
- *    evidence and a total would only repeat its length;
- *  - a list that arrives TRUNCATED is "showing N of M", because a partial list drawn as a whole one
- *    is the exact lie this project refuses.
+ * Every entry carries `severity` (`error` / `warning` / `info`), and this box speaks `threat`. One
+ * row showing both axes would ask a reader to compare counts nobody compared, so the field is not
+ * drawn, not validated and not a hook. Anyone who wants severity per row needs its OWN panel, the
+ * way the corpus lint has one - it is not a flag on this one.
  *
- * BOTH sentences belong to the texts module (`src/lib/ingest-texts.ts`), and the per-rule note
- * already owns its own key for the same reason: `lintPerRuleDetail` says today that the per-rule
- * detail is not exposed per job, and it STOPS being true the moment this seam is filled in. The
- * replacement is a one-line edit in that module — not a search across components — which is why
- * that sentence was given its own key before there was anything to replace it with. This file will
- * read its copy from there too, like every other surface sentence.
+ * ## Four things it refuses to draw, each for a different reason
  *
- * ## What the seam still needs from the compiler
+ * 1. **A list whose length does not add up.** The client's invariant is
+ *    `findings.length + omittedCount === byDimension[name].findingCount`. When it fails, NO rows
+ *    and NO groups are drawn and BOTH numbers are named: a wrong list is worse than a declared gap,
+ *    because a partial list presented as the whole one cannot be told apart from a complete one.
+ * 2. **A list with an unreadable entry.** One entry without a string `rule` and a string `message`
+ *    (or with a `threat` this build cannot group, or a `file`/`line` of the wrong type) makes the
+ *    LIST unreadable: the remaining rows would be a subset presented as the payload's, and the
+ *    missing one looks exactly like a finding the producer never reported. Nothing is claimed and
+ *    the totals above the list are untouched.
+ * 3. **An empty list for a dimension that reported findings.** `findingCount > 0` with no page (or
+ *    no entry for this dimension) says the list is NOT IN THIS PAYLOAD. An empty list under "it
+ *    found 3" reads as "three findings, none worth listing".
+ * 4. **Anything at all for a dimension that found nothing.** `findingCount === 0` is a measurement
+ *    of zero: no list, no empty heading, no wrapper waiting for content.
  *
- *  - the CAP: how many findings a payload carries before it truncates;
- *  - the TRUNCATION contract: whether the payload reports the total, so "showing N of M" has an M;
- *  - the ORDER: whether the list arrives already ordered, and by what — a client that re-sorts would
- *   impose a ranking nobody published;
- *  - the PAYLOAD SIZE: whether a job snapshot may grow by a findings list at all, which decides
- *    whether the list travels in the snapshot or behind its own read.
- *
- * Until every one of those is answered, rendering a finding is a guess about all four.
+ * `health` is not a field of anything here, and nothing on this surface reads it.
  */
 
 import type { ReactElement } from "react";
+import { THREAT_ORDER, type DimensionName, type Threat } from "../lib/ingest.ts";
+import { ingestText } from "../lib/ingest-texts.ts";
+import { SpacedParts } from "./spaced-parts.tsx";
 
 /**
- * The test id this seam will use, exported so a test asserting its ABSENCE names the same string
- * the finished section will use. Today it appears in no DOM tree.
+ * The test id PREFIX of one dimension's section: the section itself is
+ * `lint-dimension-findings-wiki`, and its parts hang off the same prefix.
+ *
+ * A prefix and not a bare id, because there is one section per dimension and two sections sharing
+ * an id would make "the findings list" ambiguous to every query that looks for it.
  */
 export const DIMENSION_FINDINGS_TESTID = "lint-dimension-findings";
 
+/** The fields of a finding this section DRAWS. `severity` is not among them, by design. */
+interface ListedFinding {
+  readonly rule: string;
+  readonly message: string;
+  readonly threat: Threat;
+  /** Named by the producer or absent: absent renders no location, never a placeholder. */
+  readonly file?: string;
+  /** Only read beside a `file` - a line with no file names nothing. */
+  readonly line?: number;
+}
+
+/** One page the payload shipped, once this build could read all of it. */
+interface ReadablePage {
+  readonly findings: readonly ListedFinding[];
+  readonly truncated: boolean;
+  readonly omittedCount: number;
+}
+
+/** What this section can say about one dimension, decided before a single row is drawn. */
+type FindingsReading =
+  /** A measured zero: nothing to list, so nothing is drawn at all. */
+  | { readonly kind: "nothing-to-list" }
+  /** The dimension reports findings and the payload ships no page for it. */
+  | { readonly kind: "not-in-payload"; readonly reported: number }
+  /** A page this build cannot read, entirely. */
+  | { readonly kind: "unreadable" }
+  /** A page whose own total contradicts the dimension's count. */
+  | { readonly kind: "mismatch"; readonly listed: number; readonly reported: number }
+  | {
+      readonly kind: "list";
+      readonly findings: readonly ListedFinding[];
+      readonly shown: number;
+      readonly total: number;
+      /** Whether the payload declared this page incomplete, by EITHER of its two fields. */
+      readonly declaresGap: boolean;
+    };
+
 export interface DimensionFindingsProps {
+  /** The dimension this section belongs to. It names the section's own test id. */
+  dimension: DimensionName;
   /**
-   * The list, when a payload publishes one.
+   * `byDimension[dimension].findingCount` - the AUTHORITATIVE total, from the box above.
    *
-   * `readonly unknown[]` on purpose: this build knows the section will hold a LIST and does not
-   * know what one entry is. Typing an entry here would be the invented shape this seam exists to
-   * avoid — the element type widens with the compiler's spec, and nothing at a call site has to
-   * change when it does.
-   *
-   * Absent today, and absent is the only value that exists: no wire type in this build carries a
-   * per-dimension findings list, so this component is unreachable with data.
+   * It arrives already guarded (`readDimensionLint` rejects a count that is not a finite,
+   * non-negative number), so this section never re-checks it. What it does with it is the
+   * invariant: the page has to account for exactly this many entries.
    */
-  findings?: readonly unknown[] | undefined;
+  findingCount: number;
+  /**
+   * `findingsByDimension[dimension]`, or `undefined` when the payload ships no page.
+   *
+   * `unknown` on purpose: the value reaches this component from a payload the compiler has not
+   * checked, so it is read through `readPage` instead of trusted. `undefined` and a malformed page
+   * are different facts - no list shipped, and a list this build cannot read.
+   */
+  page?: unknown;
 }
 
 /**
- * The per-dimension findings list, and today an inert seam.
+ * One dimension's findings, or nothing at all.
  *
- * The emptiness rule below is REAL and is the part every future shape keeps: an absent list and an
- * empty one are the same fact — nothing was published — and both render nothing at all. Everything
- * past it is the compiler's pending spec, so it returns no element rather than a placeholder.
+ * The section renders only when there is something to say; every refusal above is a SENTENCE rather
+ * than a silence, because a reader who sees no list has to be able to tell "there are none" from
+ * "this payload did not carry them" and from "this build could not read them".
  */
-export function DimensionFindings({ findings }: DimensionFindingsProps): ReactElement | null {
-  // Nothing published: no data, no section. This is the only branch that is exercised today.
-  if (findings === undefined || findings.length === 0) return null;
+export function DimensionFindings({
+  dimension,
+  findingCount,
+  page,
+}: DimensionFindingsProps): ReactElement | null {
+  const reading = readFindings(findingCount, page);
 
-  /*
-    AWAITING THE COMPILER'S SPEC — see the file header. A list is not rendered until the cap, the
-    truncation contract, the ordering and the payload-size answer are known, because each of them
-    decides an assertion the surface would be making: "these are all of them", "this is the order
-    they were found in", "this fits in the snapshot the poller already reads".
-  */
-  return null;
+  // A measured zero: the box above already says it ran and found nothing.
+  if (reading.kind === "nothing-to-list") return null;
+
+  if (reading.kind === "not-in-payload") {
+    return (
+      <p className="dimension__hint" data-testid={testId("absent")}>
+        {ingestText("dimensionFindingsNotInPayload")(reading.reported)}
+      </p>
+    );
+  }
+
+  if (reading.kind === "unreadable") {
+    return (
+      <p className="dimension__error" role="alert" data-testid={testId("unreadable")}>
+        {ingestText("dimensionFindingsUnreadable")}
+      </p>
+    );
+  }
+
+  if (reading.kind === "mismatch") {
+    return (
+      <p className="dimension__error" role="alert" data-testid={testId("mismatch")}>
+        {ingestText("dimensionFindingsMismatch")(reading.listed, reading.reported)}
+      </p>
+    );
+  }
+
+  return (
+    <div className="lint-findings" data-testid={`${DIMENSION_FINDINGS_TESTID}-${dimension}`}>
+      {/*
+        THE DECLARATION COMES FIRST, before the rows it qualifies. A reader who meets the list
+        first and the "incomplete" line after has already counted it as the whole one; declared
+        first, the sentence frames every row below it. Either field alone triggers it - a page the
+        producer called truncated and one it merely admits omitting two entries are the same fact
+        for a reader.
+      */}
+      {reading.declaresGap && (
+        <p className="dimension__hint lint-findings__truncation" data-testid={testId("truncation")}>
+          {ingestText("dimensionFindingsTruncated")(reading.shown, reading.total)}
+        </p>
+      )}
+
+      {/*
+        HIGH, then MEDIUM, then LOW, through the ONE threat order this build declares. The filter
+        removes nothing but empty groups, so it cannot reorder: a stylesheet can hide a row but
+        cannot move one, and the DOM order is what a screen reader reads and a copy-paste carries.
+      */}
+      {THREAT_ORDER.map((threat) => {
+        const rows = reading.findings.filter((finding) => finding.threat === threat);
+        if (rows.length === 0) return null;
+        return (
+          <div
+            className="lint-findings__group"
+            key={threat}
+            data-testid={testId(`group-${threat}`)}
+            data-threat-count={String(rows.length)}
+          >
+            {/*
+              The tier word and the number of rows under it, in the format the strip and the boxes
+              already use (`threatRow`). `data-threat` + `.lint-tier` is the SAME colour hook those
+              rows wear - findings are on the threat axis - and it sits on the heading only, so the
+              rows themselves stay body text.
+            */}
+            <h4
+              className="lint-tier lint-findings__heading"
+              data-testid={testId(`heading-${threat}`)}
+              data-threat={threat}
+            >
+              {ingestText("threatRow")(threat, rows.length)}
+            </h4>
+            <ul className="lint-findings__rows">
+              {rows.map((finding, index) => (
+                <FindingRow
+                  // The producer's order is the list's identity here: two entries can share a rule
+                  // and a message and still be two findings, so the position is part of the key.
+                  key={`${threat}:${index}:${finding.rule}`}
+                  finding={finding}
+                />
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * One finding, in the producer's own words.
+ *
+ * `rule` is an identifier and `message` is the producer's sentence, so both reach the screen
+ * verbatim: nothing here translates, trims or reformats them. The row goes through `SpacedParts`,
+ * the project's one mechanism for parts on a row, so the parts cannot weld - `textContent` is what a
+ * copy-paste and a screen reader carry, and a flex `gap` would not fix it.
+ */
+function FindingRow({ finding }: { finding: ListedFinding }) {
+  const location = locationOf(finding);
+  return (
+    <SpacedParts
+      as="li"
+      className="lint-findings__finding"
+      data-testid={`${DIMENSION_FINDINGS_TESTID}-row`}
+      data-rule={finding.rule}
+      data-threat-row={finding.threat}
+    >
+      <span className="lint-findings__rule">{finding.rule}</span>
+      <span className="lint-findings__message">{finding.message}</span>
+      {/* No file named: no location element, no placeholder, nothing to read as one. */}
+      {location !== undefined && (
+        <span className="lint-findings__location" data-testid={testId("location")}>
+          {location}
+        </span>
+      )}
+    </SpacedParts>
+  );
+}
+
+/**
+ * `file:line`, `file`, or nothing - the ONLY composition this file performs.
+ *
+ * The producer names a `file` (and sometimes a finite `line`) and nothing else; there is no
+ * `location` field to read and no other source of one. A line without a file composes nothing: a
+ * bare number is not a place.
+ */
+function locationOf(finding: ListedFinding): string | undefined {
+  if (finding.file === undefined) return undefined;
+  if (typeof finding.line === "number" && Number.isFinite(finding.line)) {
+    return `${finding.file}:${finding.line}`;
+  }
+  return finding.file;
+}
+
+/** The section's own test ids, so the prefix is written once. */
+function testId(suffix: string): string {
+  return `${DIMENSION_FINDINGS_TESTID}-${suffix}`;
+}
+
+/**
+ * What this section can say about a dimension, decided in ONE place.
+ *
+ * The order of the checks is the precedence: a measured zero needs no page, an absent page is not a
+ * malformed one, a malformed page is not a contradiction, and only a page whose own numbers close
+ * may be drawn.
+ */
+function readFindings(findingCount: number, raw: unknown): FindingsReading {
+  // `0` is a measurement, and the box above already states it in words. No list, no heading.
+  if (findingCount === 0) return { kind: "nothing-to-list" };
+
+  // No page at all: the payload does not carry this dimension's list. NOT an empty list.
+  if (raw === undefined) return { kind: "not-in-payload", reported: findingCount };
+
+  const page = readPage(raw);
+  if (page === undefined) return { kind: "unreadable" };
+
+  // THE CLIENT'S INVARIANT. `findings.length + omittedCount` is what the page accounts for, and it
+  // has to be exactly what the dimension reported - no tolerance, in either direction.
+  const listed = page.findings.length + page.omittedCount;
+  if (listed !== findingCount) {
+    return { kind: "mismatch", listed, reported: findingCount };
+  }
+
+  return {
+    kind: "list",
+    findings: page.findings,
+    shown: page.findings.length,
+    total: listed,
+    // Two fields, one fact: the producer calls the page truncated, or it admits leaving entries
+    // out. Either one means what is on screen is not the whole list, and both are declared.
+    declaresGap: page.truncated || page.omittedCount > 0,
+  };
+}
+
+/**
+ * A page this build could read, or `undefined` for one it could not.
+ *
+ * Every check is POSITIVE, the way `readJobLint` and `readDimensionLint` are: a readable page has an
+ * array of findings, a boolean `truncated` and a finite non-negative `omittedCount`, and every entry
+ * has what the section needs to draw it. Anything else is a page this build cannot read - which is
+ * NOT an empty page, and is never drawn as one.
+ *
+ * `omittedCount` is checked even when `truncated` is false: it is the number that makes the total
+ * computable, so a page that hides it cannot be reconciled against the dimension's count and is
+ * therefore unreadable rather than trusted.
+ */
+function readPage(raw: unknown): ReadablePage | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const {
+    findings: rawFindings,
+    truncated,
+    omittedCount,
+  } = raw as Record<string, unknown>;
+
+  if (!Array.isArray(rawFindings)) return undefined;
+  if (typeof truncated !== "boolean") return undefined;
+  if (typeof omittedCount !== "number" || !Number.isFinite(omittedCount) || omittedCount < 0) {
+    return undefined;
+  }
+
+  const findings: ListedFinding[] = [];
+  for (const entry of rawFindings) {
+    const finding = readEntry(entry);
+    // One unreadable entry spoils the LIST, not the row: see the file header.
+    if (finding === undefined) return undefined;
+    findings.push(finding);
+  }
+
+  return { findings, truncated, omittedCount };
+}
+
+/**
+ * One entry, or `undefined` for one this build cannot draw.
+ *
+ * `rule` and `message` must be strings and `rule` must not be blank - a blank identifier is not a
+ * rule, and it would render an empty label beside a message with nothing to attribute it to.
+ * `threat` must be one of the three this build groups by: an unknown threat has no group to sit in,
+ * and dropping it silently would ship a list that is not the payload's.
+ *
+ * `severity` is NOT read here, so it is not validated: nothing on this surface draws it, and a field
+ * nobody reads must not be able to make a list unreadable.
+ */
+function readEntry(entry: unknown): ListedFinding | undefined {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+  const {
+    rule,
+    message,
+    threat,
+    file,
+    line,
+  } = entry as Record<string, unknown>;
+
+  if (typeof rule !== "string" || rule.trim() === "") return undefined;
+  if (typeof message !== "string") return undefined;
+  if (typeof threat !== "string" || !isThreat(threat)) return undefined;
+  if (file !== undefined && (typeof file !== "string" || file.trim() === "")) return undefined;
+  if (line !== undefined && (typeof line !== "number" || !Number.isFinite(line))) return undefined;
+
+  // Spread rather than `file: undefined`: with `exactOptionalPropertyTypes` an absent field and a
+  // field set to `undefined` are different shapes, and the wire has no "present but null" location.
+  return {
+    rule,
+    message,
+    threat,
+    ...(typeof file === "string" ? { file } : {}),
+    ...(typeof line === "number" ? { line } : {}),
+  };
+}
+
+/** Whether a string is one of the threats this build groups by. */
+function isThreat(value: string): value is Threat {
+  return THREAT_ORDER.includes(value as Threat);
 }

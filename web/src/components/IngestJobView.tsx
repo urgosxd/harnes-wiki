@@ -12,6 +12,7 @@ import {
   readDimensionLint,
   readJobLint,
   stageLabel,
+  THREAT_ORDER,
   type CompileDimensionState,
   type DimensionLintBox,
   type DimensionLintEntry,
@@ -705,8 +706,11 @@ function StageStepper({
  * `findingCount` decides nothing about whether lint ran. Only the key's presence does, together
  * with the ingest status.
  *
- * The per-rule report is not exposed per job: the strip says so in words and links nowhere.
- * `job.lint` is a single key, replaced when a run settles, so there is no history to render.
+ * The per-rule report is not in this strip: `job.lint` carries counts, and the findings themselves
+ * arrive per dimension, in the boxes below (see `DimensionFindings`). The note under the tiers says
+ * where they are, that the producer caps each list at 200 per dimension and declares what it
+ * omitted, and that an entry locates itself with nothing more than `file` and `line`. The strip
+ * links nowhere: `job.lint` is a single key, replaced when a run settles, so there is no history.
  */
 
 /** The five states the strip can paint, all of them answered by `jobLintPresence`. */
@@ -752,10 +756,12 @@ const LINT_VERDICT_TEXT: Record<LintDecision, string> = {
  * The order the counts are listed in: the producer's threat order, not a ranking from here.
  *
  * DESCENDING SEVERITY, and it is the ORDER GUARANTEE of every tier row on this surface: the rows
- * are produced by filtering THIS list (`ThreatRows`), so they are emitted HIGH, MEDIUM, LOW no
+ * are produced by filtering this list (`ThreatRows`), so they are emitted HIGH, MEDIUM, LOW no
  * matter how a payload orders its own object keys, and no layout rule can change it.
+ *
+ * DECLARED IN `ingest.ts`, beside the `Threat` type it orders, because the findings list under each
+ * box walks the SAME order: two copies of an order are two orders the day one of them is edited.
  */
-const THREAT_ORDER: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
 
 /** What the strip says about each state, in words that cannot be mistaken for another state. */
 function lintStateBody(display: LintView, findingCount: number | undefined): string {
@@ -846,9 +852,11 @@ function LintStrip({ job }: { job: IngestJob }) {
             )}
           </SpacedParts>
           {/*
-            The per-rule note has ITS OWN KEY (`lintPerRuleDetail`), because it stops being true
-            when the findings list arrives: the replacement is a one-line edit in the texts
-            module and not a search across components.
+            THE NOTE THAT REPLACED THE OLD ONE. It used to say the per-rule detail was not exposed
+            per job; the findings list under each box made that false, and its own key
+            (`lintPerRuleDetail`) is what turned the correction into one edit here and none in the
+            components. It states the producer's CAP, its omission declaration and the only location
+            an entry carries - the three things a reader needs before trusting the list below.
           */}
           <p className="dimension__hint">{ingestText("lintPerRuleDetail")}</p>
         </>
@@ -913,6 +921,17 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
   const unstamped = reading.kind === "unreadable" ? undefined : reading.unstampedCount;
   const failure =
     reconciliation.kind === "mismatch" && !unattributed ? reconciliation : undefined;
+
+  /*
+    EACH DIMENSION'S FINDINGS PAGE, when the payload ships one.
+
+    Read off the lint key the guards above already accepted - this block only runs when the lint was
+    readable - and NOT off the wire type's promise: `DimensionFindings` receives it as `unknown` and
+    reads it through its own guards. `undefined` here is a fact of its own (this payload carries no
+    list for that dimension), which is why it is passed through instead of defaulting to an empty
+    page: an empty page is the shape of "it found nothing", and that is a different claim.
+  */
+  const findingsByDimension = job.lint?.findingsByDimension;
 
   /*
     THE GATE SENTENCE BELONGS TO THE SECTION, NOT TO A BOX.
@@ -992,7 +1011,11 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
       {reading.kind === "measured" && failure === undefined && (
         <div className="lint-dimensions__boxes">
           {reading.dimensions.map((entry) => (
-            <DimensionLintCard key={entry.name} entry={entry} />
+            <DimensionLintCard
+              key={entry.name}
+              entry={entry}
+              findingsPage={findingsByDimension?.[entry.name]}
+            />
           ))}
         </div>
       )}
@@ -1011,8 +1034,21 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
   );
 }
 
-/** One dimension's box: the state in words, its buckets, and what it contributed to the gate. */
-function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
+/** One dimension's box: the state in words, its buckets, its findings and what it contributed. */
+function DimensionLintCard({
+  entry,
+  findingsPage,
+}: {
+  entry: DimensionLintEntry;
+  /**
+   * `lint.findingsByDimension[name]`, or `undefined` when the payload ships no page for it.
+   *
+   * `unknown`, not `DimensionFindingsPage`: what reaches this prop comes from a payload the compiler
+   * has not checked, and the component that draws it is where it is read. Typing it here would put a
+   * second, unenforced opinion about the page's shape at the call site.
+   */
+  findingsPage?: unknown;
+}) {
   const { name, box } = entry;
   /*
     THE TITLE NAMES THE PRODUCER, NEVER THE DIMENSION.
@@ -1081,18 +1117,22 @@ function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
       )}
 
       {/*
-        THE FINDINGS-LIST SEAM. The owner wants the findings THEMSELVES under each box, and the wire
-        does not carry them: `byDimension` carries counts only, and the measurement that makes a list
-        safe to draw - cap, truncation, ordering, payload size - is the compiler's pending spec. So
-        the call site exists, the component is inert, and there is NO wrapper element around it: a
-        container waiting for content is a promise, and a promise is not a finding.
+        THE FINDINGS THEMSELVES, under the counts they belong to.
 
-        Nothing is passed because nothing has been published. When the spec lands, this component
-        renders the list, and the copy for the two cases - untruncated, and "showing N of M" when
-        truncated - comes from the texts module, exactly like every other sentence here. The per-rule
-        note's own key (`lintPerRuleDetail`) is already the one line that sentence replaces.
+        The producer ships them as `lint.findingsByDimension[name]`, a PAGE with its own truncation
+        declarations. The component reads it, groups it and refuses to draw it when it cannot be
+        trusted; this call site passes two things and decides nothing: the count the box above
+        already published (the authoritative total its page has to account for), and the page.
+
+        NOT drawn for a dimension that did not run or was never measured: `not-run` and `no-entry`
+        carry no reliable count, and a list under a box that says "did not run" would contradict it.
+        A box that RAN and found nothing passes `0`, and the component draws nothing at all.
       */}
-      <DimensionFindings />
+      <DimensionFindings
+        dimension={name}
+        findingCount={box.kind === "found-findings" ? box.findingCount : 0}
+        page={findingsPage}
+      />
 
       {entry.blocked === true && (
         // The block is its own fact, beside the state rather than instead of it: `blocked` decides

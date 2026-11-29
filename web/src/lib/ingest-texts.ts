@@ -60,6 +60,30 @@
  */
 
 /**
+ * A COUNT AND THE WORD IT COUNTS, in both shapes.
+ *
+ * ENGLISH HAS A SINGULAR, and plural-only copy is a bug at the FIRST number a human reads: `1
+ * findings` is what a payload with one finding renders, and nothing about it looks like a defect
+ * until someone reads it. The two shapes live HERE, in one function per counted noun, so a call
+ * site cannot pick the wrong one and a new sentence inherits the rule by calling it - the same
+ * reason the sentences themselves live in this module instead of at seven call sites.
+ *
+ * The counted words are vocabulary and stay English (`finding`, `chunk`, `request`), exactly as the
+ * glossary below requires: the Spanish sentence around them is what gets translated.
+ */
+function findingCountWord(count: number): string {
+  return count === 1 ? "1 finding" : `${count} findings`;
+}
+
+function chunkCountWord(count: number): string {
+  return count === 1 ? "1 chunk" : `${count} chunks`;
+}
+
+function requestCountWord(count: number): string {
+  return count === 1 ? "1 request" : `${count} requests`;
+}
+
+/**
  * The one locale this build ships.
  *
  * `IngestLocale` is derived from the map below, so adding a locale is adding a key to
@@ -167,9 +191,16 @@ export const INGEST_TEXTS = {
      * facts and the caller drops the line entirely for the first; a zero stated here is a
      * measurement.
      */
+    /**
+     * The counted nouns, exposed so a caller (or a test) can read the SHAPE without composing a
+     * sentence. `toBe` on these is what makes a plural-only template fail instead of shipping.
+     */
+    findingCountWord,
+    chunkCountWord,
+    requestCountWord,
     /** `chunks` and `requests` are the payload's own field names, so they are quoted, not translated. */
-    detailChunks: (count: number) => `${count} chunks`,
-    detailRequests: (count: number) => `${count} requests`,
+    detailChunks: chunkCountWord,
+    detailRequests: requestCountWord,
     /** The two counts joined into one line, so the separator lives here and not at the call site. */
     detailEmbedded: (parts: readonly string[]) => `Incrustado ${parts.join(" en ")}`,
     /** Indeterminate: the pipeline knows a total only on `page_generation` and `finalize`. */
@@ -293,7 +324,8 @@ export const INGEST_TEXTS = {
     lintClean: "El lint se ejecutó y no encontró nada que informar.",
     lintUnreadable:
       "El resultado de lint de este trabajo no se pudo leer, así que nada aquí dice si el contenido lo aprobaría.",
-    lintReported: (count: number) => `El lint se ejecutó e informó ${count} findings.`,
+    lintReported: (count: number) =>
+      `El lint se ejecutó e informó ${findingCountWord(count)}.`,
     lintBlocked: "El lint bloqueó esta ingestión: el trabajo se detuvo por lo que encontró.",
     /**
      * One threat bucket, as the strip and the per-dimension boxes both draw it. It is a row and
@@ -302,15 +334,16 @@ export const INGEST_TEXTS = {
      */
     threatRow: (threat: string, count: number) => `${threat}: ${count}`,
     /**
-     * The per-rule note.
+     * The per-rule note, REPLACED: this sentence used to say the per-rule detail was not exposed
+     * per job, and that stopped being true the moment the findings list reached this surface.
      *
-     * ITS OWN KEY on purpose: this sentence stops being true the moment the findings list
-     * arrives, and when it does, the replacement is one line — "se muestran N de M" for a
-     * truncated list — edited HERE and not searched for across components. Nothing else in the
-     * strip depends on it, so it can change alone.
+     * ITS OWN KEY is what made the replacement one edit: nothing else in the strip depends on it.
+     * What it says now is the truth a reader needs beside a list they are about to trust - where
+     * the detail is, that the producer CAPS each dimension at 200 findings and declares what it
+     * omitted, and that an entry locates itself with `file` and `line` and nothing more. The two
+     * field names are the payload's own vocabulary and reach the sentence quoted, never translated.
      */
-    lintPerRuleDetail:
-      "El detalle por regla no se expone por trabajo; aquí solo se informan los totales anteriores.",
+    lintPerRuleDetail: "El detalle por regla se ve por dimensión, más abajo: el productor limita cada lista a 200 findings y declara cuántos omitió, y cada entrada no lleva más ubicación que file y line.",
 
     // -----------------------------------------------------------------------
     // Each dimension's contribution to that verdict
@@ -335,10 +368,10 @@ export const INGEST_TEXTS = {
      */
     lintDimensionUnattributed: (jobTotal: number) =>
       "No se informó ninguna medición por dimensión para este trabajo; el trabajo informa " +
-      `${jobTotal} findings, así que la atribución por dimensión no está disponible.`,
+      `${findingCountWord(jobTotal)}, así que la atribución por dimensión no está disponible.`,
     /** It RAN and found nothing: a measurement, and it is stated as one. */
     lintDimensionFoundNothing: "Se ejecutó y no encontró nada.",
-    lintDimensionFound: (count: number) => `Se ejecutó y encontró ${count} findings.`,
+    lintDimensionFound: (count: number) => `Se ejecutó y encontró ${findingCountWord(count)}.`,
     /** A dimension with no entry while others have one: declared, never painted as a state. */
     lintDimensionNoEntry:
       "No hay entrada para esta dimensión, aunque el payload informa otras.",
@@ -386,7 +419,55 @@ export const INGEST_TEXTS = {
     lintDimensionBlocked: "Los findings de esta dimensión bloquearon el trabajo.",
     /** Findings the payload could not attribute; only drawn when there are some. */
     lintDimensionUnstamped: (count: number) =>
-      `${count} findings sin procedencia: ` + "el payload no dice qué dimensión los produjo.",
+      `${findingCountWord(count)} sin procedencia: ` + "el payload no dice qué dimensión los produjo.",
+
+    // -----------------------------------------------------------------------
+    // The findings list under each box: the producer's page, and its declarations
+    // -----------------------------------------------------------------------
+
+    /*
+      FOUR SENTENCES, AND EACH ONE IS A DIFFERENT FACT ABOUT THE LIST ITSELF.
+
+      The list is the producer's page: it caps it (200 per dimension), it DECLARES what it left
+      out, and this client caps nothing. So these sentences never count anything of their own -
+      they repeat the declaration, and they name the numbers that made a reader ask.
+    */
+    /**
+     * The truncation line, drawn when the page is `truncated` OR declares omissions.
+     *
+     * Both numbers are here in digits and the sentence is prose, so the reader gets the fact twice
+     * over: `mostrando 2 de 200 findings` is not a summary of the list, it is the list declaring
+     * that it is not the whole one. The counted noun uses the shape `total` calls for, so a page of
+     * one never reads `de 1 findings`.
+     */
+    dimensionFindingsTruncated: (shown: number, total: number) =>
+      `El productor declara esta lista incompleta: mostrando ${shown} de ${findingCountWord(total)}.`,
+    /**
+     * `findingCount > 0` and no page in the payload.
+     *
+     * NOT an empty list: an empty one under "it found 3" reads as three findings nobody thought
+     * worth listing. This says the payload carries no list, with the count the dimension reported.
+     */
+    dimensionFindingsNotInPayload: (reported: number) =>
+      `Esta dimensión informa ${findingCountWord(reported)}, pero la lista de findings no viene en este payload.`,
+    /**
+     * One entry this build cannot read. The LIST is unreadable, not the row: the remaining rows
+     * would be a subset presented as the payload's, and the missing one looks like a finding the
+     * producer never reported. The totals above the list are untouched by this sentence.
+     */
+    dimensionFindingsUnreadable:
+      "La lista de findings de esta dimensión no se pudo leer, así que aquí no se dibuja ninguna fila: los totales de arriba no cambian.",
+    /**
+     * THE CLIENT'S OWN INVARIANT, with BOTH numbers.
+     *
+     * `findings.length + omittedCount` is what the page accounts for and `reported` is what the
+     * dimension says it found. When they differ the list contradicts the count directly above it,
+     * so nothing is drawn and both numbers are named - the same policy the per-dimension counts
+     * already follow, because a wrong list is worse than a declared gap.
+     */
+    dimensionFindingsMismatch: (listed: number, reported: number) =>
+      "La lista de findings de esta dimensión no cuadra con su recuento: la lista y lo que el " +
+      `productor declara omitido suman ${listed}, mientras que la dimensión informa ${reported}.`,
     /**
      * `blocked: false` on the wiki, in words, because the flag alone reads as "passed".
      *
@@ -483,7 +564,8 @@ export const INGEST_TEXTS = {
     /** The grouped findings' heading. */
     corpusLintRulesHeading: "Findings por regla",
     /** One rule group: the payload's own rule id, quoted, and how many findings it accounts for. */
-    corpusLintRuleRow: (rule: string, count: number) => `${rule}: ${count} findings`,
+    corpusLintRuleRow: (rule: string, count: number) =>
+      `${rule}: ${findingCountWord(count)}`,
     /**
      * THE CAPS, SAID WITH BOTH NUMBERS.
      *

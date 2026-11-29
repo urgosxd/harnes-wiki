@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
-import { DIMENSION_FINDINGS_TESTID, DimensionFindings } from "./dimension-findings.tsx";
+import { DIMENSION_FINDINGS_TESTID } from "./dimension-findings.tsx";
 import {
   COMPILE_STAGES,
   INGEST_STAGES,
@@ -183,7 +183,10 @@ describe("IngestJobView: the lint strip reports what the wire carries and nothin
     expect(screen.getByTestId("lint-blocked").textContent).toBe(ingestText("lintBlocked"));
   });
 
-  it("says the per-rule detail is not exposed, without linking anywhere", () => {
+  it("says where the per-rule detail IS, without linking anywhere", () => {
+    // The note used to say the detail was not exposed per job. The findings list under each box
+    // made that false, so the note names where the list is, the producer's cap of 200 per
+    // dimension with its omission declaration, and the only location an entry carries.
     render(
       <IngestJobView
         job={job({ lint: lint({ findingCount: 1, findingsByThreat: { HIGH: 1 } }) })}
@@ -194,7 +197,7 @@ describe("IngestJobView: the lint strip reports what the wire carries and nothin
     expect(strip().querySelector("a")).toBeNull();
   });
 
-  it("shows no per-rule note when there is nothing to detail", () => {
+  it("shows no detail note when there is nothing to detail", () => {
     render(<IngestJobView job={job({ lint: lint({ findingCount: 0 }) })} />);
 
     expect(strip().textContent ?? "").not.toContain(ingestText("lintPerRuleDetail"));
@@ -1499,28 +1502,16 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     }
   });
 
-  it("draws ZERO DOM nodes for the findings-list seam: not a placeholder, not an empty wrapper", () => {
+  it("mounts the findings list inside the box that owns it, with its shared count and its page", () => {
     /*
-      THE SEAM IS INERT. A per-dimension list of findings is what the owner wants next, and the wire
-      does not carry one: `lint.byDimension` carries counts only, and the measurement (cap,
-      truncation, ordering, payload size) is the compiler's pending spec. So the box is READY to
-      receive the section and draws nothing at all until there is data: no wrapper waiting for
-      content, no aria-hidden placeholder, no heading announcing a list nobody wrote.
+      THE SEAM IS FILLED. The producer ships `lint.findingsByDimension[name]`, so a box that found
+      findings now draws them under the counts they belong to. This pins the MOUNT and nothing
+      else: the section lives inside the dimension's own box, the page reaches it without being
+      retyped at the call site, and the box keeps drawing everything it already owned.
 
-      `innerHTML === ""` is the strongest form of that claim: React emitted no element, so there is
-      no node to find and nothing for a stylesheet to make visible later.
+      The reading rules - grouping, truncation, the length invariant, an unreadable entry, the
+      composed location - are `dimension-findings.test.tsx`'s, asserted there against the component.
     */
-    const absent = render(<DimensionFindings />);
-    expect(absent.container.innerHTML).toBe("");
-    absent.unmount();
-
-    // An EMPTY list is the same fact as an absent one here: nothing to show, so nothing rendered.
-    const empty = render(<DimensionFindings findings={[]} />);
-    expect(empty.container.innerHTML).toBe("");
-    empty.unmount();
-
-    // And at the call site, inside a real box: the payload carries counts, so the seam is silent
-    // there too - while the box still draws everything it does own.
     render(
       <IngestJobView
         job={job({
@@ -1531,15 +1522,37 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
               wiki: dim({ findingCount: 3, findingsByThreat: { HIGH: 3 } }),
               kg: dim(),
             },
+            findingsByDimension: {
+              wiki: {
+                findings: [
+                  {
+                    rule: "broken-citation",
+                    severity: "warning",
+                    threat: "HIGH",
+                    message: "Page cites a page that does not exist",
+                    file: "web/docs/a.md",
+                    line: 12,
+                  },
+                ],
+                truncated: true,
+                omittedCount: 2,
+              },
+            },
           }),
         })}
       />,
     );
+
     expect(boxes()).toHaveLength(2);
-    expect(screen.queryByTestId(DIMENSION_FINDINGS_TESTID)).toBeNull();
+    // Inside the WIKI's box, not the section and not the KG's box.
+    const mounted = box("wiki").querySelector(
+      `[data-testid="${DIMENSION_FINDINGS_TESTID}-wiki"]`,
+    );
+    expect(mounted).not.toBeNull();
     expect(
-      box("wiki").querySelector(`[data-testid="${DIMENSION_FINDINGS_TESTID}"]`),
-    ).toBeNull();
+      mounted?.querySelectorAll(`[data-testid="${DIMENSION_FINDINGS_TESTID}-row"]`),
+    ).toHaveLength(1);
+    expect(box("kg").querySelector(`[data-testid="${DIMENSION_FINDINGS_TESTID}-kg"]`)).toBeNull();
     // The seam displaced nothing: the tiers a box with findings owns are still drawn.
     expect(screen.getByTestId("lint-dimension-threat-wiki-HIGH").textContent).toContain("3");
   });

@@ -762,7 +762,9 @@ describe("CorpusLintPanel: the producer's vocabulary stays English", () => {
 
     // The job-level strip names the same count with the same word: one defect, two surfaces.
     expect(ingestText("lintBadgeReported")).toBe("findings");
-    expect(ingestText("lintReported")(1)).toContain("1 findings");
+    // A count of ONE has its own shape: the copy module chooses it, so no call site can ship
+    // `1 findings`. Asserted exactly, so a plural-only template fails here.
+    expect(ingestText("lintReported")(1)).toBe("El lint se ejecutó e informó 1 finding.");
     expect(ingestText("lintReported")(1)).not.toMatch(/hallazgo/i);
   });
 });

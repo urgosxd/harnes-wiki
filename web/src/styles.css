@@ -1146,9 +1146,10 @@ body {
  * the inherited `--text-dim` and can never wear a severity colour. That is why there is no
  * `[data-threat-zero]` rule here to override: a rule would leave the hook in the markup.
  *
- * ORDER IS NOT CSS. The rows arrive HIGH, MEDIUM, LOW from `THREAT_ORDER` in `IngestJobView.tsx`;
- * nothing here reorders them, and no `order:`/`column-reverse` may be added, because the DOM order
- * is the guarantee - not the paint.
+ * ORDER IS NOT CSS. The rows arrive HIGH, MEDIUM, LOW from `THREAT_ORDER`, declared once in
+ * `web/src/lib/ingest.ts` and walked by the strip, the boxes and the findings list alike; nothing
+ * here reorders them, and no `order:`/`column-reverse` may be added, because the DOM order is the
+ * guarantee - not the paint.
  */
 :root {
   --threat-high: #ff8a80;
@@ -1174,6 +1175,72 @@ body {
 
 .lint-tier[data-threat="LOW"] {
   color: var(--threat-low);
+}
+
+/*
+ * ONE DIMENSION'S FINDINGS, under the counts they belong to.
+ *
+ * Layout only, and it reorders NOTHING: the groups arrive HIGH, MEDIUM, LOW from `THREAT_ORDER` and
+ * no `order:` may be added here - the DOM order is what a screen reader reads and a copy-paste
+ * carries. The tier colour comes from `.lint-tier[data-threat]` above and sits on each group's
+ * HEADING, so the rows below it stay body text: a finding is not its threat, and painting the whole
+ * row would make the colour carry meaning it does not have.
+ *
+ * No rule here hides a truncation line, a mismatch sentence or an unreadable warning. Those are the
+ * declarations that keep a partial list from reading as a whole one, so they are ordinary visible
+ * text, and the truncation line numbers are tabular so two of them line up.
+ */
+.lint-findings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lint-findings__heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lint-findings__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lint-findings__finding {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.lint-findings__rule {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  overflow-wrap: anywhere;
+}
+
+.lint-findings__message {
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.lint-findings__location {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.lint-findings__truncation {
+  font-variant-numeric: tabular-nums;
 }
 
 .progress {
