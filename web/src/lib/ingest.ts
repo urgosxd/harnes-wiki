@@ -71,6 +71,25 @@
  *
  * The report's per-finding shape is the blocked detail phase's business and is deliberately not
  * declared here: typing it from a screenshot would typecheck exactly as well as the real thing.
+ *
+ * ## Per dimension is a CONTRIBUTION, never a second verdict
+ *
+ * `lint.byDimension` carries what each output contributed to the job's verdict: its own count, its
+ * own buckets, and the reason it did not run when it did not. It carries no verdict, because the
+ * verdict is the JOB's, and inventing one per dimension would be a second verdict nobody computed.
+ *
+ * Four facts live under that key and none may be drawn as another: the key ABSENT (this build does
+ * not carry the field, so there is nothing to draw), `{}` (nothing was measured), a reason (it did
+ * not run, and each reason sends an operator somewhere different) and counts (it ran). One further
+ * state is unexpected rather than expected - a dimension with no entry at all while the payload
+ * reports others - and it is declared rather than painted as one of the four.
+ *
+ * ## The arithmetic is the CLIENT's rule, not the producer's
+ *
+ * The dimensions plus the findings nobody attributed must add up to the job total, and every
+ * threat bucket has to close too. That rule lives in `lintReconciliation`, the ONE function that
+ * does it, so no panel adds these numbers inline and a payload that contradicts itself is declared
+ * with both of its numbers instead of drawn as data.
  */
 
 /** Terminal `ingest.status` values: nothing will change these again. */
@@ -329,10 +348,46 @@ export type DimensionName = "wiki" | "kg";
 export type DimensionSkipReason = "not-in-route" | "disabled" | "declined" | "not-attempted";
 
 /**
+ * Why a DIMENSION'S LINT did not run.
+ *
+ * Three values, not four: `DimensionSkipReason` also carries `not-in-route`, which is the
+ * producer's answer about a whole dimension in `dimensions[]`. The lint's own reason has no such
+ * value, so the two types stay apart instead of one being stretched to cover both.
+ */
+export type DimensionLintSkipReason = "disabled" | "declined" | "not-attempted";
+
+/**
+ * One dimension's contribution to the job's lint, as `lint.byDimension[name]` reports it.
+ *
+ * `blocked` is carried because the wire carries it, and it decides NOTHING: whether a dimension's
+ * findings count towards blocking the run is not evidence that the dimension was measured, exactly
+ * as the job-level `blocked` is not evidence that the job's lint ran.
+ *
+ * No `verdict` here, deliberately. There is one verdict per job; a dimension reports what it
+ * contributed to it.
+ */
+export interface DimensionLintState {
+  /** Findings this dimension produced. `0` is a measurement, never a stand-in for "not run". */
+  readonly findingCount: number;
+  /**
+   * This dimension's buckets.
+   *
+   * Partial for the same reason the job's are: a bucket the producer did not report is not a zero
+   * anyone measured.
+   */
+  readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
+  /** Whether this dimension's findings count towards blocking the run. NEVER a state selector. */
+  readonly blocked: boolean;
+  /** Present when it did not run, and then it decides the state whatever the counts say. */
+  readonly skippedReason?: DimensionLintSkipReason;
+}
+
+/**
  * The lint half of an ingest-job snapshot.
  *
- * All four fields are required, because the producer publishes the whole object or nothing:
- * a partially-filled lint is a state nobody wrote and nobody can read.
+ * The four aggregate fields are all required, because the producer publishes the whole object or
+ * nothing: a partially-filled lint is a state nobody wrote and nobody can read. The two
+ * per-dimension fields are OPTIONAL, and each absence is a fact of its own.
  */
 export interface JobLintState {
   /** What the lint decided: carry on, send it to review, or dismiss it. */
@@ -349,6 +404,21 @@ export interface JobLintState {
   readonly findingCount: number;
   /** Whether the lint stopped the run. A verdict about the run, NEVER a proxy for "it ran". */
   readonly blocked: boolean;
+  /**
+   * Each dimension's own contribution, when this build's producer reports one.
+   *
+   * ABSENT is not empty and empty is not absent: absent means the build does not carry the field
+   * at all (draw nothing, say nothing), `{}` means the payload measured no dimension (say exactly
+   * that). Read it through `readDimensionLint`, never directly, and never give it a verdict.
+   */
+  readonly byDimension?: Readonly<Partial<Record<DimensionName, DimensionLintState>>>;
+  /**
+   * Findings the producer could not attribute to a dimension.
+   *
+   * `0` is a measurement - there are none - and ABSENT is a different claim: this build does not
+   * report the field at all. Both render no block, and neither may be drawn as the other.
+   */
+  readonly unstampedCount?: number;
 }
 
 /**
@@ -451,6 +521,9 @@ const LINT_DECISIONS: ReadonlySet<string> = new Set<LintDecision>(["proceed", "r
 
 const THREATS: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
 
+/** The dimensions this contract names today, in the order a panel draws them. */
+export const DIMENSIONS: readonly DimensionName[] = ["wiki", "kg"];
+
 /**
  * Read a job's `lint` key from a payload the compiler has NOT checked.
  *
@@ -503,6 +576,263 @@ export function readJobLint(raw: unknown): JobLintReading {
       blocked,
     },
   };
+}
+
+/**
+ * The state one dimension's box paints. Decided HERE, never inside a renderer.
+ *
+ * Four values, and each carries exactly what its sentence needs: a reason for a dimension that did
+ * not run, nothing for one that ran and found nothing, the counts for one that found something, and
+ * `no-entry` for the dimension the payload says nothing about while it reports others.
+ *
+ * NO VERDICT VALUE EXISTS HERE. The verdict is the job's; a box shows a contribution to it.
+ */
+export type DimensionLintBox =
+  | { readonly kind: "not-run"; readonly reason: string }
+  | { readonly kind: "found-nothing" }
+  | {
+      readonly kind: "found-findings";
+      readonly findingCount: number;
+      readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
+    }
+  | { readonly kind: "no-entry" };
+
+/** One named dimension and the box it paints, with the wire's `blocked` carried beside it. */
+export interface DimensionLintEntry {
+  readonly name: DimensionName;
+  readonly box: DimensionLintBox;
+  /**
+   * The wire's `blocked` for this dimension, when the payload carries an entry at all.
+   *
+   * `undefined` means there is no entry to read it from - which is not `false` - and no value of
+   * it decides `box`, because the block is a contribution and not a measurement.
+   */
+  readonly blocked?: boolean;
+}
+
+/**
+ * What the per-dimension half of a lint payload actually read as.
+ *
+ * `absent` and `nothing-measured` are two different facts and the whole reason this type exists:
+ * `undefined` is a build that does not carry the field (draw nothing, say nothing), `{}` is a
+ * payload that measured no dimension (say so, and draw no box). `unreadable` is neither: it is this
+ * build failing to hear what the payload said.
+ */
+export type DimensionLintReading =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly raw: unknown }
+  | { readonly kind: "nothing-measured"; readonly unstampedCount: number | undefined }
+  | {
+      readonly kind: "measured";
+      readonly dimensions: readonly DimensionLintEntry[];
+      readonly unstampedCount: number | undefined;
+    };
+
+/**
+ * Read the per-dimension half of a job's `lint` from a payload the compiler has NOT checked.
+ *
+ * The guard is here for the same reason `readJobLint` exists: the wire type says what the producer
+ * sends, and a renderer that trusted it would paint boxes over counts nobody could read. So every
+ * check is positive - a known dimension name, a finite non-negative `findingCount`, a boolean
+ * `blocked`, finite non-negative buckets, and a `skippedReason` that is a non-blank string - and
+ * anything that fails one of them is `unreadable` with the raw value attached. An unknown
+ * `skippedReason` VALUE is carried and spelled out by the renderer rather than deleted here, the
+ * same tolerance `dimensionOutcomes` applies to a reason it does not know.
+ *
+ * A key this build cannot name is `unreadable` rather than ignored, and that is arithmetic, not
+ * pedantry: the count of a dimension nobody can name is part of the sum a panel has to reconcile,
+ * so dropping it would make the reconciliation silently wrong.
+ *
+ * A dimension with NO entry while others have one is `no-entry` in the result, not silence: today
+ * the producer emits one entry per known dimension, so it should be unreachable, and if it appears
+ * the payload is saying something this contract does not describe. Declaring it is the only answer
+ * that is not a guess.
+ */
+export function readDimensionLint(raw: unknown): DimensionLintReading {
+  // `undefined` is the producer saying nothing, not garbage - the same distinction `readJobLint`
+  // draws, and the one this function's `absent` exists for.
+  if (raw === undefined) return { kind: "absent" };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { kind: "unreadable", raw };
+  }
+
+  const record = raw as Record<string, unknown>;
+
+  // `0` and absent are different claims, so absence is read as `undefined` and never defaulted.
+  let unstampedCount: number | undefined;
+  const rawUnstamped = record.unstampedCount;
+  if (rawUnstamped !== undefined) {
+    if (typeof rawUnstamped !== "number" || !Number.isFinite(rawUnstamped) || rawUnstamped < 0) {
+      return { kind: "unreadable", raw };
+    }
+    unstampedCount = rawUnstamped;
+  }
+
+  const byDimension = record.byDimension;
+  if (byDimension === undefined) return { kind: "absent" };
+  if (typeof byDimension !== "object" || byDimension === null || Array.isArray(byDimension)) {
+    return { kind: "unreadable", raw };
+  }
+
+  const entries = byDimension as Record<string, unknown>;
+  const reported = Object.keys(entries).filter((key) => entries[key] !== undefined);
+  for (const key of reported) {
+    if (!DIMENSIONS.includes(key as DimensionName)) return { kind: "unreadable", raw };
+  }
+  // An object with no entry is a measurement of nothing, not an absence to stay quiet about.
+  if (reported.length === 0) return { kind: "nothing-measured", unstampedCount };
+
+  const dimensions: DimensionLintEntry[] = [];
+  for (const name of DIMENSIONS) {
+    if (entries[name] === undefined) {
+      dimensions.push({ name, box: { kind: "no-entry" } });
+      continue;
+    }
+    const entry = readDimensionLintEntry(entries[name]);
+    if (entry === undefined) return { kind: "unreadable", raw };
+    dimensions.push({ name, ...entry });
+  }
+  return { kind: "measured", dimensions, unstampedCount };
+}
+
+/** One entry's box and block, or `undefined` when the shape is one this build cannot read. */
+function readDimensionLintEntry(
+  value: unknown,
+): { readonly box: DimensionLintBox; readonly blocked: boolean } | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const { findingCount, blocked, findingsByThreat, skippedReason } = record;
+
+  if (typeof findingCount !== "number" || !Number.isFinite(findingCount) || findingCount < 0) {
+    return undefined;
+  }
+  if (typeof blocked !== "boolean") return undefined;
+
+  const buckets: Partial<Record<Threat, number>> = {};
+  if (findingsByThreat !== undefined) {
+    if (
+      typeof findingsByThreat !== "object" ||
+      findingsByThreat === null ||
+      Array.isArray(findingsByThreat)
+    ) {
+      return undefined;
+    }
+    const counts = findingsByThreat as Record<string, unknown>;
+    for (const threat of THREATS) {
+      const bucket = counts[threat];
+      // Absent stays absent: a zero nobody measured is a count the producer never published.
+      if (bucket === undefined) continue;
+      if (typeof bucket !== "number" || !Number.isFinite(bucket) || bucket < 0) return undefined;
+      buckets[threat] = bucket;
+    }
+  }
+
+  // A reason decides the state WHATEVER the counts say: a dimension that did not run cannot have
+  // measured findings, so counts beside a reason are the contradiction, and the reason explains it.
+  if (skippedReason !== undefined) {
+    if (typeof skippedReason !== "string" || skippedReason.trim() === "") return undefined;
+    return { box: { kind: "not-run", reason: skippedReason.trim() }, blocked };
+  }
+
+  return {
+    box:
+      findingCount === 0
+        ? { kind: "found-nothing" }
+        : { kind: "found-findings", findingCount, findingsByThreat: buckets },
+    blocked,
+  };
+}
+
+/** Which leg of the arithmetic failed: the total, or one of the threat buckets. */
+export type LintReconciliationComponent = "findings" | Threat;
+
+/**
+ * Whether a job's per-dimension counts close against its own aggregate.
+ *
+ * `ok` is the only passing answer, and it means exactly "no mismatch was found" - including the
+ * cases where there was nothing to check (no `byDimension`, or a lint this build cannot read). It
+ * is NOT a statement that the numbers are right, and a surface must not render it as one.
+ *
+ * `mismatch` carries BOTH numbers, because a warning that says only "inconsistent" leaves a reader
+ * with nothing to report to whoever produced the payload: `computed` is what the client added up,
+ * `reported` is what the job claims, and `component` names the leg that failed without inventing a
+ * field name - `findings` is the total, and the other values are the three threat names.
+ */
+export type LintReconciliation =
+  | { readonly kind: "ok" }
+  | {
+      readonly kind: "mismatch";
+      readonly component: LintReconciliationComponent;
+      readonly computed: number;
+      readonly reported: number;
+    };
+
+/**
+ * The client's own invariant, computed in ONE place so no renderer ever does this arithmetic.
+ *
+ *   Sum of `byDimension[*].findingCount` + (`unstampedCount` ?? 0) === `lint.findingCount`
+ *
+ * and, for every threat bucket:
+ *
+ *   Sum of `byDimension[*].findingsByThreat[t]` === `lint.findingsByThreat[t]`   (unstamped absent)
+ *   Sum of `byDimension[*].findingsByThreat[t]` ≤  `lint.findingsByThreat[t]`   (unstamped present)
+ *
+ * The bucket leg is the one place the rule is not symmetric, and the asymmetry is the payload's:
+ * with `unstampedCount` on it, a job bucket may be LARGER than the dimensions' share because the
+ * remainder is the part nobody attributed. Without the field nothing explains a gap, so a bucket
+ * smaller than the job's is a contradiction and is declared as one.
+ *
+ * A bucket the job never published is compared against 0 rather than skipped: a dimension that
+ * reports two HIGH findings under a job that reports no HIGH bucket is exactly the contradiction
+ * this function exists to catch.
+ *
+ * It reads its parameter through BOTH guards and never trusts the wire type: `readJobLint` for the
+ * aggregate, `readDimensionLint` for the rest. A payload this build cannot read returns `ok` - not
+ * because it closes, but because there are no numbers here it can trust, and inventing a mismatch
+ * out of an unreadable payload would be a second lie on top of the first.
+ */
+export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconciliation {
+  const aggregate = readJobLint(job.lint);
+  if (aggregate.kind !== "reported") return { kind: "ok" };
+
+  const perDimension = readDimensionLint(job.lint);
+  if (perDimension.kind !== "measured" && perDimension.kind !== "nothing-measured") {
+    return { kind: "ok" };
+  }
+
+  const entries = perDimension.kind === "measured" ? perDimension.dimensions : [];
+  const unstamped = perDimension.unstampedCount;
+
+  const counted = (threat: Threat): number =>
+    entries.reduce(
+      (total, entry) =>
+        total + (entry.box.kind === "found-findings" ? entry.box.findingsByThreat[threat] ?? 0 : 0),
+      0,
+    );
+
+  const computedTotal =
+    entries.reduce(
+      (total, entry) => total + (entry.box.kind === "found-findings" ? entry.box.findingCount : 0),
+      0,
+    ) + (unstamped ?? 0);
+
+  if (computedTotal !== aggregate.state.findingCount) {
+    return {
+      kind: "mismatch",
+      component: "findings",
+      computed: computedTotal,
+      reported: aggregate.state.findingCount,
+    };
+  }
+
+  for (const threat of THREATS) {
+    const computed = counted(threat);
+    const reported = aggregate.state.findingsByThreat[threat] ?? 0;
+    const closes = unstamped === undefined ? computed === reported : computed <= reported;
+    if (!closes) return { kind: "mismatch", component: threat, computed, reported };
+  }
+
+  return { kind: "ok" };
 }
 
 /** True when this dimension will not change again. */

@@ -11,6 +11,8 @@ import {
   compileBlockedByIngestFailure,
   dimensionRows,
   jobLintPresence,
+  lintReconciliation,
+  readDimensionLint,
   readJobLint,
   POLL_INITIAL_MS,
   POLL_MAX_MS,
@@ -885,5 +887,257 @@ describe("the settle rule stays on ingest/compile (S7)", () => {
     expect(outcome.job?.dimensions).toEqual([
       { name: "wiki", status: "succeeded", summary: "wiki:created" },
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The per-dimension half of the lint, and the arithmetic the client enforces
+// ---------------------------------------------------------------------------
+
+/**
+ * WHAT THESE ASSERTIONS ARE FOR
+ *
+ * `lint.byDimension` is the producer's report of what each output CONTRIBUTED to the job's lint.
+ * Two rules here cannot be left to a renderer:
+ *
+ *   1. reading it, where absent (`undefined`, this build does not carry the field), empty (`{}`,
+ *      nothing was measured) and unreadable (garbage) are three different facts and none of them
+ *      may be drawn as another;
+ *   2. the invariant a client that trusts the producer would skip: the per-dimension counts plus
+ *      the findings nobody attributed have to ADD UP to the job total, and every threat bucket
+ *      has to close too. A panel that draws boxes over a payload that does not add up is
+ *      repeating a contradiction as if it were data.
+ */
+describe("readDimensionLint: absent, empty, measured and unreadable are four facts", () => {
+  const withDimension = (byDimension: unknown, unstampedCount?: unknown) => ({
+    verdict: "proceed",
+    findingsByThreat: {},
+    findingCount: 0,
+    blocked: false,
+    ...(byDimension === undefined ? {} : { byDimension }),
+    ...(unstampedCount === undefined ? {} : { unstampedCount }),
+  });
+
+  it("reads a payload with no `byDimension` key as ABSENT", () => {
+    // Not empty and not an error: the build simply does not carry the field, so there is nothing
+    // to draw and nothing to say.
+    expect(readDimensionLint(withDimension(undefined))).toEqual({ kind: "absent" });
+  });
+
+  it("reads `byDimension: {}` as NOTHING MEASURED, which is not the same as absent", () => {
+    expect(readDimensionLint(withDimension({}))).toEqual({
+      kind: "nothing-measured",
+      unstampedCount: undefined,
+    });
+  });
+
+  it("reads a missing lint as absent, because absence is not garbage", () => {
+    // A job with no `lint` key at all has no per-dimension half either, and that is the producer
+    // saying nothing - not a payload this build failed to read.
+    expect(readDimensionLint(undefined)).toEqual({ kind: "absent" });
+    expect(readDimensionLint(null)).toEqual({ kind: "unreadable", raw: null });
+  });
+
+  it("reads a measured entry with the box state the renderer must paint", () => {
+    expect(
+      readDimensionLint(
+        withDimension({
+          wiki: { findingCount: 3, findingsByThreat: { HIGH: 2, LOW: 1 }, blocked: false },
+          kg: { findingCount: 0, findingsByThreat: {}, blocked: false },
+        }),
+      ),
+    ).toEqual({
+      kind: "measured",
+      unstampedCount: undefined,
+      dimensions: [
+        {
+          name: "wiki",
+          blocked: false,
+          box: { kind: "found-findings", findingCount: 3, findingsByThreat: { HIGH: 2, LOW: 1 } },
+        },
+        { name: "kg", blocked: false, box: { kind: "found-nothing" } },
+      ],
+    });
+  });
+
+  it("lets `skippedReason` win over the counts, because a skipped dimension measured nothing", () => {
+    // A not-run entry that also carried counts is a contradiction, and the reason is the part
+    // that explains it: the box says DID NOT RUN, whatever the numbers say.
+    expect(
+      readDimensionLint(
+        withDimension({
+          wiki: { findingCount: 4, findingsByThreat: { HIGH: 4 }, blocked: false, skippedReason: "declined" },
+        }),
+      ),
+    ).toEqual({
+      kind: "measured",
+      unstampedCount: undefined,
+      dimensions: [
+        { name: "wiki", blocked: false, box: { kind: "not-run", reason: "declined" } },
+        { name: "kg", blocked: undefined, box: { kind: "no-entry" } },
+      ],
+    });
+  });
+
+  it("keeps `unstampedCount: 0` distinct from an absent field", () => {
+    // Zero is a measurement ("there are none"); absent is "this build does not report it".
+    const measured = readDimensionLint(
+      withDimension({ wiki: { findingCount: 0, findingsByThreat: {}, blocked: false } }, 0),
+    );
+    expect(measured.kind).toBe("measured");
+    expect(measured.kind === "measured" ? measured.unstampedCount : "wrong").toBe(0);
+  });
+
+  const GARBAGE: Array<[string, unknown]> = [
+    ["a `byDimension` that is a string", withDimension("yes")],
+    ["a `byDimension` that is an array", withDimension([])],
+    ["an entry that is not an object", withDimension({ wiki: 42 })],
+    ["an entry with a string count", withDimension({ wiki: { findingCount: "0" } })],
+    ["an entry with no `blocked`", withDimension({ wiki: { findingCount: 0 } })],
+    [
+      "an entry whose bucket is a string",
+      withDimension({ wiki: { findingCount: 1, blocked: false, findingsByThreat: { HIGH: "1" } } }),
+    ],
+    ["a dimension this build cannot name", withDimension({ pdf: { findingCount: 1, blocked: false } })],
+    ["a negative `unstampedCount`", withDimension({}, -1)],
+    ["a `unstampedCount` that is a string", withDimension({}, "3")],
+  ];
+
+  for (const [label, raw] of GARBAGE) {
+    it(`reads ${label} as unreadable, with the raw value attached`, () => {
+      // Garbage is never "nothing measured" and never "did not run": it is this build failing
+      // to hear what the payload said.
+      expect(readDimensionLint(raw)).toEqual({ kind: "unreadable", raw });
+    });
+  }
+});
+
+describe("lintReconciliation: the client enforces the arithmetic instead of trusting it", () => {
+  const jobLint = (overrides: Partial<JobLintState> = {}) =>
+    job({
+      lint: {
+        verdict: "proceed",
+        findingsByThreat: {},
+        findingCount: 0,
+        blocked: false,
+        ...overrides,
+      },
+    });
+
+  const dimension = (findingCount: number, findingsByThreat: Record<string, number> = {}) => ({
+    findingCount,
+    findingsByThreat,
+    blocked: false,
+  });
+
+  it("reports ok when the build carries no per-dimension lint to check", () => {
+    expect(lintReconciliation(jobLint({ findingCount: 4, findingsByThreat: { HIGH: 4 } }))).toEqual({
+      kind: "ok",
+    });
+  });
+
+  it("reports ok when the dimensions add up to the job total", () => {
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 2, LOW: 1 },
+          byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+  });
+
+  it("reports the two numbers when the total does not close", () => {
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 8,
+          findingsByThreat: { HIGH: 8 },
+          byDimension: { wiki: dimension(3, { HIGH: 3 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "findings", computed: 3, reported: 8 });
+  });
+
+  it("counts the unstamped findings in the total leg, and still requires it to close", () => {
+    // 2 attributed + 3 unattributed = 5, which is what the job reports: the total leg stays `=`.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 5,
+          findingsByThreat: { HIGH: 5 },
+          unstampedCount: 3,
+          byDimension: { wiki: dimension(2, { HIGH: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+
+    // The attributions are off by one, and no amount of "unstamped" explains the gap.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 9,
+          findingsByThreat: { HIGH: 9 },
+          unstampedCount: 3,
+          byDimension: { wiki: dimension(2, { HIGH: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "findings", computed: 5, reported: 9 });
+  });
+
+  it("requires a bucket leg to close EXACTLY when nothing is reported as unattributed", () => {
+    // The total closes (5 = 5) while the HIGH bucket does not (2 of 5): nothing in the payload
+    // says where the other three went, so the bucket leg is a contradiction, not a remainder.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 5,
+          findingsByThreat: { HIGH: 5 },
+          byDimension: { wiki: dimension(5, { HIGH: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "HIGH", computed: 2, reported: 5 });
+  });
+
+  it("relaxes a bucket leg to `≤` when the payload reports findings with no provenance", () => {
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 5,
+          findingsByThreat: { HIGH: 5 },
+          unstampedCount: 3,
+          byDimension: { wiki: dimension(2, { HIGH: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+  });
+
+  it("checks a bucket the job never published against a zero, without inventing the bucket", () => {
+    // The job reports no HIGH bucket at all, and a dimension reports 2 of them. Reading the
+    // missing bucket as "nothing to check" would let the contradiction through.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 2,
+          byDimension: { wiki: dimension(2, { HIGH: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "HIGH", computed: 2, reported: 0 });
+  });
+
+  it("checks an empty `byDimension` against the job total instead of exempting it", () => {
+    // `{}` says nothing was measured, and a job that still reports 5 findings contradicts it: the
+    // same rule applies, with nothing to sum.
+    expect(
+      lintReconciliation(jobLint({ findingCount: 5, findingsByThreat: { HIGH: 5 }, byDimension: {} })),
+    ).toEqual({ kind: "mismatch", component: "findings", computed: 0, reported: 5 });
+  });
+
+  it("reports ok when there is no readable lint to compute against", () => {
+    // This function answers "do the numbers close", and an unreadable payload has no numbers it
+    // can trust. `unreadable` is the guard's answer, not a mismatch invented here.
+    expect(lintReconciliation({ lint: castLint({ verdict: "nope" }) })).toEqual({ kind: "ok" });
+    expect(lintReconciliation({})).toEqual({ kind: "ok" });
   });
 });
