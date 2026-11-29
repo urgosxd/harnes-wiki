@@ -437,7 +437,7 @@ describe("CorpusLintPanel: the summary is drawn in its own terms", () => {
         { errors: 1, warnings: 0, info: 0, results: [{ severity: "errors" }] },
       ],
       // A rule that is PRESENT and blank is not an attributability claim either: rendering it as
-      // one empty `: 2 hallazgos` group would publish a list the payload never had.
+      // one empty `: 2 findings` group would publish a list the payload never had.
       [
         "a blank rule",
         { errors: 1, warnings: 0, info: 0, results: [{ rule: "   ", message: "suelto" }] },
@@ -706,5 +706,63 @@ describe("CorpusLintPanel: a different axis, a different panel", () => {
     // The job-level lint strip belongs to a job, and none is on screen: this panel adds none.
     expect(screen.queryAllByTestId("lint-strip")).toHaveLength(0);
     expect(container.querySelectorAll("[data-threat]")).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. The vocabulary is the WIRE's: quoted in English, never translated
+// ---------------------------------------------------------------------------
+
+describe("CorpusLintPanel: the producer's vocabulary stays English", () => {
+  it("draws `error`/`warning` findings and a `broken-citation` rule without translating them", async () => {
+    /*
+      THE RULE: prose is Spanish, VOCABULARY is not. `errors` / `warnings` / `info` are the
+      summary's own keys and `broken-citation` is a rule id — a producer's identifier. A reader who
+      reads `advertencias` on screen cannot match it against the payload, the server's log or any
+      other surface, so translating one loses the only name that value has.
+
+      Asserted as LITERALS and not through `ingestText`: reading the texts module back would pass
+      for whatever that module says TODAY, which is exactly the defect this test exists to catch.
+      The payload also carries a per-finding `severity` on the wire's own spelling, so a panel that
+      ever starts drawing it has to draw it in English too.
+    */
+    const transportSpy = transport(() =>
+      json({
+        ranAt: "2026-03-12T10:00:00.000Z",
+        summary: {
+          errors: 2,
+          warnings: 3,
+          info: 1,
+          results: [
+            { rule: "broken-citation", severity: "error", message: "citation target missing" },
+            { rule: "broken-citation", severity: "warning", message: "citation closes early" },
+          ],
+        },
+      }),
+    );
+    render(<CorpusLintPanel client={transportSpy.client} />);
+    await clickRun();
+
+    // The three labels ARE the payload's keys, in the payload's own spelling.
+    expect(severityRow("errors")).toBe("errors: 2");
+    expect(severityRow("warnings")).toBe("warnings: 3");
+    expect(severityRow("info")).toBe("info: 1");
+
+    // The rule id reaches the DOM verbatim, and its count is stated as `findings`.
+    expect(ruleIds()).toEqual(["broken-citation"]);
+    const group = screen.getAllByTestId("corpus-lint-rule")[0] as HTMLElement;
+    expect(group.textContent).toContain("broken-citation: 2 findings");
+
+    // No Spanish rendering of a word the wire owns appears anywhere on this panel.
+    const said = panel().textContent ?? "";
+    expect(said).toMatch(/findings/i);
+    for (const translated of [/hallazgo/i, /advertencia/i, /informativo/i, /errores/i]) {
+      expect(said).not.toMatch(translated);
+    }
+
+    // The job-level strip names the same count with the same word: one defect, two surfaces.
+    expect(ingestText("lintBadgeReported")).toBe("findings");
+    expect(ingestText("lintReported")(1)).toContain("1 findings");
+    expect(ingestText("lintReported")(1)).not.toMatch(/hallazgo/i);
   });
 });

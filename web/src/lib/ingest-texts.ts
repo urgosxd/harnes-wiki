@@ -41,6 +41,22 @@
  * `LOW` threat buckets, `blocked: true`, a stage word — it quotes it exactly, because those are
  * the producer's identifiers and translating them would hide what the payload said. The same
  * rule the components already follow for a status word applies here to the copy about it.
+ *
+ * ## The glossary: PROSE is translated, VOCABULARY is not
+ *
+ * One rule decides every sentence below, and it is the owner's:
+ *
+ *  - TRANSLATED — everything this surface says in its own voice: section titles, row and control
+ *    labels, verbs, and every explanatory sentence.
+ *  - NEVER TRANSLATED — `findings` / `finding`, `lint`, `HIGH` / `MEDIUM` / `LOW`, `error` /
+ *    `warning` / `info`, `wiki`, `kg`, `corpus`, `chunks`, `entities`, `embeddings`, every rule id
+ *    (`broken-citation`), every field name, and ANY value that came from the wire.
+ *
+ * A translated dimension name or count word is not a translation, it is a lost identifier: a reader
+ * who sees `advertencias` cannot match it against the payload, the server's log or any other
+ * surface, because `warnings` is the only name that value has. So `informó 171 hallazgos` is
+ * `informó 171 findings`, `errores: 769` is `errors: 769`, and the Spanish sentence around those
+ * words stays Spanish. A `warning` on the wire never reaches the screen as `advertencia`.
  */
 
 /**
@@ -151,8 +167,9 @@ export const INGEST_TEXTS = {
      * facts and the caller drops the line entirely for the first; a zero stated here is a
      * measurement.
      */
-    detailChunks: (count: number) => `${count} ${count === 1 ? "fragmento" : "fragmentos"}`,
-    detailRequests: (count: number) => `${count} ${count === 1 ? "petición" : "peticiones"}`,
+    /** `chunks` and `requests` are the payload's own field names, so they are quoted, not translated. */
+    detailChunks: (count: number) => `${count} chunks`,
+    detailRequests: (count: number) => `${count} requests`,
     /** The two counts joined into one line, so the separator lives here and not at the call site. */
     detailEmbedded: (parts: readonly string[]) => `Incrustado ${parts.join(" en ")}`,
     /** Indeterminate: the pipeline knows a total only on `page_generation` and `finalize`. */
@@ -251,7 +268,7 @@ export const INGEST_TEXTS = {
      * What the strip is a result OF.
      *
      * `job.lint` is ONE aggregate key on the job, and a heading that says only "Lint" leaves the
-     * reader to decide the scope — "informó 77 hallazgos" fills that gap with a per-dimension
+     * reader to decide the scope — "informó 77 findings" fills that gap with a per-dimension
      * claim nothing here can support. So the label says job-level and names no dimension.
      */
     lintScopeLabel: "Compuerta de lint — resultado a nivel del trabajo",
@@ -259,7 +276,7 @@ export const INGEST_TEXTS = {
     lintBadgePending: "pendiente",
     lintBadgeNotRun: "no ejecutado",
     lintBadgeClean: "limpio",
-    lintBadgeReported: "hallazgos",
+    lintBadgeReported: "findings",
     lintBadgeUnreadable: "ilegible",
     /** Three verdicts, three sentences: none may borrow another's words. */
     lintVerdictProceed: "El lint autorizó este trabajo a continuar.",
@@ -276,8 +293,7 @@ export const INGEST_TEXTS = {
     lintClean: "El lint se ejecutó y no encontró nada que informar.",
     lintUnreadable:
       "El resultado de lint de este trabajo no se pudo leer, así que nada aquí dice si el contenido lo aprobaría.",
-    lintReported: (count: number) =>
-      `El lint se ejecutó e informó ${count} ${count === 1 ? "hallazgo" : "hallazgos"}.`,
+    lintReported: (count: number) => `El lint se ejecutó e informó ${count} findings.`,
     lintBlocked: "El lint bloqueó esta ingestión: el trabajo se detuvo por lo que encontró.",
     /**
      * One threat bucket, as the strip and the per-dimension boxes both draw it. It is a row and
@@ -319,10 +335,10 @@ export const INGEST_TEXTS = {
      */
     lintDimensionUnattributed: (jobTotal: number) =>
       "No se informó ninguna medición por dimensión para este trabajo; el trabajo informa " +
-      `${jobTotal} hallazgo(s), así que la atribución por dimensión no está disponible.`,
+      `${jobTotal} findings, así que la atribución por dimensión no está disponible.`,
     /** It RAN and found nothing: a measurement, and it is stated as one. */
     lintDimensionFoundNothing: "Se ejecutó y no encontró nada.",
-    lintDimensionFound: (count: number) => `Se ejecutó y encontró ${count} hallazgo(s).`,
+    lintDimensionFound: (count: number) => `Se ejecutó y encontró ${count} findings.`,
     /** A dimension with no entry while others have one: declared, never painted as a state. */
     lintDimensionNoEntry:
       "No hay entrada para esta dimensión, aunque el payload informa otras.",
@@ -367,11 +383,10 @@ export const INGEST_TEXTS = {
     wikiIngestScope:
       "Las 26 reglas de lint de wiki no se ejecutan durante la ingesta: se ejecutan sobre el corpus completo.",
     /** The block's own fact, beside the state rather than instead of it. */
-    lintDimensionBlocked: "Los hallazgos de esta dimensión bloquearon el trabajo.",
+    lintDimensionBlocked: "Los findings de esta dimensión bloquearon el trabajo.",
     /** Findings the payload could not attribute; only drawn when there are some. */
     lintDimensionUnstamped: (count: number) =>
-      `${count} ${count === 1 ? "hallazgo" : "hallazgos"} sin procedencia: ` +
-      "el payload no dice qué dimensión los produjo.",
+      `${count} findings sin procedencia: ` + "el payload no dice qué dimensión los produjo.",
     /**
      * `blocked: false` on the wiki, in words, because the flag alone reads as "passed".
      *
@@ -396,7 +411,7 @@ export const INGEST_TEXTS = {
      * admonition about what its dimension does not do reads as a broken box.
      */
     wikiGateParticipation:
-      "El wiki no participa en la compuerta: un hallazgo HIGH aquí no puede rechazar un trabajo.",
+      "El wiki no participa en la compuerta: un finding HIGH aquí no puede rechazar un trabajo.",
     /** The same coupling from the other side: a blocked wiki is a payload nothing explains. */
     wikiBlockedUnexpected:
       "Payload inesperado: este wiki informa blocked: true, pero el contrato de esta compilación dice que solo el KG puede bloquear un trabajo, así que nada aquí explica qué significa ese bloqueo.",
@@ -408,7 +423,7 @@ export const INGEST_TEXTS = {
      */
     lintMismatchTotal: (computed: number, reported: number) =>
       "Los recuentos por dimensión no cuadran con el total del trabajo: las dimensiones más " +
-      `los hallazgos sin procedencia suman ${computed}, mientras que el trabajo informa ${reported}.`,
+      `los findings sin procedencia suman ${computed}, mientras que el trabajo informa ${reported}.`,
     lintMismatchBucket: (component: string, computed: number, reported: number) =>
       `Los recuentos de ${component} no cuadran con el total del trabajo: los recuentos por ` +
       `dimensión suman ${computed}, mientras que el trabajo informa ${reported}.`,
@@ -450,10 +465,14 @@ export const INGEST_TEXTS = {
      */
     corpusLintRanAtLabel: "Se ejecutó el",
     corpusLintAge: (age: string) => `· hace ${age}`,
-    /** One severity's own name. The wire's key stays the row's `data-severity` hook. */
-    corpusLintSeverityErrors: "errores",
-    corpusLintSeverityWarnings: "advertencias",
-    corpusLintSeverityInfo: "informativos",
+    /**
+     * One severity's own name, in the payload's own spelling: `errors`, `warnings` and `info` ARE
+     * the summary's keys, so the screen never says `errores` or `advertencias`. The wire's key also
+     * stays the row's `data-severity` hook.
+     */
+    corpusLintSeverityErrors: "errors",
+    corpusLintSeverityWarnings: "warnings",
+    corpusLintSeverityInfo: "info",
     /** The row, so the NUMBER IS ALWAYS IN TEXT and the colour is only a second channel. */
     corpusLintSeverityRow: (label: string, count: string) => `${label}: ${count}`,
     /**
@@ -462,10 +481,9 @@ export const INGEST_TEXTS = {
      */
     corpusLintCountUnknown: "sin dato",
     /** The grouped findings' heading. */
-    corpusLintRulesHeading: "Hallazgos por regla",
+    corpusLintRulesHeading: "Findings por regla",
     /** One rule group: the payload's own rule id, quoted, and how many findings it accounts for. */
-    corpusLintRuleRow: (rule: string, count: number) =>
-      `${rule}: ${count} ${count === 1 ? "hallazgo" : "hallazgos"}`,
+    corpusLintRuleRow: (rule: string, count: number) => `${rule}: ${count} findings`,
     /**
      * THE CAPS, SAID WITH BOTH NUMBERS.
      *
@@ -487,7 +505,7 @@ export const INGEST_TEXTS = {
      * the reader loses, so they can ask again instead of believing a clean corpus.
      */
     corpusLintUnreadable:
-      "El resumen de este lint no se pudo leer, así que aquí no se dibuja ningún hallazgo: un resultado ilegible no es un resultado vacío.",
+      "El resumen de este lint no se pudo leer, así que aquí no se dibuja ningún finding: un resultado ilegible no es un resultado vacío.",
     /**
      * A refusal, in the SERVER'S OWN WORDS: `said` is its message, verbatim.
      *
