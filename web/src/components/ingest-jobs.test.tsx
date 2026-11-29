@@ -231,12 +231,15 @@ describe("IngestJobView: progress is never invented", () => {
     expect(counted.textContent).toContain("1 of 1");
   });
 
-  it("does not show a stage name on a succeeded compile", () => {
+  it("does not claim a stage at all on a succeeded compile", () => {
     // Reported by the user with a real payload: status succeeded, stage embeddings.
     // `stage` is where the run ENDED, not where it is, so rendering it unqualified on
     // a finished job reads as "still embedding" and the user rightly called it a UI
-    // bug. A finished job reaches `final`; a failed one keeps its stage, because
-    // knowing it died in embeddings rather than extraction is the useful part.
+    // bug. The first treatment relabelled it `final` - a word that is in NEITHER wire
+    // vocabulary, so on a settled job it read as a pipeline stage that does not exist.
+    // A finished dimension therefore claims no stage: the badge already states the
+    // status. A failed one keeps its stage, because knowing it died in embeddings
+    // rather than extraction is the useful part.
     render(
       <IngestJobView
         job={job({
@@ -252,18 +255,41 @@ describe("IngestJobView: progress is never invented", () => {
     );
 
     const compile = screen.getByTestId("dimension-compile");
-    expect(compile.textContent).toContain("final");
+    // The invented stage word is gone, from the whole block and not just the value.
+    expect(compile.textContent ?? "").not.toMatch(/\bfinal\b/i);
+    expect(compile.textContent ?? "").not.toMatch(/reached/i);
     // Fase 3 puts a stage stepper beside the stage row, and that stepper lists every stage of
     // the pipeline in its canonical order - so the compile BLOCK necessarily carries the word
     // "embeddings". The rule is about where the run IS, so it is asserted on the stage row.
     const stageValue = compile.querySelector('[data-testid="stage"]');
-    expect(stageValue?.textContent).toBe("final");
+    expect(stageValue?.textContent).toBe("no current stage");
     expect(stageValue?.textContent).not.toMatch(/embeddings/i);
     // And the stepper marks no current stage on a settled compile: marking the residue as
     // current is the same "still embedding" claim under another name.
     expect(
       screen.getAllByTestId("stage-stepper")[1]?.querySelectorAll('[data-current="true"]'),
     ).toHaveLength(0);
+  });
+
+  it("keeps claiming no stage for a settled INGEST too, whose stage is a residue as well", () => {
+    // Same rule, other half: `journaling` on a succeeded ingest is where the run ended, not
+    // where it is. One treatment for both state machines, so neither can drift alone.
+    render(
+      <IngestJobView
+        job={job({
+          ingest: { status: "succeeded", stage: "journaling", attempts: [] },
+          compile: { status: "queued", progress: null },
+        })}
+      />,
+    );
+
+    const ingest = screen.getByTestId("dimension-ingest");
+    expect(ingest.querySelector('[data-testid="stage"]')?.textContent).toBe("no current stage");
+    expect(ingest.textContent ?? "").not.toMatch(/\bfinal\b|reached/i);
+    // The compile is still queued, so ITS row keeps saying what it is waiting on.
+    expect(
+      screen.getByTestId("dimension-compile").querySelector('[data-testid="stage"]')?.textContent,
+    ).toBe("waiting");
   });
 
   it("keeps the stage on a failed compile, because where it died matters", () => {
@@ -524,6 +550,204 @@ describe("IngestJobView: the states that get mistaken for failure", () => {
     );
     expect(screen.getByRole("alert").textContent).toContain("ingest failed after 2 attempts");
   });
+});
+
+/**
+ * A PROPERTY, NOT SEVEN ASSERTIONS: NO LABEL AND VALUE ON THIS SCREEN MAY BE WELDED TOGETHER.
+ *
+ * Seven places rendered a label and a value as adjacent siblings separated only by a flex `gap`.
+ * A `gap` is spacing and not text, so the row looked right and `textContent` read
+ * `Ingestsucceeded`, `Stageno current stage`, `#1in flight`,
+ * `ing_01J8Z4Q7X3https://example.com/article`, `Lint gate — job-level resultfindings`. The fix is
+ * one shared component (`SpacedParts`) that puts a real space TEXT NODE between its parts, used at
+ * every site.
+ *
+ * This walks the rendered DOM instead of asserting the seven strings: any two INLINE-level text
+ * runs that meet with no character between them are a welded word, wherever they are and whoever
+ * adds the next one. Two BLOCK-level boxes are excluded on purpose - a block starts its own line,
+ * so a missing space between two of them welds nothing a reader sees, and the whole panel would
+ * have to grow separators between its sections to satisfy a rule nobody broke.
+ */
+describe("IngestJobView: no label is welded to its value", () => {
+  /** A job with every layer filled: both phases, attempts, dimension cards, and the lint strip. */
+  function fullyPopulatedJob(): IngestJob {
+    return job({
+      ingest: {
+        status: "running",
+        stage: "committing",
+        message: "44 pages projected",
+        attempts: [
+          { attempt: 1, startedAt: "a", endedAt: "b", error: "connection reset" },
+          { attempt: 2, startedAt: "c" },
+        ],
+      },
+      compile: {
+        status: "succeeded",
+        stage: "finalize",
+        progress: null,
+        detail: { chunks: 14, requests: 6 },
+        message: "writing pages",
+        endedAt: "2026-01-01T00:00:12.480Z",
+      },
+      dimensions: [
+        { name: "wiki", status: "succeeded", summary: "44 pages written" },
+        { name: "kg", status: "skipped", reason: "not-in-route" },
+      ],
+      lint: {
+        verdict: "review",
+        findingsByThreat: { HIGH: 2, LOW: 1 },
+        findingCount: 3,
+        blocked: false,
+        unstampedCount: 0,
+        byDimension: {
+          wiki: { findingCount: 3, findingsByThreat: { HIGH: 2, LOW: 1 }, blocked: false },
+          kg: { findingCount: 0, findingsByThreat: {}, blocked: false },
+        },
+      },
+    });
+  }
+
+  /**
+   * Elements that start their own line.
+   *
+   * A block-level box cannot share a line box with the next one, so nothing renders welded. Every
+   * site this property is about is inline-level inside a flex row, which is why the rule holds
+   * there and not between two sections.
+   */
+  const BLOCK_LEVEL = new Set([
+    "ADDRESS",
+    "ARTICLE",
+    "ASIDE",
+    "BLOCKQUOTE",
+    "DD",
+    "DIV",
+    "DL",
+    "DT",
+    "FIELDSET",
+    "FIGCAPTION",
+    "FIGURE",
+    "FOOTER",
+    "FORM",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+    "HEADER",
+    "HR",
+    "LI",
+    "MAIN",
+    "NAV",
+    "OL",
+    "P",
+    "PRE",
+    "SECTION",
+    "TABLE",
+    "UL",
+  ]);
+
+  const WORD_CHARACTER = /[A-Za-z0-9_]/;
+  const TEXT_NODE = 3;
+  const ELEMENT_NODE = 1;
+
+  /**
+   * Every boundary in `root` where two inline text runs meet with nothing between them.
+   *
+   * A whitespace-only text node IS a boundary character, so it clears the run: that is exactly
+   * how a real space node fixes a weld, and it is why a stylesheet `gap` cannot.
+   */
+  function weldedBoundaries(root: Element): string[] {
+    const welds: string[] = [];
+
+    const check = (before: string, after: string): void => {
+      if (WORD_CHARACTER.test(before.slice(-1)) && WORD_CHARACTER.test(after.slice(0, 1))) {
+        welds.push(`${before.slice(-30)}␣${after.slice(0, 30)}`);
+      }
+    };
+
+    const visit = (element: Element): void => {
+      // The trailing text of the previous inline run, cleared whenever a character intervenes.
+      let previous: string | undefined;
+
+      for (const child of Array.from(element.childNodes)) {
+        if (child.nodeType === TEXT_NODE) {
+          const text = child.textContent ?? "";
+          if (text.trim() === "") {
+            // A separator text node: the fix itself, and it breaks the run.
+            previous = undefined;
+            continue;
+          }
+          if (previous !== undefined) check(previous, text);
+          previous = text;
+          continue;
+        }
+        if (child.nodeType !== ELEMENT_NODE) continue;
+
+        const nested = child as Element;
+        visit(nested);
+        if (BLOCK_LEVEL.has(nested.tagName)) {
+          previous = undefined;
+          continue;
+        }
+        // An element with no text welds nothing: a spinner or a bar cannot be read as a word.
+        const text = nested.textContent ?? "";
+        if (text.trim() === "") continue;
+        if (previous !== undefined) check(previous, text);
+        previous = text;
+      }
+    };
+
+    visit(root);
+    return welds;
+  }
+
+  it("welds nothing on a fully populated job", () => {
+    const { container } = render(<IngestJobView job={fullyPopulatedJob()} />);
+
+    expect(weldedBoundaries(container)).toEqual([]);
+  });
+
+  it("reads each row as a sentence, which is the point of the text node", () => {
+    // The property above says nothing is welded; these pin the seven readings that used to be
+    // welded, so a fix that removed the labels instead of separating them is still a failure.
+    render(<IngestJobView job={fullyPopulatedJob()} />);
+
+    const text = (node: Element | null | undefined): string => node?.textContent ?? "";
+
+    expect(text(container(".job__header"))).toBe(
+      "ing_01J8Z4Q7X3 https://example.com/article",
+    );
+    expect(text(screen.getByTestId("dimension-ingest").querySelector(".dimension__title"))).toBe(
+      "Ingest running",
+    );
+    expect(text(screen.getByTestId("dimension-compile").querySelector(".dimension__title"))).toBe(
+      "Compile succeeded",
+    );
+    expect(text(screen.getByTestId("dimension-ingest").querySelector(".dimension__stage"))).toBe(
+      "Stage committing",
+    );
+    expect(text(screen.getByTestId("dimension-compile").querySelector(".dimension__stage"))).toBe(
+      "Stage no current stage",
+    );
+
+    const attempts = screen.getAllByRole("listitem");
+    expect(text(attempts[0])).toBe("#1 rolled back connection reset");
+    expect(text(attempts[1])).toBe("#2 in flight");
+
+    const cards = [...document.querySelectorAll('[data-testid="dimension-card"]')];
+    expect(cards.map((card) => text(card.querySelector(".dimension__title")))).toEqual([
+      "wiki succeeded",
+      "kg skipped",
+    ]);
+    expect(text(screen.getByTestId("lint-strip").querySelector(".dimension__title"))).toBe(
+      "Lint gate — job-level result findings",
+    );
+  });
+
+  function container(selector: string): Element | null {
+    return document.querySelector(selector);
+  }
 });
 
 describe("noticeFor: 503 and 404 are different facts", () => {

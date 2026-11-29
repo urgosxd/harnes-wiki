@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import {
   COMPILE_STAGES,
   INGEST_STAGES,
@@ -7,16 +8,24 @@ import {
   isCompileSettled,
   isIngestSettled,
   jobLintPresence,
+  lintReconciliation,
+  readDimensionLint,
+  readJobLint,
   stageLabel,
   type CompileDimensionState,
+  type DimensionLintBox,
+  type DimensionLintEntry,
+  type DimensionLintSkipReason,
   type DimensionOutcomeRecord,
   type DimensionSkipReason,
   type IngestDimensionState,
   type IngestJob,
   type JobLintPresence,
   type LintDecision,
+  type LintReconciliation,
   type Threat,
 } from "../lib/ingest.ts";
+import { SpacedParts } from "./spaced-parts.tsx";
 
 export interface IngestJobViewProps {
   job: IngestJob;
@@ -77,6 +86,15 @@ export interface IngestJobViewProps {
  *
  * NO LINT HISTORY. `lint` is a single key that is replaced when a run settles, so a retry
  * shows one strip with the latest verdict and nothing accumulates per job.
+ *
+ * ## Per dimension, in its own block, and never a second strip
+ *
+ * The strip is the JOB's aggregate result. `lint.byDimension` says what each output contributed to
+ * it, and that lives in its own titled block below the strip - never as a second strip, never as a
+ * badge on the per-output cards, and never with a verdict of its own: the verdict is the job's.
+ * The block draws NOTHING when the payload carries no `byDimension` key, says in one sentence that
+ * nothing was measured when the key is empty, and refuses to draw a single box when the counts do
+ * not add up against the job total.
  */
 export function IngestJobView({ job }: IngestJobViewProps) {
   const blockedCompile = compileBlockedByIngestFailure(job);
@@ -86,12 +104,12 @@ export function IngestJobView({ job }: IngestJobViewProps) {
 
   return (
     <section className="job" aria-label={`Ingest job ${job.id}`}>
-      <header className="job__header">
+      <SpacedParts as="header" className="job__header">
         <code className="job__id">{job.id}</code>
         <span className="job__source" title={job.source}>
           {job.source}
         </span>
-      </header>
+      </SpacedParts>
 
       <div className="job__dimensions">
         {/*
@@ -105,10 +123,10 @@ export function IngestJobView({ job }: IngestJobViewProps) {
           aria-label="Ingest"
           data-testid="dimension-ingest"
         >
-          <h3 className="dimension__title">
+          <SpacedParts as="h3" className="dimension__title">
             Ingest
             <StatusBadge status={job.ingest.status} settled={isIngestSettled(job.ingest)} />
-          </h3>
+          </SpacedParts>
           <StageRow stage={job.ingest.stage} status={job.ingest.status} />
           <StageStepper
             label="Ingest stages"
@@ -131,7 +149,7 @@ export function IngestJobView({ job }: IngestJobViewProps) {
           aria-label="Compile"
           data-testid="dimension-compile"
         >
-          <h3 className="dimension__title">
+          <SpacedParts as="h3" className="dimension__title">
             Compile
             {/*
               `skipped` reads as success in the tone map, and usually it is. But a
@@ -145,7 +163,7 @@ export function IngestJobView({ job }: IngestJobViewProps) {
               settled={isCompileSettled(job.compile)}
               tone={blockedCompile ? "idle" : undefined}
             />
-          </h3>
+          </SpacedParts>
           <StageRow stage={job.compile.stage} status={job.compile.status} />
           <StageStepper
             label="Compile stages"
@@ -201,6 +219,14 @@ export function IngestJobView({ job }: IngestJobViewProps) {
           work it judges. It is NOT a phase: it owns no stage, no attempt list and no progress.
         */}
         <LintStrip job={job} />
+
+        {/*
+          (3b) EACH DIMENSION'S CONTRIBUTION - its own block, right after the job-level strip.
+          Not a second strip and not part of the per-output cards: a strip is a job's result, a
+          contribution is what one output added to it, and mixing them would state a coverage
+          nobody measured. It draws nothing at all when the payload carries no `byDimension`.
+        */}
+        <LintDimensionBoxes job={job} />
 
         {/*
           (4) COMPILER DIMENSIONS - their own labelled block, after the three phases.
@@ -295,11 +321,15 @@ function DimensionCard({ dimension }: { dimension: DimensionOutcomeRecord }) {
       data-testid="dimension-card"
       data-dimension={dimension.name}
     >
-      <h3 className="dimension__title">
+      {/*
+        The name, and this dimension's OWN status, never the job's overall one. The two are parts
+        of one row, so they go through `SpacedParts`: the card reads `wiki succeeded` instead of
+        `wikisucceeded`, without a box being added to the row.
+      */}
+      <SpacedParts as="h3" className="dimension__title">
         {dimension.name}
-        {/* This dimension's OWN status, never the job's overall one. */}
         <StatusBadge status={dimension.status} />
-      </h3>
+      </SpacedParts>
       {dimension.reason !== undefined ? (
         <p className="dimension__message" data-testid="dimension-skip-reason">
           {skipReasonText(dimension.reason)}
@@ -384,9 +414,15 @@ function badgeTone(status: string): string {
  * Rendering it unqualified on a finished job reads as "it is in embeddings now" -
  * reported by the user as a UI bug on a compile that had already succeeded.
  *
- * So a finished job says `final`, not a step name. The stage still matters while the
- * run is live, and it still matters after a FAILURE - knowing it died in embeddings
- * rather than extraction is the useful part - so only `succeeded` is relabelled.
+ * The first treatment relabelled it `final`, and that word is in NEITHER wire vocabulary
+ * (`IngestStage` nor `CompileStage`): on a settled job it read as one more pipeline stage,
+ * the name of a step that does not exist. So a finished dimension claims NO stage at all -
+ * the status badge beside it already says the run closed, and this row says only that no
+ * stage is being claimed rather than inventing one to fill the space.
+ *
+ * The stage still matters while the run is live, and it still matters after a FAILURE -
+ * knowing it died in embeddings rather than extraction is the useful part - so only
+ * `succeeded` is treated this way. `unchanged` keeps its stage as it always has.
  */
 function StageRow({
   stage,
@@ -397,13 +433,17 @@ function StageRow({
 }) {
   const finished = status === "succeeded";
   return (
-    <p className="dimension__stage">
-      <span className="dimension__stage-label">{finished ? "Reached" : "Stage"}</span>
-      {/* Never blank: "waiting" is a statement, an empty row is a mystery. */}
+    <SpacedParts as="p" className="dimension__stage">
+      <span className="dimension__stage-label">Stage</span>
+      {/*
+        Never blank: "waiting" is a statement, an empty row is a mystery. "no current
+        stage" is the same kind of statement - the run is closed, so there is no stage it is
+        in - and it is deliberately NOT a stage name.
+      */}
       <span className="dimension__stage-value" data-testid="stage">
-        {finished ? "final" : stageLabel(stage)}
+        {finished ? "no current stage" : stageLabel(stage)}
       </span>
-    </p>
+    </SpacedParts>
   );
 }
 
@@ -560,19 +600,35 @@ function StageStepper({
         <p className="dimension__hint">The stage is not reported for this job.</p>
       )}
       <div className="stage-stepper__steps">
-        {stages.map((name) => {
+        {/*
+          THE SEPARATORS ARE TEXT, NOT SPACING. These spans used to be adjacent siblings with
+          nothing between them: a real render read
+          `detecting source typefetchingextracting contentpreparing…`. A stylesheet `gap` would
+          have made that LOOK fixed while `textContent` - what a screen reader announces and what
+          a copy-paste carries - stayed welded, so the separator is a rendered node with its own
+          text. It is a punctuation mark between steps rather than a list marker: this is one
+          ordered pipeline read as a sentence, and the separator is never aria-hidden, so the
+          pause survives into assistive tech.
+        */}
+        {stages.map((name, index) => {
           const isCurrent = name === current;
           return (
-            <span
-              key={name}
-              className={`stage-stepper__step${isCurrent ? " stage-stepper__step--current" : ""}`}
-              data-stage={name}
-              data-current={isCurrent ? "true" : "false"}
-              data-state={isCurrent ? "current" : "neutral"}
-              {...(isCurrent ? { "aria-current": "step" as const } : {})}
-            >
-              {stageLabel(name)}
-            </span>
+            <Fragment key={name}>
+              {index > 0 && (
+                <span className="stage-stepper__separator" data-testid="stage-separator">
+                  {" · "}
+                </span>
+              )}
+              <span
+                className={`stage-stepper__step${isCurrent ? " stage-stepper__step--current" : ""}`}
+                data-stage={name}
+                data-current={isCurrent ? "true" : "false"}
+                data-state={isCurrent ? "current" : "neutral"}
+                {...(isCurrent ? { "aria-current": "step" as const } : {})}
+              >
+                {stageLabel(name)}
+              </span>
+            </Fragment>
           );
         })}
       </div>
@@ -608,6 +664,16 @@ function StageStepper({
 
 /** The five states the strip can paint, all of them answered by `jobLintPresence`. */
 type LintView = JobLintPresence;
+
+/**
+ * What this strip is a result OF, in the owner's exact words.
+ *
+ * `job.lint` is one aggregate key on the job. Until the gate's own aggregation is known, a
+ * heading that says only "Lint" leaves the reader to decide the scope, and the sentence "Lint
+ * ran and reported 77 findings" fills that gap with a per-dimension claim this build cannot
+ * support. The label is the whole fix: it says job-level and it names no dimension.
+ */
+const LINT_SCOPE_LABEL = "Lint gate — job-level result";
 
 const LINT_STRIP: Record<LintView, { label: string; testid: string; tone: string }> = {
   pending: { label: "pending", testid: "lint-state-pending", tone: "idle" },
@@ -660,17 +726,25 @@ function LintStrip({ job }: { job: IngestJob }) {
   return (
     <section
       className={`lint-strip lint-strip--${display}`}
-      aria-label="Lint"
+      aria-label={LINT_SCOPE_LABEL}
       data-testid="lint-strip"
       data-lint-state={display}
       style={{ gridColumn: "1 / -1" }}
     >
-      <h3 className="dimension__title">
-        Lint
+      <SpacedParts as="h3" className="dimension__title">
+        {/*
+          THE SCOPE IS THE LABEL, because the sentences below it cannot carry it alone. "Lint
+          ran and reported 77 findings" reads as the lint of ONE dimension, and nobody here yet
+          knows what the job's gate aggregates - so the strip states what it is a result OF and
+          promises no coverage. It names no dimension: `wiki` and `kg` have no lint on the wire.
+        */}
+        <span className="dimension__title-label" data-testid="lint-scope-label">
+          {LINT_SCOPE_LABEL}
+        </span>
         <span className={`badge badge--${shape.tone}`} data-lint-badge={display}>
           {shape.label}
         </span>
-      </h3>
+      </SpacedParts>
       <p
         className={display === "unreadable" ? "dimension__error" : "dimension__message"}
         data-testid={shape.testid}
@@ -696,7 +770,7 @@ function LintStrip({ job }: { job: IngestJob }) {
         <>
           {/* A bucket the payload did not report renders NOTHING: a zero nobody measured would
               be a count the producer never published. */}
-          <p className="dimension__hint">
+          <SpacedParts as="p" className="dimension__hint">
             {THREAT_ORDER.filter((threat) => state.findingsByThreat[threat] !== undefined).map(
               (threat) => (
                 <span
@@ -708,13 +782,320 @@ function LintStrip({ job }: { job: IngestJob }) {
                 </span>
               ),
             )}
-          </p>
+          </SpacedParts>
           <p className="dimension__hint">
             Per-rule detail is not exposed per job; only the totals above are reported here.
           </p>
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * EACH DIMENSION'S CONTRIBUTION TO THE JOB'S LINT, in its own block.
+ *
+ * Five states, five sentences, and this block is the only place they are produced:
+ *
+ *   1. `byDimension` ABSENT - the build does not carry the field. Draw NOTHING. Not an error, and
+ *      not an absence to report: a build whose producer sends no per-dimension lint has nothing to
+ *      say here, and saying anything would be a claim about coverage;
+ *   2. `byDimension: {}` - nothing was MEASURED (a file-authority ingest). One statement, no boxes.
+ *      This is not "did not run": no dimension was skipped, none was asked;
+ *   3. an entry WITH a `skippedReason` - DID NOT RUN, with the reason spelled out, because each
+ *      reason sends an operator somewhere different;
+ *   4. an entry with `findingCount: 0` and no reason - it RAN and found nothing;
+ *   5. an entry with `findingCount > 0` - it ran and found that many, with the buckets it actually
+ *      published and nothing for the ones it did not;
+ *
+ * plus the state nobody expects: an entry MISSING for a dimension while the payload reports others.
+ * That one is declared, never painted as one of the five.
+ *
+ * `blocked` decides NONE of them - the same trap the job strip already had - and a box carries no
+ * verdict, because the verdict is the job's.
+ *
+ * ## It refuses to draw when the numbers do not close
+ *
+ * The dimensions plus the unattributed findings have to add up to the job total, and every threat
+ * bucket has to close too. That is `lintReconciliation`'s job, in the library, so this component
+ * does NO arithmetic: a mismatch means no box is drawn at all and both numbers are named, because a
+ * box drawn over counts that contradict the total is a contradiction presented as data.
+ *
+ * It reads the state itself rather than taking it as a prop, through the SAME `jobLintPresence` the
+ * strip uses: one pure answer, no second opinion to keep in step.
+ */
+function LintDimensionBoxes({ job }: { job: IngestJob }) {
+  // Only a lint this build could READ has per-dimension data to show. An unreadable lint is already
+  // declared by the strip above, and repeating its warning here would be two voices for one fact.
+  const presence = jobLintPresence(job);
+  if (presence !== "clean" && presence !== "reported") return null;
+
+  const reading = readDimensionLint(job.lint);
+  // Absent: this build does not carry the field. No block, no statement, no warning.
+  if (reading.kind === "absent") return null;
+
+  // The job's own total, read through the SAME guard the presence rule uses rather than off the
+  // wire type: it is the number the "nothing was measured" statement has to name once it is not
+  // zero, and a number this block cannot read must never be invented here.
+  const aggregate = readJobLint(job.lint);
+  const jobTotal = aggregate.kind === "reported" ? aggregate.state.findingCount : 0;
+  // `{}` beside a non-zero total is ONE fact, said ONCE: no dimension was measured, so the run's
+  // findings have no attribution. It is not also a reconciliation failure to declare beside it -
+  // two lines about the same numbers are one fact wearing two voices, which is what this fixes.
+  const unattributed = reading.kind === "nothing-measured" && jobTotal > 0;
+
+  const reconciliation = lintReconciliation(job);
+  const unstamped = reading.kind === "unreadable" ? undefined : reading.unstampedCount;
+  const failure =
+    reconciliation.kind === "mismatch" && !unattributed ? reconciliation : undefined;
+
+  return (
+    <section
+      className="lint-dimensions"
+      aria-label="Lint per dimension"
+      data-testid="lint-dimensions"
+      /*
+        THE `0`/ABSENT DISTINCTION, marked rather than drawn. `0` is a measurement - there are no
+        findings without provenance - and an absent field is a different claim: this build does not
+        report it. Neither renders a block, so the difference lives here instead of being blurred
+        into one silence.
+      */
+      data-unstamped-count={unstamped === undefined ? "unreported" : String(unstamped)}
+      style={{ gridColumn: "1 / -1" }}
+    >
+      <h3 className="dimension__title">Lint per dimension</h3>
+
+      {reading.kind === "unreadable" && (
+        <p className="dimension__error" role="alert" data-testid="lint-dimension-unreadable">
+          {DIMENSION_LINT_UNREADABLE}
+        </p>
+      )}
+
+      {reading.kind === "nothing-measured" && (
+        <p
+          className={unattributed ? "dimension__error" : "dimension__message"}
+          data-testid="lint-dimension-nothing-measured"
+          {...(unattributed ? { role: "alert" as const } : {})}
+        >
+          {unattributed ? unattributedSentence(jobTotal) : DIMENSION_LINT_NOTHING_MEASURED}
+        </p>
+      )}
+
+      {/*
+        The mismatch is stated INSTEAD of the boxes, never beside a partial set: half a breakdown
+        is the shape of a claim this build cannot make.
+      */}
+      {failure !== undefined && (
+        <p className="dimension__error" role="alert" data-testid="lint-dimension-mismatch">
+          {mismatchSentence(failure)}
+        </p>
+      )}
+
+      {reading.kind === "measured" && failure === undefined && (
+        <div className="lint-dimensions__boxes">
+          {reading.dimensions.map((entry) => (
+            <DimensionLintCard key={entry.name} entry={entry} />
+          ))}
+        </div>
+      )}
+
+      {/*
+        The findings with no provenance have their own block, and it appears ONLY when there are
+        some: a permanent "0 findings without provenance" line is noise, and a claim about a field
+        this build does not report is worse than silence.
+      */}
+      {unstamped !== undefined && unstamped > 0 && (
+        <p className="dimension__hint" data-testid="lint-unstamped">
+          {`${unstamped} ${unstamped === 1 ? "finding" : "findings"} have no provenance: ` +
+            "the payload does not say which dimension produced them."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** One dimension's box: the state in words, its buckets, and what it contributed to the gate. */
+function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
+  const { name, box } = entry;
+
+  return (
+    <section
+      className="dimension"
+      aria-label={`Lint for ${name}`}
+      data-testid={`lint-dimension-box-${name}`}
+      data-dimension={name}
+      data-lint-box={box.kind}
+    >
+      {/*
+        The name, and NO badge. A verdict badge here would be a per-dimension verdict, and there is
+        no such thing on the wire: the verdict is the job's, and this box shows a contribution.
+      */}
+      <h3 className="dimension__title">{name}</h3>
+      <p className="dimension__message" data-testid={`lint-dimension-sentence-${name}`}>
+        {dimensionLintSentence(box)}
+      </p>
+
+      {box.kind === "found-findings" && (
+        <SpacedParts as="p" className="dimension__hint">
+          {/* A bucket this dimension did not report renders NOTHING: a zero nobody measured would
+              be a count the producer never published. */}
+          {THREAT_ORDER.filter((threat) => box.findingsByThreat[threat] !== undefined).map(
+            (threat) => (
+              <span
+                key={threat}
+                className="lint-strip__threat"
+                data-testid={`lint-dimension-threat-${name}-${threat}`}
+              >
+                {threat}: {box.findingsByThreat[threat]}
+              </span>
+            ),
+          )}
+        </SpacedParts>
+      )}
+
+      {entry.blocked === true && (
+        // The block is its own fact, beside the state rather than instead of it: `blocked` decides
+        // nothing about whether this dimension was measured.
+        <p className="dimension__error" data-testid={`lint-dimension-blocked-${name}`}>
+          This dimension's findings blocked the run.
+        </p>
+      )}
+
+      {/*
+        THE GATE LINE IS A CONDITIONAL, NOT A CONSTANT. It is true only while the compiler's gate
+        admits the KG alone, and it must never be drawn beside a payload that says otherwise - two
+        lines that contradict each other are worse than either one alone.
+      */}
+      {name === "wiki" && entry.blocked === false && (
+        // `blocked: false` on the wiki is NOT "it passed": a HIGH finding from the wiki changes
+        // nothing, and the flag alone reads as a pass.
+        <p className="dimension__hint" data-testid="lint-dimension-gate-wiki">
+          {WIKI_GATE_PARTICIPATION}
+        </p>
+      )}
+
+      {name === "wiki" && entry.blocked === true && (
+        // A wiki that reports a block is a payload this contract does not describe. Declared, so
+        // the reader learns the payload is unexpected - never drawn as the gate line it would
+        // contradict, and never passed over in silence.
+        <p
+          className="dimension__error"
+          role="alert"
+          data-testid="lint-dimension-wiki-blocked-unexpected"
+        >
+          {WIKI_BLOCKED_UNEXPECTED}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The five sentences, in one place, so no two states can borrow each other's words. */
+const DIMENSION_LINT_NOTHING_MEASURED = "No per-dimension measurement was reported for this run.";
+
+/**
+ * The same fact, once the job total makes it consequential, as ONE sentence.
+ *
+ * `{}` beside a non-zero total used to be said twice: the statement above and a reconciliation
+ * declaration about the same numbers. A reader got two lines to reconcile that were one fact. So
+ * when there are findings and no dimension measured any of them, the statement carries its own
+ * consequence - no attribution by dimension - and no second line is drawn at all.
+ *
+ * `N` is the job's own `findingCount`, which is the number the reader came for. The `(s)` is
+ * deliberate: the payload reports a count and a singular/plural agreement is a presentational
+ * guess this sentence does not need to make, and the count is what matters.
+ */
+function unattributedSentence(jobTotal: number): string {
+  return (
+    "No per-dimension measurement was reported for this run; the job reports " +
+    `${jobTotal} finding(s), so attribution by dimension is unavailable.`
+  );
+}
+const DIMENSION_LINT_FOUND_NOTHING = "Ran and found nothing.";
+const DIMENSION_LINT_NO_ENTRY = "No entry for this dimension, although the payload reports others.";
+const DIMENSION_LINT_UNREADABLE =
+  "The per-dimension lint in this payload could not be read, so nothing here says what each dimension found.";
+
+/**
+ * `blocked: false` on the wiki, in words, because the flag alone says "not blocked" and reads as
+ * "passed".
+ *
+ * ## DECLARED COUPLING, NOT AN ASSUMPTION
+ *
+ * This sentence is TRUE ONLY while the compiler's gate admits the KG alone. Its source is the
+ * compiler's `blocking-eligibility.ts:40`:
+ *
+ *     BLOCKING_DIMENSIONS = ["kg"]
+ *
+ * IF THAT LIST CHANGES, THIS SENTENCE BECOMES A LIE. The moment `wiki` joins it, a HIGH finding in
+ * the wiki can reject a run and this line would keep telling an operator the opposite. Whoever
+ * edits that line in the compiler has to come here and change this sentence with it - which is why
+ * the coupling is written down instead of left as an assumption nobody can find. The render is also
+ * conditional on `blocked === false` for the same reason: a payload that reports a blocked wiki is
+ * a payload this build's contract no longer describes.
+ */
+const WIKI_GATE_PARTICIPATION =
+  "The wiki does not participate in the gate: a HIGH finding here cannot reject a run.";
+
+/**
+ * A wiki that reports `blocked: true`: the state this contract says cannot happen.
+ *
+ * Same coupling as the sentence above, seen from the other side. Only the KG is declared to block,
+ * so a blocked wiki is either a compiler whose blocking list grew or a payload this build cannot
+ * read - and neither may be drawn as the gate line it contradicts, nor passed over in silence.
+ */
+const WIKI_BLOCKED_UNEXPECTED =
+  "Unexpected payload: this wiki reports blocked: true, but this build's contract says only the " +
+  "KG can block a run, so nothing here explains what that block means.";
+
+/** The three reasons, spelled out: each one sends an operator somewhere different. */
+const DIMENSION_LINT_REASON: Record<DimensionLintSkipReason, string> = {
+  disabled: "it is disabled in this deployment",
+  declined: "the service chose not to run it",
+  "not-attempted": "it was never attempted",
+};
+
+/**
+ * The sentence for one box, and the ONLY place a state becomes words.
+ *
+ * A reason this build does not know is spelled out raw rather than dropped: deleting a reported
+ * reason over its vocabulary would hide the one thing the payload was trying to explain.
+ */
+function dimensionLintSentence(box: DimensionLintBox): string {
+  switch (box.kind) {
+    case "not-run": {
+      const reason = DIMENSION_LINT_REASON[box.reason as DimensionLintSkipReason];
+      const text =
+        reason ?? `the payload gives a reason this build does not know (${box.reason})`;
+      return `Did not run: ${text}.`;
+    }
+    case "found-nothing":
+      return DIMENSION_LINT_FOUND_NOTHING;
+    case "found-findings":
+      return `Ran and found ${box.findingCount} finding(s).`;
+    case "no-entry":
+      return DIMENSION_LINT_NO_ENTRY;
+  }
+}
+
+/**
+ * The mismatch, with BOTH numbers.
+ *
+ * "Inconsistent" alone tells a reader nothing they can act on: the two numbers are the evidence, so
+ * `computed` (what the client added up) and `reported` (what the job claims) are rendered as they
+ * are, and the leg that failed is named - the total, or one of the three buckets.
+ */
+function mismatchSentence(failure: Extract<LintReconciliation, { kind: "mismatch" }>): string {
+  if (failure.component === "findings") {
+    return (
+      "The per-dimension counts do not close against the job total: the dimensions plus the " +
+      `findings with no provenance account for ${failure.computed}, while the job reports ` +
+      `${failure.reported}.`
+    );
+  }
+  return (
+    `The ${failure.component} counts do not close against the job total: the per-dimension counts ` +
+    `account for ${failure.computed}, while the job reports ${failure.reported}.`
   );
 }
 
@@ -736,7 +1117,8 @@ function AttemptList({ attempts }: { attempts: IngestDimensionState["attempts"] 
         const inFlight = attempt.endedAt === undefined;
         const rolledBack = attempt.error !== undefined;
         return (
-          <li
+          <SpacedParts
+            as="li"
             key={attempt.attempt}
             className={`attempt${rolledBack ? " attempt--rolled-back" : ""}`}
             data-in-flight={inFlight ? "true" : "false"}
@@ -753,7 +1135,7 @@ function AttemptList({ attempts }: { attempts: IngestDimensionState["attempts"] 
               <span className="attempt__state">done</span>
             )}
             {rolledBack && <span className="attempt__error">{attempt.error}</span>}
-          </li>
+          </SpacedParts>
         );
       })}
     </ol>
