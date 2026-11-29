@@ -75,8 +75,10 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
 - La compuerta se enuncia como acoplamiento DECLARADO, no como supuesto: la oración "el wiki no
   participa de la compuerta" se renderiza solo con `blocked === false`, y un wiki con
   `blocked: true` se declara payload inesperado en vez de contradecirla. La cita vive en el árbol
-  del compilador (`blocking-eligibility.ts:40`, `BLOCKING_DIMENSIONS = ["kg"]`) y NO es
-  verificable desde este repo: si esa lista cambia, la oración pasa a ser mentira.
+  del compilador, nombrada por repositorio y no por ruta relativa:
+  `llm-wiki-compiler`, `packages/wiki/src/dimensions/blocking-eligibility.ts:40`,
+  `BLOCKING_DIMENSIONS = ["kg"]`. Ese archivo NO está en este repositorio y por eso nada de acá
+  puede testearlo: si esa lista cambia, la oración pasa a ser mentira y ningún test local lo nota.
 - Ninguna etiqueta se pega a su valor: el separador es un nodo de TEXTO (`SpacedParts`), no un
   `gap` de flex, porque `textContent` —lo que copia el portapapeles y anuncia un lector de
   pantalla— no ve el layout. Lo cubre un test que camina el DOM renderizado y falla en cualquier
@@ -131,9 +133,10 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
   estar cerrado: (a) las dimensiones con lint son las del contrato (`wiki`, `kg`) — una
   dimensión nueva del compilador llega como `unreadable` hasta que se agregue acá, porque su
   conteo es parte de la suma que el cliente reconcilia y descartarla haría la suma falsa;
-  (b) el acoplamiento de la compuerta (`blocking-eligibility.ts:40`,
-  `BLOCKING_DIMENSIONS = ["kg"]`) se cita desde otro árbol y no es verificable desde este repo,
-  así que un cambio allí convierte la oración en mentira sin que ningún test de acá lo note;
+  (b) el acoplamiento de la compuerta (`llm-wiki-compiler`,
+  `packages/wiki/src/dimensions/blocking-eligibility.ts:40`, `BLOCKING_DIMENSIONS = ["kg"]`) se
+  cita desde otro árbol y no es verificable desde este repo, así que un cambio allí convierte la
+  oración en mentira sin que ningún test de acá lo note;
   (c) el detalle por regla sigue sin existir: esto agrega agregados por dimensión, no hallazgos
   por regla, así que S6 no cambia.
 - **El detalle por regla necesita un endpoint de corpus, con otro alcance.** `findingCount` y
@@ -171,3 +174,29 @@ texto real, no un `gap` de CSS— y la oración de la compuerta del wiki se enun
 `blocked === false`, declarando el acoplamiento a `BLOCKING_DIMENSIONS = ["kg"]` del
 compilador (commit `d418dff`). Evidencia del lado del productor: el commit `f13a2053` del árbol
 del compilador agregó esos campos al wire; la cita no es verificable desde este repo.
+
+L4 (EVIDENCIA del cierre del agujero de fragmentos y de por qué el arreglo es estructural; medido
+sobre `4b18d19` y `cca106d`, no es anécdota): (a) SIETE ESPACIOS ESCRITOS A MANO NO ALCANZABAN.
+El test de propiedad que camina el DOM renderizado (`ingest-jobs.test.tsx`, "welds nothing on a
+fully populated job") encontró DOS sitios que una lista escrita a mano de siete separadores no
+tenía: la franja del lint y cada caja por dimensión, los dos con la misma cadena soldada
+`HIGH: 2LOW: 1`. Con `separate()` como passthrough (el separador devuelto sin nodo de texto) ese
+test reporta 13 fronteras soldadas -no 11, que es la cifra que se había barajado: no se reprodujo
+en esta medición- y acá van las 13 completas, en orden de DOM:
+`ing_01J8Z4Q7X3␣https://example.com/article`, `Ingest␣running`, `Stage␣committing`,
+`#1␣rolled back`, `rolled back␣connection reset`, `#2␣in flight`, `Compile␣succeeded`,
+`Stage␣no current stage`, `Lint gate — job-level result␣findings`, `HIGH: 2␣LOW: 1` (franja del
+lint), `HIGH: 2␣LOW: 1` (caja de la dimensión `wiki`), `wiki␣succeeded`, `kg␣skipped`. La caja de
+`kg` no aparece porque su `findingsByThreat` viene vacío: el welding necesita dos corridas de texto
+que se toquen. (b) EL AGUJERO DE LOS FRAGMENTS QUEDÓ CERRADO y ya NO es un límite documentado.
+`Children.toArray` aplana arrays pero no fragments, así que un call site que agrupaba sus partes en
+`<>...</>` -un brazo `cond && <>...</>`, un `map` que devuelve un fragment- las renderizaba
+soldadas: el peor lugar posible para un agujero, porque `SpacedParts` existe exactamente para que
+nada se suelde. `cca106d` aplana los fragments recursivamente antes de intercalar el separador
+(fragment anidado, fragment mezclado con hermanos planos, y `null`/`undefined`/`false` adentro sin
+dejar un separador duplicado) y reasigna las keys por posición: sin eso React avisa "Encountered
+two children with the same key, `.0`", porque cada fragment numera sus hijos desde cero. Evidencia
+del RED: los cuatro casos nuevos de `spaced-parts.test.tsx` fallaban antes del fix con
+`['a', 'b']` donde se esperaba `['a', 'sep', 'b']`; después, 7/7 verdes y la suite de `web` pasa de
+498 a 502 tests. El fragment ya no se declara como boundary en ningún comentario del componente ni
+del test.

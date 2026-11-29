@@ -1023,16 +1023,24 @@ const DIMENSION_LINT_UNREADABLE =
  * ## DECLARED COUPLING, NOT AN ASSUMPTION
  *
  * This sentence is TRUE ONLY while the compiler's gate admits the KG alone. Its source is the
- * compiler's `blocking-eligibility.ts:40`:
+ * `llm-wiki-compiler` repository - NOT this one - at
+ * `packages/wiki/src/dimensions/blocking-eligibility.ts:40`:
  *
- *     BLOCKING_DIMENSIONS = ["kg"]
+ *     const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
  *
- * IF THAT LIST CHANGES, THIS SENTENCE BECOMES A LIE. The moment `wiki` joins it, a HIGH finding in
- * the wiki can reject a run and this line would keep telling an operator the opposite. Whoever
- * edits that line in the compiler has to come here and change this sentence with it - which is why
- * the coupling is written down instead of left as an assumption nobody can find. The render is also
- * conditional on `blocked === false` for the same reason: a payload that reports a blocked wiki is
- * a payload this build's contract no longer describes.
+ * A relative path would be a dead end here, so the tree is NAMED: `blocking-eligibility.ts` exists
+ * nowhere in this repository, which means NOTHING HERE CAN TEST THIS CITATION - a test asserting
+ * that path would assert a file only a developer's laptop has. What this repository can do instead
+ * is keep the coupling findable, which is why the repository and the path inside it are written
+ * out above: the next reader opens the file that decides this sentence, instead of searching this
+ * tree for a filename that was never in it.
+ *
+ * IF THAT LIST (`BLOCKING_DIMENSIONS = ["kg"]`) CHANGES, THIS SENTENCE BECOMES A LIE. The moment
+ * `wiki` joins it, a HIGH finding in the wiki can reject a run and this line would keep telling an
+ * operator the opposite. Whoever edits that line in the compiler has to come here and change this
+ * sentence with it - which is why the coupling is written down instead of left as an assumption
+ * nobody can find. The render is also conditional on `blocked === false` for the same reason: a
+ * payload that reports a blocked wiki is a payload this build's contract no longer describes.
  */
 const WIKI_GATE_PARTICIPATION =
   "The wiki does not participate in the gate: a HIGH finding here cannot reject a run.";
