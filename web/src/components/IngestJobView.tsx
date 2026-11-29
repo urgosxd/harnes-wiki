@@ -963,6 +963,17 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
 /** One dimension's box: the state in words, its buckets, and what it contributed to the gate. */
 function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
   const { name, box } = entry;
+  /*
+    THE TITLE NAMES THE PRODUCER, NEVER THE DIMENSION.
+
+    This box used to be titled `wiki`, and that title claimed the wiki LINTER: at ingest only ONE
+    wiki rule runs (malformed citations), while the 26 wiki-linter rules run over the whole corpus
+    and never during an ingest. A title that reads `wiki` therefore promises coverage this screen
+    does not have, which is why the words come from `dimensionBoxTitle(name)` and why the wiki's
+    own scope is stated in the box - a name this build cannot describe keeps its raw wire name
+    instead of an invented label.
+  */
+  const boxTitle = ingestText("dimensionBoxTitle")(name);
 
   /*
     THE ZERO BOX GETS NUMBERS, NOT ONLY PROSE.
@@ -988,7 +999,7 @@ function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
   return (
     <section
       className="dimension"
-      aria-label={ingestText("lintDimensionLabel")(name)}
+      aria-label={boxTitle}
       data-testid={`lint-dimension-box-${name}`}
       data-dimension={name}
       data-lint-box={box.kind}
@@ -997,7 +1008,19 @@ function DimensionLintCard({ entry }: { entry: DimensionLintEntry }) {
         The name, and NO badge. A verdict badge here would be a per-dimension verdict, and there is
         no such thing on the wire: the verdict is the job's, and this box shows a contribution.
       */}
-      <h3 className="dimension__title">{name}</h3>
+      <h3 className="dimension__title">{boxTitle}</h3>
+
+      {/*
+        THE SCOPE, INSIDE THE BOX AND IN ITS OWN LINE. The title says what runs; this sentence says
+        what does NOT, and only the pair keeps the box from being read as the wiki linter's verdict.
+        A tooltip would hide it and a footnote would detach it from the box it qualifies, so it is a
+        rendered line here - and it is not the gate sentence, which is a property of the SECTION and
+        is drawn once there (see `LintDimensionBoxes`).
+      */}
+      {name === "wiki" && (
+        <p className="dimension__hint">{ingestText("wikiIngestScope")}</p>
+      )}
+
       <p className="dimension__message" data-testid={`lint-dimension-sentence-${name}`}>
         {dimensionLintSentence(box)}
       </p>

@@ -321,8 +321,35 @@ export const INGEST_TEXTS = {
     lintDimensionUnknownReason: (reason: string) =>
       `el payload da una razón que esta compilación no conoce (${reason})`,
     lintDimensionDidNotRun: (reason: string) => `No se ejecutó: ${reason}.`,
-    /** A dimension's box, addressed by name. */
-    lintDimensionLabel: (name: string) => `Lint de ${name}`,
+    /**
+     * The TITLE of each box, named by the PRODUCER and never by the dimension it belongs to.
+     *
+     * A box titled `wiki` claims the wiki LINTER, and nothing here runs it: the ingest-time wiki
+     * check is ONE rule — malformed citations — while the 26 wiki-linter rules run over the whole
+     * corpus and never during an ingest. So the wiki's box says what it actually is, and the KG's
+     * box says whose linter it is, because that one does run at ingest.
+     */
+    dimensionBoxTitleKg: "Linter de KG",
+    dimensionBoxTitleWiki: "Comprobación de citas malformadas (wiki)",
+    /**
+     * The title of one box, dispatched HERE so no component decides a wording.
+     *
+     * A name this build cannot describe is rendered as the WIRE NAMES IT, verbatim: inventing a
+     * label for a dimension nobody explained would be a claim about what it does, and the raw name
+     * at least sends the reader to the producer's own vocabulary. Names are matched exactly, like
+     * every other dimension comparison on this surface; anything else falls through untouched.
+     */
+    dimensionBoxTitle: (name: string): string => DIMENSION_BOX_TITLES[name] ?? name,
+    /**
+     * WHAT THIS BOX IS NOT, in one line INSIDE it. Load-bearing, not decoration: without it a box
+     * that speaks about citations reads as the wiki linter's verdict, which is coverage the ingest
+     * does not have.
+     *
+     * ITS OWN KEY so it can be edited alone: it is the sentence that stops the box claiming that
+     * coverage, and it changes the moment the compiler's ingest-time wiki checks change.
+     */
+    wikiIngestScope:
+      "Las 26 reglas de lint de wiki no se ejecutan durante la ingesta: se ejecutan sobre el corpus completo.",
     /** The block's own fact, beside the state rather than instead of it. */
     lintDimensionBlocked: "Los hallazgos de esta dimensión bloquearon el trabajo.",
     /** Findings the payload could not attribute; only drawn when there are some. */
@@ -496,6 +523,18 @@ export const INGEST_TEXTS = {
       "nombra ninguno. Elegir un Stack, o abrir un enlace que termine en ?stackId=<stack-id>.",
   },
 } as const;
+
+/**
+ * The boxes this build can DESCRIBE, by the name the wire sends.
+ *
+ * A separate table rather than a `switch` inside the template, so each title is its own sentence
+ * and the fallback rule — an undescribed name is its own raw label — is stated once, beside it.
+ * Read from the map above so there is still exactly ONE place a title is written.
+ */
+const DIMENSION_BOX_TITLES: Readonly<Record<string, string>> = {
+  kg: INGEST_TEXTS.es.dimensionBoxTitleKg,
+  wiki: INGEST_TEXTS.es.dimensionBoxTitleWiki,
+};
 
 /** The locales this build ships. Derived from the map, so it cannot list a locale that is not one. */
 export type IngestLocale = keyof typeof INGEST_TEXTS;

@@ -27,6 +27,8 @@ S10 — Cada dimensión es una CONTRIBUCIÓN, no un segundo veredicto: cinco est
 
 S11 — La oración de la compuerta del wiki se renderiza solo con `blocked === false` y un wiki `blocked: true` se declara payload inesperado. Es un acoplamiento DECLARADO a `BLOCKING_DIMENSIONS = ["kg"]` del compilador (`blocking-eligibility.ts:40`), cita que vive en el árbol del compilador y no es verificable desde este repo.
 
+S12 — Cada caja se nombra por lo que la PRODUCE, nunca por la dimensión sola: la del KG es `Linter de KG` y la del wiki es `Comprobación de citas malformadas (wiki)`, con una línea adentro que dice `Las 26 reglas de lint de wiki no se ejecutan durante la ingesta: se ejecutan sobre el corpus completo.` Un nombre de dimensión que este build no sabe describir se renderiza crudo, tal como lo manda el wire. (Decisión del owner: el número no cambia —KG 118, wiki 0—; solo el nombre y una oración de alcance, porque la ingesta corre UNA sola regla de wiki y el título `wiki` reclamaba el linter de 26 reglas.)
+
 ## Contract
 
 Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
@@ -46,7 +48,9 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
   `not-in-route` (configuración), `disabled` (el servicio), `declined` (el caller) y
   `not-attempted` (el pipeline nunca llegó).
 - `lint.byDimension` y `lint.unstampedCount` son OPCIONALES y aditivos, y llegan al browser
-  tal como los publica el compilador (commit `f13a2053` de ese árbol). El server de este repo no
+  tal como los publica el compilador (la `main` de ese árbol está hoy en `b53590e7`; cuando esta
+  entrega empezó era `f13a2053`, y `b53590e7` es la referencia para cualquier re-verificación
+  posterior contra el wire). El server de este repo no
   tipa ni filtra el snapshot: lo reenvía, así que un productor viejo que no manda los campos
   sigue funcionando y un cliente viejo los ignora. `byDimension` es
   `{ wiki?: { findingCount, findingsByThreat, blocked, skippedReason? }, kg?: … }`, y
@@ -113,7 +117,7 @@ están así.
 
 ### A1 — La copia de la sección es un MÓDULO, y el español es el único locale
 
-- Vive en `web/src/lib/ingest-texts.ts`: **161 claves** en un solo mapa `es`, de las cuales **34
+- Vive en `web/src/lib/ingest-texts.ts`: **164 claves** en un solo mapa `es`, de las cuales **34
 tienen valor de función** (plantillas con datos).
 - Un solo accesor tipado, `ingestText(key)`, que devuelve **el tipo de la clave** y no `string`:
 una clave que vale una oración devuelve la oración, y una que vale una plantilla devuelve **esa
@@ -180,6 +184,35 @@ tal cual y se renderiza **verbatim**: nada le saca los dos puntos, nada lo prefi
 reformatea, y un test fija el texto renderizado byte a byte. Si a alguien le suena raro, el
 vocabulario a cambiar es el del compilador, no el de este panel.
 
+### A5 — La caja del wiki se llama por lo que ES, porque la ingesta corre UNA sola regla
+
+HALLAZGO (del compiler, citado por el owner y **no verificado en este repo**): el "lint" del wiki a
+la hora de ingestar es **UNA regla**, `classifyDocumentThreats → checkPageMalformedCitations`
+(`classify-document.ts:58-60`). **Ninguna de las 26 reglas del wiki-linter corre en la ingesta**:
+esas corren solo vía `lint()` sobre el corpus completo. Esa cita vive en el árbol del compilador y no
+se puede abrir desde acá; se toma como evidencia del owner, igual que
+`blocking-eligibility.ts:40`.
+
+LA CONSECUENCIA ERA DE COPIA, NO DE NÚMEROS. Los conteos están bien —KG 118, wiki 0— y ninguna
+lógica cambió. Lo que estaba mal era el NOMBRE: una caja titulada `wiki` se lee como el veredicto
+del wiki-linter y reclama una cobertura que la ingesta no tiene. Por eso:
+
+- la caja del KG se titula **`Linter de KG`**, porque ese linter sí corre en la ingesta;
+- la caja del wiki se titula **`Comprobación de citas malformadas (wiki)`**, y lleva ADENTRO, en su
+  propia línea, `Las 26 reglas de lint de wiki no se ejecutan durante la ingesta: se ejecutan sobre
+  el corpus completo.` No es un tooltip ni una nota al pie: el título solo no alcanza para
+desactivar la lectura de "wiki linter", y por eso la oración vive en su propia clave
+(`wikiIngestScope`), editable sola;
+- los dos títulos salen de `dimensionBoxTitle(name)` en el módulo de textos, y un nombre que este
+  build no sabe describir se renderiza **crudo**, como lo manda el wire: inventarle una etiqueta
+  sería afirmar qué hace esa dimensión. El nombre accesible y el visible son el mismo (label-in-name),
+  no dos redacciones.
+
+EL PANEL DEL LINTER DE CORPUS **NO** ESTÁ HECHO, y no por olvido: listar las 26 reglas y sus
+hallazgos exige leer el corpus del Stack entero, o sea una ruta de proxy nueva en el server y una
+consulta distinta (y más cara) que leer un job. El owner está decidiendo si eso entra. Hasta
+entonces S6 sigue igual: el job lleva agregados y nada por regla.
+
 ### Dos ajustes de forma que vinieron con lo mismo
 
 - **La oración de la compuerta del wiki pasó al nivel de la SECCIÓN.** Es una propiedad de la
@@ -202,6 +235,7 @@ vocabulario a cambiar es el del compilador, no el de este panel.
 - F5 — Render de la contribución por dimensión en `web/src/components/IngestJobView.tsx`, `SpacedParts` como separador de texto en las filas etiqueta/valor, y la oración condicional de la compuerta del wiki. Route: worker. Commit `d418dff`.
 - F6 — Copia de la sección de ingest a un módulo tipado en `web/src/lib/ingest-texts.ts` (161 claves, 34 plantillas, un solo accesor, español como único locale) y migración de todos los call sites y de los tests. Route: worker. Commit `3dd5911`.
 - F7 — Paleta por severidad y costura de hallazgos: `THREAT_ORDER` como garantía de orden, `data-threat` como hook de color con dos paletas AA, el cero sin hook, la compuerta al nivel de sección, el ancla numérica de las cajas en cero y `dimension-findings.tsx` inerte. Route: worker. Commit `3dd5911`.
+- F8 — Nombres de las cajas por su productor (S12): `dimensionBoxTitle(name)` y `wikiIngestScope` en `web/src/lib/ingest-texts.ts`, la oración de alcance adentro de la caja del wiki y el título de cada caja en `web/src/components/IngestJobView.tsx`, más los dos tests que fijan que la caja del wiki nunca se titule `wiki` y que la oración aparece una sola vez y solo ahí. Sin cambio de lógica, de números ni de `data-testid`. Route: worker. Commit pendiente: la entrega queda sin commitear por decisión del owner.
 
 ## Open risks
 
@@ -216,7 +250,8 @@ vocabulario a cambiar es el del compilador, no el de este panel.
   stop sepa qué aviso le pertenece (o que cada acción nombre al dueño del aviso) en vez de
   limpiar el estado a ciegas.
 - **El lint por dimensión ya viaja en el wire, y eso deja tres límites abiertos.** El
-  compilador lo publica desde su commit `f13a2053` (`lint.byDimension` con una entrada por
+  compilador lo publica desde su commit `b53590e7` (`f13a2053` cuando esta entrega empezó;
+  `b53590e7` es la referencia para re-verificar contra el wire) (`lint.byDimension` con una entrada por
   dimensión y `lint.unstampedCount` para lo que no se pudo atribuir), así que S1 se puede
   mostrar de verdad y ya no como "el agregado del job más `dimensions[]`". Lo que sigue sin
   estar cerrado: (a) las dimensiones con lint son las del contrato (`wiki`, `kg`) — una
@@ -315,3 +350,20 @@ LOW 0`). (f) GATES observados en `3dd5911`: `cd web && npx tsc --noEmit && npx v
 npm run build` → tsc limpio, 507 tests en 24 archivos verdes, build de producción OK; y el test
 nuevo de costura fija que `lint-threat-HIGH` conserva `lint-strip__threat` sin `data-threat`
 mientras `lint-dimension-threat-wiki-HIGH` lleva `data-threat="HIGH"`.
+
+L6 (corrección del owner, con evidencia del lado del compilador): EL TÍTULO DE LA CAJA RECLAMABA UNA
+COBERTURA QUE LA INGESTA NO TIENE. En la ingesta el wiki corre **una sola** regla
+(`classifyDocumentThreats → checkPageMalformedCitations`, `classify-document.ts:58-60` del árbol
+del compilador — cita del owner, NO verificada desde este repo) y las **26** reglas del wiki-linter
+corren solo vía `lint()` sobre el corpus completo. Los números NO cambian (KG 118, wiki 0) y no se
+tocó ninguna lógica: cambia el NOMBRE. La caja del KG es `Linter de KG` y la del wiki
+`Comprobación de citas malformadas (wiki)`, con la oración `Las 26 reglas de lint de wiki no se
+ejecutan durante la ingesta: se ejecutan sobre el corpus completo.` ADENTRO y en su propia clave
+(`wikiIngestScope`); los títulos salen de `dimensionBoxTitle(name)` y un nombre de dimensión que
+este build no describe se renderiza crudo. La compuerta sigue a nivel de sección y no se movió, y
+ningún `data-testid` cambió. El panel del linter de corpus NO se construyó: pide una ruta de proxy
+nueva y una consulta sobre el corpus entero, y el owner está decidiendo. La `main` del compilador
+pasó de `f13a2053` a **`b53590e7`**, que es la referencia para re-verificar contra el wire.
+Evidencia: los dos tests nuevos se observaron en ROJO antes del cambio —`expected 'wiki' not to be
+'wiki'` y la clave de alcance inexistente— y verdes después, y la suite de `web` pasa de 507 a 509
+tests sin que se debilitara ningún caso previo.

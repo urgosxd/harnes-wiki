@@ -758,6 +758,122 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     return screen.getByTestId(`lint-dimension-sentence-${name}`).textContent ?? "";
   }
 
+  /** A box's TITLE, read from the element the surface renders it in - not from a test id. */
+  function title(name: "wiki" | "kg"): string {
+    return box(name).querySelector(".dimension__title")?.textContent ?? "";
+  }
+
+  /** Two boxes from one payload that reconciles: the shape every box render starts from. */
+  function cleanBoxes(): JobLintState {
+    return lint({ findingCount: 0, byDimension: { wiki: dim(), kg: dim() } });
+  }
+
+  /**
+   * ONE FIXTURE PER BOX STATE THIS SURFACE CAN DRAW, and every one of them is rendered below.
+   *
+   * The scope line is not a happy-path footnote: a wiki box that was SKIPPED, one that ran and found
+   * nothing, and one that found citations all talk about citations, and in ALL of them the reader has
+   * to be told that the 26 corpus rules did not run. A single fixture lets the line be wired to one
+   * state and silently dropped from the rest, which is exactly the claim this suite exists to stop, so
+   * the five states plus the missing-KG-entry payload are each rendered and each asserted alone.
+   */
+  const BOX_STATES: Array<[state: string, payload: JobLintState]> = [
+    [
+      "did not run — disabled",
+      lint({ findingCount: 0, byDimension: { wiki: dim({ skippedReason: "disabled" }), kg: dim() } }),
+    ],
+    [
+      "did not run — declined",
+      lint({ findingCount: 0, byDimension: { wiki: dim({ skippedReason: "declined" }), kg: dim() } }),
+    ],
+    [
+      "did not run — not-attempted",
+      lint({
+        findingCount: 0,
+        byDimension: { wiki: dim({ skippedReason: "not-attempted" }), kg: dim() },
+      }),
+    ],
+    ["ran and found nothing", cleanBoxes()],
+    [
+      "ran and found three",
+      lint({
+        findingCount: 3,
+        findingsByThreat: { HIGH: 2, LOW: 1 },
+        byDimension: {
+          wiki: dim({ findingCount: 3, findingsByThreat: { HIGH: 2, LOW: 1 } }),
+          kg: dim(),
+        },
+      }),
+    ],
+    [
+      "found something while the payload says nothing about the KG",
+      // The `no-entry` KG box is drawn too, and it must not inherit the wiki's scope: the KG's
+      // linter DOES run at ingest, whatever this particular payload left out.
+      lint({
+        findingCount: 2,
+        findingsByThreat: { HIGH: 2 },
+        byDimension: { wiki: dim({ findingCount: 2, findingsByThreat: { HIGH: 2 } }) },
+      }),
+    ],
+  ];
+
+  it("names each box by what produced it, and the wiki box is never the dimension name alone", () => {
+    /*
+      THE DEFECT THIS PINS.
+
+      A box titled `wiki` claims the WIKI LINTER, and no such linter runs at ingest: the ingest-time
+      wiki check is ONE rule (malformed citations), while the 26 wiki-linter rules run over the whole
+      corpus. So the box is named for what it IS, never for the dimension it belongs to - a title that
+      reads `wiki` is coverage this panel does not have.
+
+      The title words are the texts module's, so renaming is one edit there and this assertion compares
+      against it; what mord here is the SHAPE of the title, which is the claim.
+    */
+    render(<IngestJobView job={job({ lint: cleanBoxes() })} />);
+
+    const wikiTitle = title("wiki");
+    // Trimmed and case-insensitively NOT the dimension's name: this is the regression assertion.
+    expect(wikiTitle.trim().toLowerCase()).not.toBe("wiki");
+    // And it is the module's title, so no component can invent a second wording.
+    expect(wikiTitle).toBe(ingestText("dimensionBoxTitle")("wiki"));
+    expect(title("kg")).toBe(ingestText("dimensionBoxTitle")("kg"));
+    // Two boxes, two names: the wiki's is not a copy of the KG linter's.
+    expect(wikiTitle).not.toBe(title("kg"));
+    // A name this build cannot describe keeps its OWN wire name: no label is invented for it.
+    expect(ingestText("dimensionBoxTitle")("embeddings")).toBe("embeddings");
+  });
+
+  it.each(BOX_STATES)(
+    "states the wiki's ingest scope INSIDE its box, once, and in no other box — %s",
+    (_state, payload) => {
+      /*
+        The title alone cannot carry this: `Comprobación de citas malformadas` says what runs, and the
+        reader still has to be told that the 26 corpus rules do NOT. That sentence is a line in the
+        wiki box — not a tooltip and not a footnote at the end of the block — and it is the reason a
+        reader will not believe this box is the wiki linter.
+
+        THE STATE IS PART OF THE RULE. "Did not run" is the box where the temptation is strongest to
+        draw the reason alone, and a wiki that found citations is the box where the title looks most
+        like a complete verdict; the sentence is a property of the BOX, not of one of its states, so
+        every state renders it and every state is asserted here.
+      */
+      render(<IngestJobView job={job({ lint: payload })} />);
+
+      const scope = ingestText("wikiIngestScope");
+      expect(scope.trim()).not.toBe("");
+
+      // In the wiki's box, where the claim would otherwise be made.
+      expect(box("wiki").textContent ?? "").toContain(scope);
+      // Not in the KG box: its linter does run at ingest, so the wiki's scope is not its scope.
+      expect(box("kg").textContent ?? "").not.toContain(scope);
+      // ONCE in the whole block: inside the box, and not also said again at section level.
+      const blockText = block()?.textContent ?? "";
+      expect(blockText.split(scope)).toHaveLength(2);
+      // The sentence is copy in the box, never smuggled into the title.
+      expect(title("wiki")).not.toContain(scope);
+    },
+  );
+
   it("renders five pairwise DIFFERENT sentences for the five states", () => {
     // One fixture per state, and the dimension that carries the state. The set is the proof: five
     // states whose sentences collided would let two different facts about a run read as one.
