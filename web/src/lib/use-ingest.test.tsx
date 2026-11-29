@@ -449,6 +449,85 @@ describe("useIngest: retry a job", () => {
     await waitFor(() => expect(view.result.current.following).toBe(false));
   });
 
+  /** The exact copy the panel must show when the 202 names no job. */
+  const NO_JOB_ID_NOTICE =
+    "The retry was accepted but named no job, so this panel cannot follow the new run. " +
+    "Check the Recent list for it.";
+
+  /**
+   * A job that never settles, so the follow is genuinely live when the retry lands.
+   * A settled fixture would make `following === false` an artefact of the fixture.
+   */
+  const neverSettles = ({ method, url }: Call) =>
+    method === "GET" && url.includes("/ingest/jobs/job_1")
+      ? json(isoJob("job_1", "running"))
+      : undefined;
+
+  it("when the 202 names no id: stop the old poll, clear the detail, and say so", async () => {
+    // The defect: the compiler creates a NEW job and answers 202 without naming it, so
+    // there is nothing to follow — but the OLD job stays on screen and keeps being
+    // polled, showing the previous run's lint as if it were the new run's.
+    const h = controlHarness(({ method, url }) =>
+      method === "POST" && url.includes("/retry")
+        ? json({ status: "queued" }, 202)
+        : neverSettles({ method, url }),
+    );
+    const view = renderHook(() => useIngest({ client: h.client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    act(() => view.result.current.follow("job_1"));
+    await waitFor(() => expect(view.result.current.following).toBe(true));
+    await waitFor(() => expect(view.result.current.activeId).toBe("job_1"));
+
+    await act(async () => {
+      await view.result.current.retryJob("job_1");
+    });
+
+    expect(view.result.current.activeId).toBeNull();
+    expect(view.result.current.activeJob).toBeNull();
+    expect(view.result.current.following).toBe(false);
+    expect(view.result.current.pollNotice).toEqual({ kind: "error", message: NO_JOB_ID_NOTICE });
+    // Nothing was followed that the answer did not name.
+    expect(h.polls().some((call) => call.url.includes("/ingest/jobs/job_new"))).toBe(false);
+    // And the OLD run is really no longer read: its last snapshot must not keep
+    // arriving as if it described the run the retry started.
+    const pollsOfOld = () => h.polls().filter((call) => call.url.includes("/ingest/jobs/job_1"));
+    const countAfter = pollsOfOld().length;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(pollsOfOld()).toHaveLength(countAfter);
+  });
+
+  it("when the 202 has an empty body: same answer, and no throw", async () => {
+    // A 202 with no body at all is accepted, not failed: the client reports it as "no id"
+    // rather than raising, and the panel must do exactly what it does for a body that
+    // arrives without an id.
+    const h = controlHarness(({ method, url }) =>
+      method === "POST" && url.includes("/retry")
+        ? new Response(null, { status: 202 })
+        : neverSettles({ method, url }),
+    );
+    const view = renderHook(() => useIngest({ client: h.client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    act(() => view.result.current.follow("job_1"));
+    await waitFor(() => expect(view.result.current.following).toBe(true));
+    await waitFor(() => expect(view.result.current.activeId).toBe("job_1"));
+
+    await act(async () => {
+      await view.result.current.retryJob("job_1");
+    });
+
+    expect(view.result.current.activeId).toBeNull();
+    expect(view.result.current.activeJob).toBeNull();
+    expect(view.result.current.following).toBe(false);
+    expect(view.result.current.pollNotice).toEqual({ kind: "error", message: NO_JOB_ID_NOTICE });
+    expect(h.polls().some((call) => call.url.includes("/ingest/jobs/job_new"))).toBe(false);
+    const pollsOfOld = () => h.polls().filter((call) => call.url.includes("/ingest/jobs/job_1"));
+    const countAfter = pollsOfOld().length;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(pollsOfOld()).toHaveLength(countAfter);
+  });
+
   it("surfaces a 409 from the retry in the host's words, and does not retry it", async () => {
     const h = controlHarness(({ method, url }) =>
       method === "POST" && url.includes("/retry")
@@ -793,6 +872,42 @@ describe("useIngest: a blip reads as reconnecting, not as a failed job (S2)", ()
 
     view.result.current.stopFollowing();
     await waitFor(() => expect(view.result.current.following).toBe(false));
+  });
+
+  it("a stop clears the notice its own follow put up", async () => {
+    // The pre-existing behaviour, kept: before the outcome guard in `follow`, the loop that
+    // the stop aborted was what cleared this notice. It no longer reports its own ending,
+    // so the STOP does — a reconnect notice that outlived the follow it described would be
+    // describing a loop that is no longer running.
+    let polls = 0;
+    const fetchImpl = (async (url: string) => {
+      const href = String(url);
+      if (href.includes("/ingest/jobs/")) {
+        polls += 1;
+        if (polls === 1) return reply(pollSnapshot("t1"));
+        throw new TypeError("Failed to fetch");
+      }
+      if (href.endsWith("/documents")) return reply({ documents: [] });
+      if (href.endsWith("/stacks")) return reply({ stackIds: ["A"] });
+      return reply({ jobs: [] });
+    }) as unknown as typeof fetch;
+    const client = new ApiClient({
+      baseUrl: "/api",
+      headers: () => ({ "x-user-id": "u" }),
+      fetchImpl,
+    });
+
+    const view = renderHook(() => useIngest({ client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    act(() => view.result.current.follow("job_1"));
+    await waitFor(() => expect(view.result.current.pollNotice?.kind).toBe("reconnecting"));
+    expect(view.result.current.following).toBe(true);
+
+    view.result.current.stopFollowing();
+
+    await waitFor(() => expect(view.result.current.following).toBe(false));
+    expect(view.result.current.pollNotice).toBeNull();
   });
 });
 

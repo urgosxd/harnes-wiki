@@ -236,7 +236,8 @@ export interface UseIngestResult {
    * Ask the service to ingest the same source again, as a NEW job, and follow it.
    *
    * Refusals travel the same way a delete's do; a retry that is refused leaves the
-   * job on screen exactly as it was.
+   * job on screen exactly as it was. An ACCEPTED retry that names no job is the one
+   * case where the old view is cleared instead of kept: see `retryJob`.
    */
   retryJob(id: string, options?: { stackId?: string | undefined }): Promise<void>;
   /** Ids with a DELETE in flight, so a row disables its own button and nothing else. */
@@ -462,6 +463,9 @@ export function useIngest({
     abortRef.current?.abort();
     abortRef.current = null;
     setFollowing(false);
+    // The loop that just ended no longer reports its own ending (see `follow`), so the
+    // stop states it: a notice about a follow that is over describes nothing.
+    setPollNotice(null);
     // Stopping IS an instruction: the automation must not start another follow behind it.
     autoResumeDone.current = true;
   }, []);
@@ -498,20 +502,22 @@ export function useIngest({
           onTransient: (failure) => setPollNotice(reconnectingNotice(failure)),
         })
         .then((outcome) => {
-          if (abortRef.current === controller) {
-            abortRef.current = null;
-            setFollowing(false);
-          }
+          // A loop that was SUPERSEDED is not this panel's news any more, so it writes
+          // nothing: its ending is `aborted`, and reporting that here would overwrite the
+          // notice of whatever ended it — which is exactly how an accepted retry that
+          // named no job lost its explanation. `stopFollowing` states the stop itself.
+          if (abortRef.current !== controller) return;
+          abortRef.current = null;
+          setFollowing(false);
           setPollNotice(noticeForOutcome(outcome));
           // A settled job changes the list's summary; a failed one may not appear
           // there at all if the list read failed earlier.
           if (outcome.reason === "settled") void refreshList();
         })
         .catch(() => {
-          if (abortRef.current === controller) {
-            abortRef.current = null;
-            setFollowing(false);
-          }
+          if (abortRef.current !== controller) return;
+          abortRef.current = null;
+          setFollowing(false);
         });
     },
     [client, refreshList, stackId, stopFollowing],
@@ -714,8 +720,16 @@ export function useIngest({
    *
    * The follow moves to the id the answer carries (`jobId`, else `id`), because that is
    * the job that will make progress — reading the old one would show a job the retry did
-   * not restart. No id in the answer means no new job to watch, and the refreshed list is
-   * then what the user has.
+   * not restart.
+   *
+   * ## The accepted retry that names no job
+   *
+   * This compiler ANSWERS 202 with the new id, so an answer without one is not a refusal:
+   * the retry was accepted and there is simply nothing to follow. Leaving the screen as it
+   * was would be the silent lie this exists to fix — the OLD job keeps being polled and
+   * keeps its own `lint` on screen, so a reader takes the previous run's findings as the
+   * new run's. So the old view is cleared exactly as a successful delete clears it, and
+   * the panel says why it is empty and where the new job is instead.
    */
   const retryJob = useCallback(
     async (id: string, options: { stackId?: string | undefined } = {}) => {
@@ -731,7 +745,17 @@ export function useIngest({
       setPollNotice(null);
       try {
         const newJobId = await client.retryIngestJob(id, targetStackId);
-        if (newJobId) follow(newJobId, { stackId: targetStackId });
+        if (newJobId) {
+          follow(newJobId, { stackId: targetStackId });
+        } else {
+          // Accepted but unnamed: nothing can be followed, and what is on screen describes
+          // the run this retry did NOT restart. Same two setters, same order, as a
+          // successful delete clearing its own job — the detail must not outlive its job.
+          stopFollowing();
+          setActiveJob(null);
+          setActiveId(null);
+          setPollNotice(retryNamedNoJobNotice());
+        }
       } catch (error) {
         setPollNotice(noticeFor(error));
         return;
@@ -739,9 +763,10 @@ export function useIngest({
         inFlight.current.delete(key);
         setRetryingIds((current) => withoutId(current, id));
       }
+      // The new job exists even when the answer did not name it: the list is where it shows up.
       void refreshList();
     },
-    [client, follow, refreshList, resolvedStackId],
+    [client, follow, refreshList, resolvedStackId, stopFollowing],
   );
 
   return {
@@ -985,6 +1010,22 @@ const INGEST_ALREADY_RUNNING_NOTICE =
  */
 const RETRACTION_UNAVAILABLE_FALLBACK =
   "This deployment does not offer source retraction, so nothing was removed from the wiki.";
+
+/**
+ * What the surface says when a retry was ACCEPTED but named no job.
+ *
+ * Not a failure and not a refusal: the run was started. It names the consequence the
+ * reader needs — this panel cannot follow it, so the detail is empty rather than showing
+ * the previous run — and the one place the new job can be found.
+ */
+function retryNamedNoJobNotice(): IngestNotice {
+  return {
+    kind: "error",
+    message:
+      "The retry was accepted but named no job, so this panel cannot follow the new run. " +
+      "Check the Recent list for it.",
+  };
+}
 
 /**
  * Map an HTTP failure to a notice.
