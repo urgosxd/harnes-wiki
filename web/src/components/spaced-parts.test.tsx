@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { ReactElement } from "react";
 import { render } from "@testing-library/react";
 import { PART_SEPARATOR, SpacedParts } from "./spaced-parts.tsx";
@@ -16,9 +16,15 @@ import { PART_SEPARATOR, SpacedParts } from "./spaced-parts.tsx";
  * unwrapped, because wrapping them would have added boxes inside someone else's flex row.
  *
  * The parts are passed as SIBLING JSX CHILDREN, which is how every call site uses the component:
- * the mechanism separates the element's own children, and `Children.toArray` flattens arrays but
- * not fragments, so a caller that wrapped its parts in a `<>...</>` would get no separator at all.
- * That boundary is deliberate here - these cases test the documented mechanism, one level out.
+ * the mechanism separates the element's own children. A caller may still group parts in a
+ * `<>...</>` - a `cond && <>...</>` arm, a `map` that returns a fragment - and `Children.toArray`
+ * flattens arrays but NOT fragments, so such a group would have rendered its own parts welded:
+ * a silent hole inside the one component whose entire purpose is that nothing is welded. The
+ * four fragment cases below close it: a fragment contributes its children as separate parts, at
+ * any nesting depth, mixed with plain siblings, and with the non-rendering children React drops.
+ * Keys are re-assigned by position while flattening, because two nesting levels both number their
+ * own children from zero and would otherwise collide - a duplicate key is a React warning, which
+ * is the one thing this component must never produce while claiming to be safe.
  *
  * The last case pins `PART_SEPARATOR` itself: a non-breaking space or an empty string would satisfy
  * a `textContent` comparison while still welding or collapsing the words, so the constant is
@@ -38,6 +44,11 @@ function childNodes(element: ReactElement): Node[] {
   const paragraph = container.querySelector("p");
   expect(paragraph).not.toBeNull();
   return Array.from((paragraph as HTMLParagraphElement).childNodes);
+}
+
+/** The rendered children as readable labels: a text node becomes `sep`, anything else its text. */
+function shape(nodes: Node[]): string[] {
+  return nodes.map((node) => (node.nodeType === TEXT_NODE ? "sep" : (node.textContent ?? "")));
 }
 
 describe("SpacedParts: the separator is a rendered text node", () => {
@@ -91,6 +102,101 @@ describe("SpacedParts: the separator is a rendered text node", () => {
       "sep",
       "c",
     ]);
+    expect(nodes.filter((node) => node.nodeType === TEXT_NODE)).toHaveLength(2);
+
+    const text = nodes.map((node) => node.textContent).join("");
+    expect(text).toBe("a b c");
+    expect(text).not.toContain("  ");
+  });
+
+  it("separates the parts a fragment wraps, because a fragment renders as its children", () => {
+    const nodes = childNodes(
+      <SpacedParts as="p">
+        <>
+          <span>a</span>
+          <span>b</span>
+        </>
+      </SpacedParts>,
+    );
+
+    expect(shape(nodes)).toEqual(["a", "sep", "b"]);
+    expect(nodes).toHaveLength(3);
+
+    const [first, middle, last] = nodes as [Node, Node, Node];
+    expect(first.nodeType).toBe(ELEMENT_NODE);
+    expect(first.textContent).toBe("a");
+    expect(middle.nodeType).toBe(TEXT_NODE);
+    expect(middle.textContent).toBe(PART_SEPARATOR);
+    expect(last.nodeType).toBe(ELEMENT_NODE);
+    expect(last.textContent).toBe("b");
+    expect(nodes.filter((node) => node.nodeType === ELEMENT_NODE)).toHaveLength(2);
+  });
+
+  it("separates the parts of NESTED fragments, not just the outer one", () => {
+    const nodes = childNodes(
+      <SpacedParts as="p">
+        <>
+          <>
+            <span>a</span>
+            <span>b</span>
+          </>
+        </>
+      </SpacedParts>,
+    );
+
+    expect(shape(nodes)).toEqual(["a", "sep", "b"]);
+    expect(nodes).toHaveLength(3);
+    expect(nodes.filter((node) => node.nodeType === TEXT_NODE)).toHaveLength(1);
+  });
+
+  it("separates a fragment mixed with plain siblings, pairwise and once each", () => {
+    // React warns through `console.error` when two children of one array share a key, so a silent
+    // key collision is an OBSERVABLE effect of this case and not a detail: every fragment numbers
+    // its own children from zero, so a flattened `<>b c</>` sits in the same array as the plain
+    // sibling `a` with keys `.0` and `.1` repeating.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const nodes = childNodes(
+        <SpacedParts as="p">
+          <span>a</span>
+          <>
+            <span>b</span>
+            <span>c</span>
+          </>
+        </SpacedParts>,
+      );
+
+      expect(errors.mock.calls.map((call) => String(call[0]))).toEqual([]);
+
+      // One separator between every pair of parts, whoever's child the part was.
+      expect(shape(nodes)).toEqual(["a", "sep", "b", "sep", "c"]);
+      expect(nodes.filter((node) => node.nodeType === TEXT_NODE)).toHaveLength(2);
+
+      const text = nodes.map((node) => node.textContent).join("");
+      expect(text).toBe("a b c");
+      expect(text).not.toContain("  ");
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("leaves no doubled separator around parts a fragment does not render", () => {
+    const nodes = childNodes(
+      <SpacedParts as="p">
+        <span>a</span>
+        <>
+          {null}
+          <span>b</span>
+          {undefined}
+          {false}
+          <span>c</span>
+        </>
+      </SpacedParts>,
+    );
+
+    expect(shape(nodes)).toEqual(["a", "sep", "b", "sep", "c"]);
+    expect(nodes).toHaveLength(5);
     expect(nodes.filter((node) => node.nodeType === TEXT_NODE)).toHaveLength(2);
 
     const text = nodes.map((node) => node.textContent).join("");
