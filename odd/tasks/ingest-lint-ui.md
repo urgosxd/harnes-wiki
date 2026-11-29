@@ -15,7 +15,12 @@ S4 — La franja distingue no-corrió / pendiente / limpio / con hallazgos / ile
 
 S5 — Las dimensiones del compilador (wiki, kg) se muestran aparte de las fases del job (ingest, compile), con las cuatro causas de `skipped` traducidas por separado.
 
-S6 — Sin detalle por regla: el job solo lleva agregados y el detalle no está expuesto por job. (Decisión del owner: no Fase 4, no `POST /api/lint`, no proxy.)
+S6 — Sin detalle por regla EN EL JOB: el job solo lleva agregados y el detalle no está expuesto por
+job. (Decisión del owner: no Fase 4, no `POST /api/lint`, no proxy.) **Superada en parte por L7
+(2026-11-29), y solo en la parte que el owner cambió**: "sin detalle por regla en el job" sigue
+vigente y no se tocó — el snapshot del job no cambió, no hay findings por regla adentro de un job y
+la franja del job sigue con agregados. Lo aprobado después es una ruta SEPARADA, `POST /lint/corpus`
+en este server (proxy de la del servicio), con un panel de corpus que no cuelga de ningún job.
 
 S7 — Fail-visible: un lint que no parsea produce aviso visible, nunca panel vacío.
 
@@ -208,10 +213,11 @@ desactivar la lectura de "wiki linter", y por eso la oración vive en su propia 
   sería afirmar qué hace esa dimensión. El nombre accesible y el visible son el mismo (label-in-name),
   no dos redacciones.
 
-EL PANEL DEL LINTER DE CORPUS **NO** ESTÁ HECHO, y no por olvido: listar las 26 reglas y sus
-hallazgos exige leer el corpus del Stack entero, o sea una ruta de proxy nueva en el server y una
-consulta distinta (y más cara) que leer un job. El owner está decidiendo si eso entra. Hasta
-entonces S6 sigue igual: el job lleva agregados y nada por regla.
+EL PANEL DEL LINTER DE CORPUS **NO** ESTABA HECHO cuando se escribió A5, y no por olvido: listar las
+26 reglas y sus hallazgos exige leer el corpus del Stack entero, o sea una ruta de proxy nueva en el
+server y una consulta distinta (y más cara) que leer un job. El owner lo aprobó después: ver **A6**,
+que es donde vive el panel y donde se registra por qué `POST /lint/corpus` es una ruta propia y no
+una extensión del job.
 
 ### Dos ajustes de forma que vinieron con lo mismo
 
@@ -225,6 +231,114 @@ entonces S6 sigue igual: el job lleva agregados y nada por regla.
   con hallazgos, porque una medición en cero ES una medición y la prosa sola no distingue "no hay
   nada" de "nadie me dijo nada".
 
+## Addendum — el panel del linter de corpus
+
+El panel que A5 dejó pendiente. Una corrida del lint del corpus ENTERO, pedida por el usuario, sobre
+`POST /lint/corpus` (server: `server/src/api/lint-routes.ts`, commit `6cc03f1`) y dibujada en
+`web/src/components/corpus-lint-panel.tsx` (commit `6cc65b8`).
+
+### A6 — Seis decisiones del owner, y el porqué de cada una
+
+- **Trigger explícito, y nada más.** Nada corre al montar, al abrir el panel ni al ingestar. La
+  medición es post-hoc y sobre el corpus completo, así que la pide el usuario; el test que la fija
+  afirma CERO requests al renderizar. Un click es un request aunque llegue un segundo click antes de
+  que se pinte el estado deshabilitado, porque el guard va en un `ref` y no en el render.
+- **Sin caché silenciosa, ni acá ni en el server.** El server no memoiza, no guarda "el último
+  resumen", no manda ETag ni deduplica llamadas concurrentes: cada request vuelve a correr el lint y
+  estampa su propio `ranAt` DESPUÉS de que el servicio contestó. Un resultado guardado servido como
+  actual es exactamente la mentira que esta superficie existe para evitar. El test lo muerde
+  cambiando el cuerpo del upstream entre dos llamadas: la segunda respuesta solo puede leer el
+  cuerpo nuevo si el lint corrió de nuevo. Una corrida que FALLA no lleva `ranAt`: una fecha al lado
+  de un rechazo se lee como "corrió un lint y esto es lo que encontró".
+- **Alcance en pantalla, no en un comentario.** `corpusLintScope` es una oración PERMANENTE —antes
+  del primer run y después de todos— que dice que el resultado es del corpus completo, que se toma
+  después del hecho y que NO es el lint de la ingestión que se está mirando. Sin ella, un conteo de
+  corpus debajo de un job se lee como el veredicto de ese job.
+- **Severidad ≠ amenaza.** Los conteos vienen keyed `errors` / `warnings` / `info`; el resto del
+  producto habla de HIGH / MEDIUM / LOW `threat`. Ejes distintos, productores distintos: nada de este
+  panel lleva `data-threat`, `.lint-tier` ni un `data-testid` que empiece con `lint-` (los tres
+  afirmados como AUSENTES), las filas llevan `data-severity`, y el color cuelga de ese hook y de
+  nada más. Mapear un eje al otro sería reetiquetar hallazgos que nadie volvió a evaluar.
+- **`health` no está verificado, y por eso no se dibuja.** El resumen del servicio puede traer un
+  campo `health`. Nada en este build verificó qué significa —ni su escala, ni su dirección, ni si un
+  número bajo es bueno—, así que dibujarlo sería una interpretación que nadie hizo. No se dibuja, no
+  se nombra y no se valida: se reenvía tal cual (el server no filtra campos que no usa) y el panel lo
+  ignora. El test mide `container.innerHTML`, no `textContent`, porque un atributo o un `data-*`
+  filtrarían `health` sin que aparezca una sola letra en el texto.
+- **`results` lo agrupa y lo trunca ESTE lado, y lo dice con los dos números.** `results` es un array
+  PLANO: el panel agrupa por la `rule` de cada entrada, ordena por conteo descendente y después por
+  id de regla ascendente (comparación de code units, no `localeCompare`, para que el orden no sea una
+  propiedad del locale del lector), y corta en 10 grupos con 3 mensajes de ejemplo por grupo. Los dos
+  topes se ENUNCIAN SOLO CUANDO MUERDEN, con los dos números: "mostrando 3 de 3" sería un aviso de
+  truncación sobre una lista que nadie truncó, y eso enseña a saltear la línea que importa.
+
+#### La paleta por severidad, medida contra `--bg-elevated`
+
+Las filas viven adentro de `.corpus-lint`, cuyo fondo es `--bg-elevated` (`#171a21` en oscuro,
+`#f5f6f8` en claro) y NO el `--bg` de la página, así que la medición es contra ese valor:
+
+| Severidad | Oscuro sobre `#171a21` | Claro sobre `#f5f6f8` |
+| --- | --- | --- |
+| errors | `#d98bf5` · 7.43:1 | `#6a1b9a` · 8.68:1 |
+| warnings | `#bcd94a` · 10.91:1 | `#4d6b00` · 5.68:1 |
+| info | `#4ecdc4` · 9.00:1 | `#00695c` · 6.12:1 |
+
+Los seis pasan AA (4.5:1) y cuatro pasan AAA (7:1); el más bajo es `warnings` en claro, con 1.26x el
+mínimo de AA. **Los tonos no comparten ni un hue con la paleta de tiers**: ángulos 284 / 72 / 176
+contra 5 / 43 / 217, y el par más cercano entre las dos paletas (72 contra 43) está a 29 grados y
+nunca aparece en la misma pantalla. El cero medido lleva `data-severity-zero` y el conteo no
+publicable `data-severity-unreported`, NINGUNO con `data-severity`, así que ninguno puede vestir un
+tono de severidad: un "errores: 0" violeta se leería como una alerta sobre el número contrario a una
+alerta. Igual que en la paleta de tiers, **ningún test fija el color** —jsdom no aplica la hoja de
+estilos— así que fijarlo de verdad pide verificación visual en los dos `prefers-color-scheme`, y eso
+sigue pendiente. El color tampoco es el único canal: cada fila dice su número en TEXTO.
+
+#### Ausente ≠ vacío ≠ cero, y por qué eso es un test y no una promesa
+
+Un `results` ausente, o que no es un array, o con una entrada que no es objeto, o con una `rule`
+ausente o **en blanco**, se declara ILEGIBLE y no dibuja ni un conteo: "no hay hallazgos" es una
+afirmación sobre el corpus, y un cuerpo ilegible no es evidencia de ella. `{errors: 0, warnings: 0,
+info: 0, results: []}` es el hecho opuesto —corrió, midió nada, y eso es una respuesta— y dibuja los
+tres ceros explícitos MÁS la oración de que corrió y no encontró nada. Un conteo que no es un número
+finito y no negativo (`"3"`, `null`, `Infinity` vía `1e999`) se dice `sin dato`, jamás un 0
+coaccionado.
+
+#### La regla de sesión: el defecto que esta entrega tenía
+
+VERIFICADO y corregido en `6cc65b8`. El panel construía su PROPIO `ApiClient`, que no lleva
+`onUnauthorized`, así que un 401 a mitad de sesión pintaba
+`No se pudo ejecutar el lint del corpus… request failed with 401`, mientras el resto de las
+superficies firmaba la salida por `onUnauthorized` (`App.tsx`, `Session`, línea 140). Arreglado SIN
+tocar `App.tsx`: `useIngest` expone el cliente que ya construye (`ingest.client`),
+`IngestJobsPanel` monta el panel con ése (`<CorpusLintPanel client={ingest.client} stackId={…} />`) y
+la prop `client` del panel es **obligatoria, sin fallback local**, para que un montaje futuro no
+pueda reintroducir el agujero en silencio.
+
+Dos tests lo fijan. El primero, un 401 contestado en el cliente del panel: el handler de ESE cliente
+corre una vez y NO queda resultado viejo en pantalla. El segundo es el punto de montaje, no la prop:
+el click llega al transporte de `ingest.client` y su `onUnauthorized` es el que se llama — un cliente
+construido localmente contestaría la misma URL con un request que ningún test ve.
+
+`UseIngestResult.client` es obligatorio, así que tres dobles de test tuvieron que llevar un cliente
+inerte (`corpus-lint-panel.test.tsx`, `ingest-jobs.test.tsx`, `ingest-panel-controls.test.tsx`). El
+tercero estaba fuera de las superficies de edición de esta unidad y el owner lo autorizó aparte, con
+el precedente de `retractDocument`: **un contrato de producción no se afloja para satisfacer un doble
+de test**. Los tres stubs son la MISMA forma —un helper `inertClient()` que tira si se lo usa—, para
+que un lector vea un patrón y no tres.
+
+El panel se monta con el `stackId` del link como `x-stack-id` — el mismo tenant con el que se lee
+todo lo demás en esa página, y no el Stack que el panel de ingesta eligió para sus escrituras: el
+corpus que se linta es el del link, no el de una elección local que el usuario puede no haber hecho.
+
+#### Lo que este panel NO hace, y no por olvido
+
+- No es el lint de un job y no cuelga de ninguno: es el corpus, tomado cuando el usuario lo pide.
+- No guarda historial: el estado tiene UNA lectura, así que no pueden existir dos resultados que
+  parezcan simultáneos. Re-ejecutar REEMPLAZA, y un rechazo limpia el anterior.
+- No dibuja `health`, no mapea severidades a tiers y no inventa forma de finding por regla: agrupa lo
+  que el array plano trae.
+- No inventa un conteo: `sin dato` es el único texto para un campo que no se pudo leer como número.
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -235,7 +349,9 @@ entonces S6 sigue igual: el job lleva agregados y nada por regla.
 - F5 — Render de la contribución por dimensión en `web/src/components/IngestJobView.tsx`, `SpacedParts` como separador de texto en las filas etiqueta/valor, y la oración condicional de la compuerta del wiki. Route: worker. Commit `d418dff`.
 - F6 — Copia de la sección de ingest a un módulo tipado en `web/src/lib/ingest-texts.ts` (161 claves, 34 plantillas, un solo accesor, español como único locale) y migración de todos los call sites y de los tests. Route: worker. Commit `3dd5911`.
 - F7 — Paleta por severidad y costura de hallazgos: `THREAT_ORDER` como garantía de orden, `data-threat` como hook de color con dos paletas AA, el cero sin hook, la compuerta al nivel de sección, el ancla numérica de las cajas en cero y `dimension-findings.tsx` inerte. Route: worker. Commit `3dd5911`.
-- F8 — Nombres de las cajas por su productor (S12): `dimensionBoxTitle(name)` y `wikiIngestScope` en `web/src/lib/ingest-texts.ts`, la oración de alcance adentro de la caja del wiki y el título de cada caja en `web/src/components/IngestJobView.tsx`, más los dos tests que fijan que la caja del wiki nunca se titule `wiki` y que la oración aparece una sola vez y solo ahí. Sin cambio de lógica, de números ni de `data-testid`. Route: worker. Commit pendiente: la entrega queda sin commitear por decisión del owner.
+- F8 — Nombres de las cajas por su productor (S12): `dimensionBoxTitle(name)` y `wikiIngestScope` en `web/src/lib/ingest-texts.ts`, la oración de alcance adentro de la caja del wiki y el título de cada caja en `web/src/components/IngestJobView.tsx`, más los dos tests que fijan que la caja del wiki nunca se titule `wiki` y que la oración aparece una sola vez y solo ahí. Sin cambio de lógica, de números ni de `data-testid`. Route: worker. Commit `66c3a22`.
+- F9 — Proxy del lint de corpus en `server/src/api/lint-routes.ts` y `IngestClient.lintCorpus`: el wrapper `{ranAt, summary}` con el resumen verbatim (`health` ignorado a sabiendas), el mapeo de rechazos copiado de la convención de ingest y la regla de NO caché, con el test de dos corridas y cuerpos distintos. Route: worker. Commit `6cc03f1`.
+- F10 — El panel del lint de corpus (S6 en lo que sigue vigente) en `web/src/components/corpus-lint-panel.tsx`, con la copia en `ingest-texts.ts`, la paleta por severidad en `styles.css` y el cliente de `POST /lint/corpus` en `api.ts`: trigger explícito, `ranAt` absoluto y edad recalculada, reemplazo en vez de acumulación, agrupación y topes 10/3 enunciados solo cuando muerden, `data-severity` en vez de `data-threat`, ausente≠vacío≠cero y `health` nunca dibujado. Incluye el arreglo de sesión (E): `useIngest` expone su cliente y el panel lo exige. Route: worker. Commit `6cc65b8`.
 
 ## Open risks
 
@@ -367,3 +483,36 @@ pasó de `f13a2053` a **`b53590e7`**, que es la referencia para re-verificar con
 Evidencia: los dos tests nuevos se observaron en ROJO antes del cambio —`expected 'wiki' not to be
 'wiki'` y la clave de alcance inexistente— y verdes después, y la suite de `web` pasa de 507 a 509
 tests sin que se debilitara ningún caso previo.
+
+L7 (decisión del owner, 2026-11-29: el panel de corpus entra, y entra separado). Lo que A5 dejó
+pendiente se aprobó después, y el registro va acá porque cambia el alcance de una spec ya escrita:
+(a) **S6 se supera SOLO en la parte que el owner cambió.** "Sin detalle por regla en el job" sigue
+vigente y no se tocó —el snapshot del job no cambió, no hay findings por regla adentro de un job y la
+franja del job sigue con agregados—; lo nuevo es una ruta SEPARADA, `POST /lint/corpus` en este
+server, proxy de la del servicio, con un panel que no cuelga de ningún job. (b) **Las seis decisiones
+del panel** quedan en A6: trigger explícito (cero requests al montar, guard en un `ref`), sin caché
+silenciosa en ninguno de los dos lados con `ranAt` estampado por request y ausente en todo rechazo,
+alcance en pantalla como oración permanente, severidad ≠ amenaza con `data-severity` (nunca
+`data-threat`, nunca `.lint-tier`, nunca un `data-testid` `lint-*`) y paleta propia, `health` no
+verificado y por eso no dibujado, y `results` agrupado por `rule` y truncado por NOSOTROS en 10
+grupos / 3 mensajes con los dos topes enunciados solo cuando muerden. (c) **LA SESIÓN ERA UN DEFECTO
+DE LA ENTREGA, no una decisión**: el panel construía su propio `ApiClient` sin `onUnauthorized` y un
+401 a mitad de sesión se pintaba como error mientras el resto del producto firmaba la salida por
+`App.tsx:140`. Arreglado sin tocar `App.tsx`: `useIngest` expone su cliente como `ingest.client`, el
+panel lo monta con ése y la prop `client` es **obligatoria** para que un montaje futuro no reintroduzca
+el agujero en silencio. (d) EVIDENCIA. Los dos tests de sesión se observaron en ROJO contra el defecto
+restaurado —un cliente construido adentro del panel—: la corrida buena no llegaba al transporte del
+stub (`Unable to find an element by: [data-testid="corpus-lint-ran-at"]`) y el click del montaje real
+no tocaba el transporte inyectado (`expected [] to deeply equal [{ method: 'POST', url:
+'/api/lint/corpus' }]`); con el cliente inyectado, los 15 tests de `corpus-lint-panel.test.tsx` pasan.
+(e) `UseIngestResult.client` obligatorio rippeleó a TRES dobles de test; el tercero
+(`ingest-panel-controls.test.tsx`) estaba fuera de las superficies de esta unidad y el owner lo
+autorizó aparte, con el precedente de `retractDocument`: **un contrato de producción no se afloja para
+satisfacer un doble de test**. Los tres stubs son la misma forma (`inertClient()`, que tira si se lo
+usa) y ningún archivo más falló por la misma razón. (f) GATES observados: `cd server && npx tsc
+--noEmit` limpio y `npm test` → 567 tests, 0 fail en `6cc03f1`; `cd web && npx tsc --noEmit && npx
+vitest run` → tsc limpio y 529 tests en 25 archivos verdes en `6cc65b8`. (g) Los pines que el
+verificador pidió y que esta entrega suma: un `x-stack-id` en blanco y uno con coma no mandan NINGÚN
+parámetro `stackId` al upstream (ni vacío), un conteo no finito / string / `null` se dice `sin dato`
+con `data-severity-unreported` y sin tono, una entrada con `rule` en blanco deja la lista ilegible, y
+`container.innerHTML` no contiene `health` ni ningún valor suyo.
