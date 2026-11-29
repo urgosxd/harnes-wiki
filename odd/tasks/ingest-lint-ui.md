@@ -339,6 +339,69 @@ corpus que se linta es el del link, no el de una elección local que el usuario 
   que el array plano trae.
 - No inventa un conteo: `sin dato` es el único texto para un campo que no se pudo leer como número.
 
+### A7 — La lista de findings por dimensión: el wire, el tope y la invariante del cliente
+
+El productor ya manda los findings mismos, así que la costura inerte de A3 se llenó. Lo que sigue es
+el contrato tal como quedó implementado, y las decisiones que un lector futuro querría "arreglar" sin
+saber por qué están así.
+
+- **EL WIRE.** `lint.findingsByDimension` es un campo OPCIONAL y ADITIVO, hermano de `byDimension`:
+  `{ findings: JobLintFinding[], truncated: boolean, omittedCount: number }`, las TRES requeridas, y
+  `JobLintFinding { rule: string; severity: "error" | "warning" | "info"; threat: Threat;
+  message: string; file?: string; line?: number }`. Referencia del productor: `llm-wiki-compiler`,
+  `main` en `426dffd5`. Ese árbol NO está en este repositorio, así que nada de acá puede verificar la
+  cita: es el mismo acoplamiento declarado que ya llevan `blocking-eligibility.ts:40` y
+  `classify-document.ts:58-60`.
+- **NO HAY `location` NI `entityType`.** La ubicación se COMPONE de `file` más `line` opcional:
+  `file:line` cuando `line` es un número finito, `file` solo cuando no lo es, y NINGUNA ubicación
+  cuando el payload no nombre un `file`. Nunca se imprime `undefined` y nunca se imprime un
+  placeholder por un archivo que el payload no nombró.
+- **EL TOPE ES DEL PRODUCTOR: 200 por dimensión.** Él calcula `truncated` y `omittedCount`. El cliente
+  NO corta nada y no cuenta nada por su cuenta: declara lo que el payload declaró. La línea aparece
+  con `truncated === true` **o** `omittedCount > 0` —cualquiera de los dos alcanza, porque los dos
+  significan que lo que está en pantalla no es la lista completa— y dice mostrado-de-total en
+  palabras y en dígitos.
+- **LA INVARIANTE ES DEL CLIENTE:** `findings.length + omittedCount === byDimension[dim].findingCount`,
+  y `byDimension[dim].findingCount` es el total autoritativo. Si no cierra, **no se dibuja ninguna
+  fila** y se nombran los DOS números: una lista equivocada es peor que un hueco declarado, porque una
+  lista parcial dibujada como completa no se distingue de una completa. Es la misma política que la
+  reconciliación de conteos que ya existía, aplicada al contenido de la lista.
+- **UNA ENTRADA ILEGIBLE DEJA ILEGIBLE LA LISTA, NO LA FILA.** Una entrada que no es un objeto con
+  `rule` string no vacío y `message` string —o con un `threat` que este build no agrupa, o con
+  `file`/`line` del tipo equivocado— hace que la dimensión no dibuje filas ni grupos y no afirme nada:
+  las filas restantes serían un subconjunto presentado como el del payload, y la que falta se ve
+  exactamente igual que un finding que el productor nunca reportó. Los totales de arriba NO cambian.
+- **LOS OTROS DOS SILENCIOS, DISTINTOS.** `findingCount > 0` sin página (o con la dimensión ausente de
+  `findingsByDimension`) se dice como "la lista no viene en este payload", con el conteo que la
+  dimensión informó: una lista vacía debajo de "encontró 3" se lee como tres findings que nadie
+  consideró dignos de listar. `findingCount === 0` no dibuja nada —ni lista, ni título vacío, ni
+  wrapper— porque un cero medido ya lo dice la oración de la caja. `health` no se lee en ninguna parte:
+  el payload del job ni siquiera lo lleva.
+- **EL ORDEN: dos reglas a la vez.** El wire llega plano, ordenado por threat, después rule, después
+  file. Acá se agrupa por `threat` descendente recorriendo `THREAT_ORDER` —la ÚNICA declaración de ese
+  orden, movida a `ingest.ts` para que la franja, las cajas y la lista no puedan divergir— y ADENTRO
+  de cada grupo se preserva el orden de llegada. No se re-ordena y no se re-rankea: ese orden es
+  decisión del productor, y un cliente que lo cambiara impondría un ranking que nadie publicó.
+- **LA PALETA ES LA QUE YA EXISTE.** Los títulos de grupo llevan `data-threat` y `.lint-tier`, porque
+  los findings están en el eje `threat` —a diferencia del panel de corpus, que está en severidad—. El
+  hook va en el TÍTULO del grupo y no en la fila: un finding no es su threat, y pintar la fila entera
+  haría que el color dijera algo que la fila no afirma. La paleta de severidad del corpus no se toca.
+- **LO QUE DELIBERADAMENTE NO SE DIBUJA: `severity` por fila.** Cada entrada lo trae, y esta caja habla
+  `threat`; una fila con los dos ejes le pediría al lector comparar dos mediciones que nadie comparó.
+  El campo no se dibuja, no se valida y no es hook: si alguien quiere severidad por fila, eso necesita
+  su PROPIO panel —como el del corpus, y por las mismas razones—, no una bandera en éste.
+- **LA COPIA QUE DEJÓ DE SER CIERTA.** `lintPerRuleDetail` decía "El detalle por regla no se expone
+  por trabajo; aquí solo se informan los totales anteriores." Ahora dice dónde está la lista, que el
+  productor la topa en 200 por dimensión y declara lo que omitió, y que una entrada no lleva más
+  ubicación que `file` y `line`. Cuatro claves nuevas acompañan: truncación (mostrado-de-total),
+  lista-que-no-viene, lista-ilegible y desajuste con los dos números.
+- **MORFOLOGÍA DEL SINGULAR (decisión del owner).** Un conteo que puede valer 1 lleva las DOS formas
+  —`1 finding` / `N findings` y `1 chunk` / `N chunks`, y lo mismo para `requests`—, y las elige el
+  MÓDULO de textos (`findingCountWord`, `chunkCountWord`, `requestCountWord`), no el call site: así
+  ninguna plantilla puede quedarse en plural y ningún call site puede elegir la forma equivocada.
+  Copia solo-plural es un bug en el primer número que lee una persona. `chunks` y `requests` siguen en
+  inglés, confirmado por el owner.
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -352,6 +415,7 @@ corpus que se linta es el del link, no el de una elección local que el usuario 
 - F8 — Nombres de las cajas por su productor (S12): `dimensionBoxTitle(name)` y `wikiIngestScope` en `web/src/lib/ingest-texts.ts`, la oración de alcance adentro de la caja del wiki y el título de cada caja en `web/src/components/IngestJobView.tsx`, más los dos tests que fijan que la caja del wiki nunca se titule `wiki` y que la oración aparece una sola vez y solo ahí. Sin cambio de lógica, de números ni de `data-testid`. Route: worker. Commit `66c3a22`.
 - F9 — Proxy del lint de corpus en `server/src/api/lint-routes.ts` y `IngestClient.lintCorpus`: el wrapper `{ranAt, summary}` con el resumen verbatim (`health` ignorado a sabiendas), el mapeo de rechazos copiado de la convención de ingest y la regla de NO caché, con el test de dos corridas y cuerpos distintos. Route: worker. Commit `6cc03f1`.
 - F10 — El panel del lint de corpus (S6 en lo que sigue vigente) en `web/src/components/corpus-lint-panel.tsx`, con la copia en `ingest-texts.ts`, la paleta por severidad en `styles.css` y el cliente de `POST /lint/corpus` en `api.ts`: trigger explícito, `ranAt` absoluto y edad recalculada, reemplazo en vez de acumulación, agrupación y topes 10/3 enunciados solo cuando muerden, `data-severity` en vez de `data-threat`, ausente≠vacío≠cero y `health` nunca dibujado. Incluye el arreglo de sesión (E): `useIngest` expone su cliente y el panel lo exige. Route: worker. Commit `6cc65b8`.
+- F11 — La lista de findings por dimensión: tipos `JobLintFinding`, `DimensionFindingsPage` y `findingsByDimension` en `web/src/lib/ingest.ts`, la sección real en `web/src/components/dimension-findings.tsx` y su montaje en cada caja de `IngestJobView.tsx`, más la paleta en `styles.css`, la copia en `ingest-texts.ts` y los tests. Agrupación por `threat` con `THREAT_ORDER` y orden del productor preservado adentro, ubicación compuesta de `file`+`line`, línea de truncación declarada, la invariante `findings.length + omittedCount === findingCount` que se niega a dibujar y nombra los dos números, la entrada ilegible que deja ilegible la lista, la lista que no viene en el payload, la frase de `lintPerRuleDetail` reemplazada y el singular de todo conteo que pueda valer 1. Route: worker. Commit `ab03141`.
 
 ## Open risks
 
@@ -516,3 +580,42 @@ verificador pidió y que esta entrega suma: un `x-stack-id` en blanco y uno con 
 parámetro `stackId` al upstream (ni vacío), un conteo no finito / string / `null` se dice `sin dato`
 con `data-severity-unreported` y sin tono, una entrada con `rule` en blanco deja la lista ilegible, y
 `container.innerHTML` no contiene `health` ni ningún valor suyo.
+
+L8 (entrega de la lista de findings por dimensión; **base `a190040`**, entrega `ab03141`). (a) EL WIRE
+LLEGÓ Y LA COSTURA SE LLENÓ. El productor publica `lint.findingsByDimension[name]` con
+`{ findings, truncated, omittedCount }` —las tres requeridas— y cada entrada
+`{ rule, severity, threat, message, file?, line? }`; referencia `llm-wiki-compiler`, `main` en
+`426dffd5`, árbol que NO está en este repo y por eso no es verificable desde acá (misma cita declarada
+que `blocking-eligibility.ts:40`). El detalle completo queda en A7. (b) LAS TRES COSAS QUE NO SE
+NEGOCIAN, y cómo quedaron OBSERVADAS, no prometidas: la línea de truncación es DECLARADA y dice
+mostrado-de-total en palabras y dígitos (`El productor declara esta lista incompleta: mostrando 2 de
+200 findings.`), y se dibuja con `truncated` **o** con `omittedCount > 0`; la invariante
+`findings.length + omittedCount === findingCount` se chequea en el cliente y en desajuste NO dibuja
+filas ni grupos y nombra los dos números (`...suman 2, mientras que la dimensión informa 5.`); y la
+frase falsa —"El detalle por regla no se expone por trabajo; aquí solo se informan los totales
+anteriores."— ya NO está: un test la afirma con sus propios bytes, tomada de `document.body`, y
+compara contra `ingestText("lintPerRuleDetail")`, que ahora dice dónde está la lista, el tope de 200
+por dimensión con su declaración de omitidos, y que una entrada no lleva más ubicación que `file` y
+`line`. (c) DECISIÓN DEL OWNER, tres puntos, todos implementados: el SINGULAR es obligatorio —`1
+finding` / `N findings` y `1 chunk` / `N chunks` (y `1 request`), elegido adentro del módulo de textos
+y fijado con `toBe`, así que una plantilla solo-plural falla; `chunks` y `requests` siguen en inglés,
+confirmado; y `severity` NO se dibuja por fila porque la caja habla `threat`, con la regla de
+seguimiento escrita en A7: severidad por fila necesita su propio panel, como el del corpus, no una
+bandera en éste. (d) EVIDENCIA RED/GREEN. RED observado antes de implementar, en
+`web/src/components/dimension-findings.test.tsx`: 31 de 33 casos en rojo (`31 failed | 2 passed`) con
+el componente todavía inerte —fallaban los grupos, la truncación, el desajuste, las diez formas de
+entrada ilegible, la lista ausente, la ubicación y el singular (`expected 'Se ejecutó y encontró 1
+findings.' to be 'Se ejecutó y encontró 1 finding.'`)—; después de implementar, 33/33 verdes. (e) DOS
+REGLAS QUE SE MOVIERON Y POR QUÉ. `THREAT_ORDER` pasó de `IngestJobView.tsx` a `ingest.ts`, junto al
+tipo `Threat` que ordena, porque ahora lo recorren la franja, las cajas y la lista: dos copias de un
+orden son dos órdenes el día que alguien edita una. Y la costura inerte de A3 se reemplazó por el
+test de MONTAJE (la sección vive dentro de la caja que la posee, con el conteo y la página), porque
+las reglas de lectura se prueban contra el componente en su propio archivo. (f) UNA ASERCIÓN FUERA DE
+LAS SUPERFICIES DE LA UNIDAD, declarada: `web/src/components/corpus-lint-panel.test.tsx` fijaba el bug
+del plural con `expect(ingestText("lintReported")(1)).toContain("1 findings")`, que la regla del owner
+vuelve falso; se cambió a `toBe("El lint se ejecutó e informó 1 finding.")` —una línea, la única
+edición fuera de las superficies autorizadas de esta entrega— y queda acá para que el revisor la vea
+y, si prefiere, la revierta con su propio criterio. (g) GATES observados en `ab03141`:
+`cd web && npx tsc --noEmit && npx vitest run && npm run build` → tsc limpio, 566 tests en 26 archivos
+verdes, build de producción OK; `cd server && npm test` → 567 tests, 0 fail. Ningún archivo del server
+se tocó.
