@@ -73,7 +73,7 @@ const TWO_DIMENSIONS = job({
 });
 
 function rows() {
-  return screen.queryAllByTestId("dimension-row");
+  return screen.queryAllByTestId("dimension-card");
 }
 
 describe("IngestJobView: the payload's dimensions (S2)", () => {
@@ -128,7 +128,7 @@ describe("IngestJobView: the payload's dimensions (S2)", () => {
     const rendered = rows();
     expect(rendered).toHaveLength(1);
     expect(rendered[0]?.textContent).toContain("wiki");
-    expect(screen.queryByTestId("dimension-summary")).toBeNull();
+    expect(screen.queryByTestId("dimension-outcome")).toBeNull();
   });
 
   it("keeps the row and drops only an unusable summary", () => {
@@ -144,7 +144,7 @@ describe("IngestJobView: the payload's dimensions (S2)", () => {
     expect(rendered).toHaveLength(1);
     expect(rendered[0]?.textContent).toContain("kg");
     expect(rendered[0]?.textContent).not.toContain("42");
-    expect(screen.queryByTestId("dimension-summary")).toBeNull();
+    expect(screen.queryByTestId("dimension-outcome")).toBeNull();
   });
 });
 
@@ -199,7 +199,11 @@ describe("IngestJobView: the fixed pair and the dimensions are one union (S1, S2
     expect(screen.getByTestId("dimension-compile")).toBeDefined();
     expect(screen.getByRole("region", { name: "Ingest" })).toBeDefined();
     expect(screen.getByRole("region", { name: "Compile" })).toBeDefined();
-    expect(container.querySelectorAll(".job__dimensions > .dimension")).toHaveLength(4);
+    // The phase blocks are the two fixed columns and nothing else: the payload's dimensions
+    // render in their own labelled block BESIDE them, never among them.
+    expect(container.querySelectorAll(".job__dimensions > .dimension")).toHaveLength(2);
+    const layer = screen.getByRole("region", { name: "Compiler dimensions" });
+    expect(layer.querySelectorAll('[data-testid="dimension-card"]')).toHaveLength(2);
     // Both stage rows are rendered: they belong to the fixed columns, which always render.
     expect(screen.getAllByTestId("stage")).toHaveLength(2);
   });
@@ -207,19 +211,29 @@ describe("IngestJobView: the fixed pair and the dimensions are one union (S1, S2
   it("renders all four rows of the requester's job, the running compile among them", () => {
     const { container } = render(<IngestJobView job={USER_PAYLOAD} />);
 
-    const sections = [
-      ...container.querySelectorAll<HTMLElement>(".job__dimensions > .dimension"),
+    const blocks = [
+      ...container.querySelectorAll<HTMLElement>(
+        '.job__dimensions > [aria-label="Ingest"], .job__dimensions > [aria-label="Compile"], .job__dimensions > [aria-label="Compiler dimensions"]',
+      ),
     ];
-    // Four rows, together. The old rule produced two of them, and the two it dropped
-    // were the only ones that said what the job was doing.
-    expect(sections).toHaveLength(4);
+    // The query below finds three TOP-LEVEL blocks, and the four things the requester gets are
+    // those three rendered together: 2 phase blocks + 1 dimensions layer holding 2 cards = 4
+    // things on screen, in three blocks, because the cards live inside their own layer. The old
+    // rule rendered two of the four, and the two it dropped were the only ones that said what
+    // the job was doing.
+    expect(blocks).toHaveLength(3);
 
     // The fixed pair first, in its own order…
-    expect(sections[0]?.getAttribute("aria-label")).toBe("Ingest");
-    expect(sections[1]?.getAttribute("aria-label")).toBe("Compile");
-    // …then the payload's breakdown rows, after them, in the producer's order.
-    expect(sections[2]?.getAttribute("data-dimension")).toBe("wiki");
-    expect(sections[3]?.getAttribute("data-dimension")).toBe("kg");
+    expect(blocks[0]?.getAttribute("aria-label")).toBe("Ingest");
+    expect(blocks[1]?.getAttribute("aria-label")).toBe("Compile");
+    // …then the payload's dimensions, in their own block and in the producer's order.
+    expect(blocks[2]?.getAttribute("aria-label")).toBe("Compiler dimensions");
+    const cards = [
+      ...(blocks[2]?.querySelectorAll<HTMLElement>('[data-testid="dimension-card"]') ?? []),
+    ];
+    expect(cards).toHaveLength(2);
+    expect(cards[0]?.getAttribute("data-dimension")).toBe("wiki");
+    expect(cards[1]?.getAttribute("data-dimension")).toBe("kg");
 
     // The row that says what is happening RIGHT NOW.
     const compile = screen.getByTestId("dimension-compile");
@@ -302,7 +316,7 @@ describe("IngestJobView: the fallback is exactly today's render (S3)", () => {
     expect(container.querySelectorAll(".job__dimensions > .dimension")).toHaveLength(2);
     expect(screen.getAllByTestId("stage")).toHaveLength(2);
     expect(screen.getByText("No attempts yet.")).toBeDefined();
-    expect(screen.queryAllByTestId("dimension-row")).toHaveLength(0);
+    expect(screen.queryAllByTestId("dimension-card")).toHaveLength(0);
   });
 });
 

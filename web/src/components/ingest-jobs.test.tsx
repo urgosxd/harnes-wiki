@@ -253,7 +253,17 @@ describe("IngestJobView: progress is never invented", () => {
 
     const compile = screen.getByTestId("dimension-compile");
     expect(compile.textContent).toContain("final");
-    expect(compile.textContent).not.toMatch(/embeddings/i);
+    // Fase 3 puts a stage stepper beside the stage row, and that stepper lists every stage of
+    // the pipeline in its canonical order - so the compile BLOCK necessarily carries the word
+    // "embeddings". The rule is about where the run IS, so it is asserted on the stage row.
+    const stageValue = compile.querySelector('[data-testid="stage"]');
+    expect(stageValue?.textContent).toBe("final");
+    expect(stageValue?.textContent).not.toMatch(/embeddings/i);
+    // And the stepper marks no current stage on a settled compile: marking the residue as
+    // current is the same "still embedding" claim under another name.
+    expect(
+      screen.getAllByTestId("stage-stepper")[1]?.querySelectorAll('[data-current="true"]'),
+    ).toHaveLength(0);
   });
 
   it("keeps the stage on a failed compile, because where it died matters", () => {
