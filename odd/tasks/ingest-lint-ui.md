@@ -357,10 +357,23 @@ saber por qué están así.
   cuando el payload no nombre un `file`. Nunca se imprime `undefined` y nunca se imprime un
   placeholder por un archivo que el payload no nombró.
 - **EL TOPE ES DEL PRODUCTOR: 200 por dimensión.** Él calcula `truncated` y `omittedCount`. El cliente
-  NO corta nada y no cuenta nada por su cuenta: declara lo que el payload declaró. La línea aparece
-  con `truncated === true` **o** `omittedCount > 0` —cualquiera de los dos alcanza, porque los dos
-  significan que lo que está en pantalla no es la lista completa— y dice mostrado-de-total en
-  palabras y en dígitos.
+  NO corta nada y no cuenta nada por su cuenta: declara lo que el payload declaró. La línea de
+  truncación se dibuja **solo con `omittedCount > 0`** y dice mostrado-de-total en palabras y en
+  dígitos, con el TOTAL contado (`findings.length + omittedCount`), nunca la constante del tope: por
+  eso los dos pines que la fijan usan totales que NO son 200 (`3 de 40` y `200 de 250`), porque un
+  fixture de `2 de 200` deja total y tope con el mismo valor y no distingue una cosa de la otra.
+- **LA CONTRADICCIÓN DE COMPLETITUD ES UN PAGO ILEGIBLE, EN LAS DOS DIRECCIONES (enmienda del cierre).**
+  `truncated` y `omittedCount` son dos enunciados sobre UN solo hecho, y la definición del propio
+  productor hace `truncated === (omittedCount > 0)`. Una página donde no coinciden es internamente
+  **inconsistente**, y la doctrina para un payload inconsistente es declararlo, nunca dibujarlo. Por
+  eso `truncated: true` con `omittedCount: 0` —que dibujaba `El productor declara esta lista
+  incompleta: mostrando 3 de 3 findings.`, una oración que se contradice y enseña a saltear la línea
+  que importa— **y** la dirección inversa, `truncated: false` con `omittedCount > 0`, caen las dos en
+  el MISMO camino: la oración de lista ilegible que ya existía, cero filas, cero grupos, y los
+  totales de arriba sin tocar. No hay dos lecturas ni una elegida por campo: elegir uno sería
+  inventar una política que el productor no publicó, así que hay UNA sola política aplicada a los dos
+  lados. Consecuencia que se sigue de eso: **`mostrando N de N` es inalcanzable**, porque una página
+  dibujada siempre tiene `omittedCount > 0` y por lo tanto `shown < total`.
 - **LA INVARIANTE ES DEL CLIENTE:** `findings.length + omittedCount === byDimension[dim].findingCount`,
   y `byDimension[dim].findingCount` es el total autoritativo. Si no cierra, **no se dibuja ninguna
   fila** y se nombran los DOS números: una lista equivocada es peor que un hueco declarado, porque una
@@ -619,3 +632,45 @@ y, si prefiere, la revierta con su propio criterio. (g) GATES observados en `ab0
 `cd web && npx tsc --noEmit && npx vitest run && npm run build` → tsc limpio, 566 tests en 26 archivos
 verdes, build de producción OK; `cd server && npm test` → 567 tests, 0 fail. Ningún archivo del server
 se tocó.
+
+L9 (cierre de los dos hallazgos del verificador independiente; **base `8641a73`**, entrega la de este
+commit). (a) LA ORACIÓN SE CONTRADECÍA. Una página con `truncated: true` y `omittedCount: 0` dibujaba
+`El productor declara esta lista incompleta: mostrando 3 de 3 findings.` —un aviso de truncación sobre
+una lista que nadie truncó, exactamente lo que la regla del corpus prohíbe para `mostrando N de N`,
+porque enseña a saltear la línea que importa—. La definición del propio productor hace
+`truncated === (omittedCount > 0)`, así que ese payload es internamente INCONSISTENTE, y la doctrina
+para un payload inconsistente es declararlo, nunca dibujarlo: la línea de truncación se dibuja **solo
+con `omittedCount > 0`**, y una página donde los dos campos no coinciden cae en el camino
+`unreadable` que ya existía (su oración, cero filas, cero grupos, totales de arriba intactos). **Una
+sola política, las dos direcciones**: `truncated: true` con `omittedCount: 0` y `truncated: false` con
+`omittedCount > 0` reciben la misma respuesta, porque elegir un campo sobre el otro sería inventar una
+política que el productor no publicó. A7 queda enmendado en su lugar y la consecuencia se sigue de
+ahí: `mostrando N de N` es inalcanzable, porque toda página dibujada tiene `omittedCount > 0` y por lo
+tanto `shown < total`. El comentario de `dimensionFindingsTruncated` en `ingest-texts.ts` decía la
+política vieja ("`truncated` OR omissions") y se corrigió también: el texto de la clave NO cambió.
+(b) EL TEST QUE NO DISCRIMINABA. `dimension-findings.test.tsx` fijaba `findingCount: 200` con
+`omittedCount: 198` → `2 de 200`, y el tope constante también es 200: una implementación que imprimiera
+el tope en vez del total contado pasaba igual. Reemplazado por dos conteos que difieren de 200 en las
+dos ranuras, con `toBe` sobre la oración compuesta, nunca `toContain`:
+`expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(ingestText("dimensionFindingsTruncated")(3, 40));`
+—40 hallazgos, 3 mostrados, 37 omitidos— y
+`expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(ingestText("dimensionFindingsTruncated")(200, 250));`
+—200 mostrados de 250—. DISCRIMINACIÓN MEDIDA, no argumentada: con `total: 200` en lugar de
+`total: listed` las dos fallan (`expected 'El productor declara esta lista incom…' to be 'El productor
+declara esta lista incom…'`), y el fixture viejo de `2 de 200` habría pasado. (c) LOS DEMÁS SONDEOS
+DEL VERIFICADOR, todos agregados: `findingCount: 5` con 2 filas y `omittedCount: 2` → cero filas, cero
+grupos y la oración de desajuste con los dos números (`4` y `5`); `findingCount: 0` con una página NO
+vacía → `container.innerHTML === ""`; `omittedCount: -1` → ilegible; dos entradas con `severity` que
+ni siquiera tiene forma de severidad (`{not: "a severity"}`, `4242`) → siguen siendo 2 filas, porque el
+campo no se lee; y una página mixta (`zeta`/`alpha` HIGH, `mike`/`bravo` MEDIUM, `lima` LOW) → grupos
+HIGH, MEDIUM, LOW y filas en el orden de llegada, sin cambios. (d) DOS FIXTURES TUVIERON QUE MOVERSE
+CON LA POLÍTICA, y no es debilitar nada: el caso que declaraba omisiones sin `truncated` ahora espera
+ILEGIBLE (hallazgo (a) del verificador), y el que sumaba omisiones para cerrar en 5 pasó a
+`truncated: true`, que es la única forma consistente de esa página. Ninguna aserción previa quedó más
+laxa: la de `2 de 200` se reemplazó por dos más estrictas. (e) RED/GREEN observados: antes del cambio,
+`npx vitest run src/components/dimension-findings.test.tsx` → `2 failed | 36 passed`, las dos
+direcciones de la contradicción dibujando filas (`expected [ <li …(4)>…(2)</li>, …(2) ] to have a
+length of +0 but got 3` y `… but got 1`); después, 38/38 verdes. (f) GATES observados en este commit:
+`cd web && npx tsc --noEmit && npx vitest run && npm run build` → tsc limpio, **571 tests** en 26
+archivos verdes, build de producción OK; `cd server && npm test` → **567 tests, 0 fail**. Ningún
+archivo del server se tocó.

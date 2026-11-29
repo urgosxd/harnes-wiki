@@ -433,12 +433,18 @@ export const INGEST_TEXTS = {
       they repeat the declaration, and they name the numbers that made a reader ask.
     */
     /**
-     * The truncation line, drawn when the page is `truncated` OR declares omissions.
+     * The truncation line, drawn when the page DECLARES omissions (`omittedCount > 0`).
      *
      * Both numbers are here in digits and the sentence is prose, so the reader gets the fact twice
      * over: `mostrando 2 de 200 findings` is not a summary of the list, it is the list declaring
      * that it is not the whole one. The counted noun uses the shape `total` calls for, so a page of
      * one never reads `de 1 findings`.
+     *
+     * `omittedCount` is the only trigger because `truncated` says the same thing: the producer's
+     * definition makes `truncated === (omittedCount > 0)`, so a page where they disagree is
+     * inconsistent and its section declares it unreadable instead of drawing this line. That is why
+     * `mostrando 3 de 3` cannot reach a reader: a notice about a list nobody truncated teaches a
+     * reader to skip the line that matters.
      */
     dimensionFindingsTruncated: (shown: number, total: number) =>
       `El productor declara esta lista incompleta: mostrando ${shown} de ${findingCountWord(total)}.`,

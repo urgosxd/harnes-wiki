@@ -45,11 +45,20 @@
  *    LIST unreadable: the remaining rows would be a subset presented as the payload's, and the
  *    missing one looks exactly like a finding the producer never reported. Nothing is claimed and
  *    the totals above the list are untouched.
- * 3. **An empty list for a dimension that reported findings.** `findingCount > 0` with no page (or
- *    no entry for this dimension) says the list is NOT IN THIS PAYLOAD. An empty list under "it
- *    found 3" reads as "three findings, none worth listing".
+ * 3. **A page that contradicts itself about its own completeness.** `truncated` and `omittedCount`
+ *    are two statements about ONE fact, and the producer's own definition makes
+ *    `truncated === (omittedCount > 0)`. When the two disagree — `truncated: true` with nothing
+ *    omitted, or omissions with `truncated: false` — the page is internally inconsistent, so it is
+ *    declared and never drawn. Drawing it would print `mostrando 3 de 3`: a truncation notice over
+ *    a list nobody truncated, which trains a reader to skip the line that matters. ONE policy, both
+ *    directions, and the same `unreadable` sentence every other unreadable page gets. The totals
+ *    above the list are untouched.
  * 4. **Anything at all for a dimension that found nothing.** `findingCount === 0` is a measurement
  *    of zero: no list, no empty heading, no wrapper waiting for content.
+ *
+ * And a dimension that reported findings while the payload ships no page says exactly that — see
+ * `not-in-payload` — because an empty list under "it found 3" reads as "three findings, none worth
+ * listing".
  *
  * `health` is not a field of anything here, and nothing on this surface reads it.
  */
@@ -101,7 +110,7 @@ type FindingsReading =
       readonly findings: readonly ListedFinding[];
       readonly shown: number;
       readonly total: number;
-      /** Whether the payload declared this page incomplete, by EITHER of its two fields. */
+      /** Whether the payload declared this page incomplete, which it does by omitting entries. */
       readonly declaresGap: boolean;
     };
 
@@ -172,9 +181,9 @@ export function DimensionFindings({
       {/*
         THE DECLARATION COMES FIRST, before the rows it qualifies. A reader who meets the list
         first and the "incomplete" line after has already counted it as the whole one; declared
-        first, the sentence frames every row below it. Either field alone triggers it - a page the
-        producer called truncated and one it merely admits omitting two entries are the same fact
-        for a reader.
+        first, the sentence frames every row below it. It reads `omittedCount`, which is the ONLY
+        field that can produce it: a page the producer called truncated while omitting nothing is
+        inconsistent and never reaches this branch, so this line can never say `mostrando 3 de 3`.
       */}
       {reading.declaresGap && (
         <p className="dimension__hint lint-findings__truncation" data-testid={testId("truncation")}>
@@ -306,9 +315,9 @@ function readFindings(findingCount: number, raw: unknown): FindingsReading {
     findings: page.findings,
     shown: page.findings.length,
     total: listed,
-    // Two fields, one fact: the producer calls the page truncated, or it admits leaving entries
-    // out. Either one means what is on screen is not the whole list, and both are declared.
-    declaresGap: page.truncated || page.omittedCount > 0,
+    // The line is drawn for the ONE fact the two fields both describe: entries were left out. A
+    // page that declares no omissions is a whole page and says nothing about truncation.
+    declaresGap: page.omittedCount > 0,
   };
 }
 
@@ -316,13 +325,21 @@ function readFindings(findingCount: number, raw: unknown): FindingsReading {
  * A page this build could read, or `undefined` for one it could not.
  *
  * Every check is POSITIVE, the way `readJobLint` and `readDimensionLint` are: a readable page has an
- * array of findings, a boolean `truncated` and a finite non-negative `omittedCount`, and every entry
- * has what the section needs to draw it. Anything else is a page this build cannot read - which is
- * NOT an empty page, and is never drawn as one.
+ * array of findings, a boolean `truncated`, a finite non-negative `omittedCount`, and the two
+ * completeness fields AGREE with each other, and every entry has what the section needs to draw it.
+ * Anything else is a page this build cannot read - which is NOT an empty page, and is never drawn
+ * as one.
  *
  * `omittedCount` is checked even when `truncated` is false: it is the number that makes the total
  * computable, so a page that hides it cannot be reconciled against the dimension's count and is
  * therefore unreadable rather than trusted.
+ *
+ * THE TWO FIELDS ARE ONE FACT, and the producer's own definition is
+ * `truncated === (omittedCount > 0)`. A page that disagrees with itself is not a page this build
+ * may interpret: choosing one field over the other would be inventing a policy the producer never
+ * published, and the reading it would draw - `mostrando 3 de 3` - contradicts itself on screen.
+ * So EITHER direction is `unreadable`, declared and never drawn, and the totals above the list are
+ * left exactly as the box drew them.
  */
 function readPage(raw: unknown): ReadablePage | undefined {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
@@ -337,6 +354,8 @@ function readPage(raw: unknown): ReadablePage | undefined {
   if (typeof omittedCount !== "number" || !Number.isFinite(omittedCount) || omittedCount < 0) {
     return undefined;
   }
+  // ONE policy for both directions of the contradiction: declare, never draw.
+  if (truncated !== omittedCount > 0) return undefined;
 
   const findings: ListedFinding[] = [];
   for (const entry of rawFindings) {

@@ -151,39 +151,131 @@ describe("DimensionFindings: the producer's order survives being grouped", () =>
     // wear `data-threat` and cannot be painted by the tier palette.
     expect(rows(drawn())[0]?.hasAttribute("data-threat")).toBe(false);
   });
-});
 
-describe("DimensionFindings: a capped page declares itself", () => {
-  it("states shown-of-total in words and digits for a capped page", () => {
-    /*
-      198 of the dimension's 200 findings were cut by the producer. A list of two rows drawn
-      silently would read as "the dimension found two things" — the exact lie this line prevents.
-    */
+  it("keeps the group order and the arrival order on a mixed page", () => {
+    // One mixed page, drawn unchanged: HIGH before MEDIUM before LOW, and inside each group the
+    // producer's arrival order — `zeta` before `alpha` even though a sort would invert them.
     render(
       <DimensionFindings
         dimension="wiki"
-        findingCount={200}
+        findingCount={5}
         page={page({
-          findings: [finding({ rule: "first" }), finding({ rule: "second" })],
-          truncated: true,
-          omittedCount: 198,
+          findings: [
+            finding({ rule: "zeta", threat: "HIGH" }),
+            finding({ rule: "alpha", threat: "HIGH" }),
+            finding({ rule: "mike", threat: "MEDIUM" }),
+            finding({ rule: "bravo", threat: "MEDIUM" }),
+            finding({ rule: "lima", threat: "LOW" }),
+          ],
         })}
       />,
     );
 
-    const line = screen.getByTestId(`${ID}-truncation`);
-    // The sentence is the module's, and it states BOTH numbers. Asserted exactly, so a reworded
-    // module moves the expectation with it while a lost number fails here.
-    expect(line.textContent).toBe(ingestText("dimensionFindingsTruncated")(2, 200));
-    // Words AND digits: the count words are spelled out around the two numerals.
-    expect(line.textContent).toContain("2 de 200 findings");
+    const root = drawn();
+    expect(headings(root).map((heading) => heading.getAttribute("data-threat"))).toEqual([
+      "HIGH",
+      "MEDIUM",
+      "LOW",
+    ]);
+    expect(rows(root).map((row) => row.getAttribute("data-rule"))).toEqual([
+      "zeta",
+      "alpha",
+      "mike",
+      "bravo",
+      "lima",
+    ]);
+  });
+});
+
+describe("DimensionFindings: a capped page declares itself", () => {
+  it("counts the dimension's total, never the producer's cap constant", () => {
+    /*
+      THE CAP AND THE TOTAL ARE DIFFERENT NUMBERS, SO THE FIXTURE MUST NOT BE ABLE TO CONFUSE THEM.
+      A page of two entries on a 200-finding dimension pins `2 de 200` — and the producer's cap
+      constant is ALSO 200, so an implementation that printed the cap instead of the counted total
+      passes that fixture unchanged. Here the total (40) differs from the cap in both numerals, so
+      only the counted total can produce the expected sentence.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={40}
+        page={page({
+          findings: [
+            finding({ rule: "first" }),
+            finding({ rule: "second" }),
+            finding({ rule: "third" }),
+          ],
+          truncated: true,
+          omittedCount: 37,
+        })}
+      />,
+    );
+
+    // `toBe` on the composed sentence, not a substring: the whole line is pinned.
+    expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(
+      ingestText("dimensionFindingsTruncated")(3, 40),
+    );
     // And the rows themselves are still drawn: declared, not withheld.
-    expect(rows(drawn())).toHaveLength(2);
+    expect(rows(drawn())).toHaveLength(3);
   });
 
-  it("declares omissions the producer reports without the truncated flag", () => {
-    // Two facts, and NEITHER alone is the complete signal: the producer omitted two entries and
-    // did not call the list truncated. What reached the screen is two of three, and it says so.
+  it("states 200 of 250 for a page that hit the cap on a larger dimension", () => {
+    /*
+      The OTHER end of the same discrimination: here the SHOWN count is the cap (200) and the total
+      (250) is not, so a hardcoded 200 in the total slot fails while the counted total passes.
+    */
+    const findings = Array.from({ length: 200 }, (_, index) =>
+      finding({ rule: `rule-${index}` }),
+    );
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={250}
+        page={page({ findings, truncated: true, omittedCount: 50 })}
+      />,
+    );
+
+    expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(
+      ingestText("dimensionFindingsTruncated")(200, 250),
+    );
+  });
+
+  it("refuses a page the producer calls truncated while omitting nothing", () => {
+    /*
+      DIRECTION ONE OF THE CONTRADICTION. `truncated` and `omittedCount` are two statements about
+      ONE fact, and the producer's own definition makes `truncated === (omittedCount > 0)`. A page
+      that calls itself truncated and omits nothing is therefore internally inconsistent, and the
+      sentence it would produce — `mostrando 3 de 3` — contradicts itself and teaches a reader to
+      skip the very line that matters. Doctrine for an inconsistent payload: DECLARE it, never draw
+      it.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={3}
+        page={page({
+          findings: [finding({ rule: "a" }), finding({ rule: "b" }), finding({ rule: "c" })],
+          truncated: true,
+          omittedCount: 0,
+        })}
+      />,
+    );
+
+    expect(anyRows()).toHaveLength(0);
+    expect(anyGroups()).toHaveLength(0);
+    expect(screen.getByTestId(`${ID}-unreadable`).textContent).toBe(
+      ingestText("dimensionFindingsUnreadable"),
+    );
+    expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
+    // The self-contradicting line is nowhere on the page, in either numeral.
+    expect(document.body.textContent ?? "").not.toMatch(/mostrando \d+ de \d+/);
+  });
+
+  it("refuses a page that omits entries without calling itself truncated", () => {
+    // DIRECTION TWO, and the SAME policy: `omittedCount: 2` with `truncated: false` contradicts
+    // itself exactly as much as the first direction, so it gets the same answer instead of a
+    // second reading of the same pair of fields.
     render(
       <DimensionFindings
         dimension="wiki"
@@ -192,29 +284,13 @@ describe("DimensionFindings: a capped page declares itself", () => {
       />,
     );
 
-    expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(
-      ingestText("dimensionFindingsTruncated")(1, 3),
+    expect(anyRows()).toHaveLength(0);
+    expect(anyGroups()).toHaveLength(0);
+    expect(screen.getByTestId(`${ID}-unreadable`).textContent).toBe(
+      ingestText("dimensionFindingsUnreadable"),
     );
-  });
-
-  it("declares a truncated page that reports no omissions", () => {
-    // The opposite shape, and it is still a declared cap: `truncated: true` with nothing omitted.
-    // Showing 2 of 2 while the payload calls the list truncated is a claim the reader has to see.
-    render(
-      <DimensionFindings
-        dimension="wiki"
-        findingCount={2}
-        page={page({
-          findings: [finding({ rule: "a" }), finding({ rule: "b" })],
-          truncated: true,
-          omittedCount: 0,
-        })}
-      />,
-    );
-
-    expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(
-      ingestText("dimensionFindingsTruncated")(2, 2),
-    );
+    expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
+    expect(document.body.textContent ?? "").not.toMatch(/mostrando \d+ de \d+/);
   });
 
   it("says nothing about truncation for a whole page", () => {
@@ -262,6 +338,30 @@ describe("DimensionFindings: a list that does not add up is not drawn", () => {
     expect(said.getAttribute("role")).toBe("alert");
   });
 
+  it("names the counted sum when the omissions overshoot the reported count", () => {
+    // Two shown plus two omitted is FOUR, and the dimension reports five: the page accounts for a
+    // different number than the one above it, and the sentence names the sum it counted and the
+    // reported total, so a reader can see which side is short.
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={5}
+        page={page({
+          findings: [finding({ rule: "a" }), finding({ rule: "b" })],
+          truncated: true,
+          omittedCount: 2,
+        })}
+      />,
+    );
+
+    expect(anyRows()).toHaveLength(0);
+    expect(anyGroups()).toHaveLength(0);
+    const said = screen.getByTestId(`${ID}-mismatch`);
+    expect(said.textContent).toBe(ingestText("dimensionFindingsMismatch")(4, 5));
+    expect(said.getAttribute("role")).toBe("alert");
+    expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
+  });
+
   it("counts the omissions as part of the list's own total", () => {
     // Three shown plus two omitted is five, which is what the dimension reported: this one CLOSES,
     // so the rows are drawn and only the truncation line speaks.
@@ -275,6 +375,7 @@ describe("DimensionFindings: a list that does not add up is not drawn", () => {
             finding({ rule: "b" }),
             finding({ rule: "c" }),
           ],
+          truncated: true,
           omittedCount: 2,
         })}
       />,
@@ -335,6 +436,26 @@ describe("DimensionFindings: an unreadable entry makes the whole list unreadable
       expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
     });
   }
+
+  it("declares a page whose omission count cannot be a count", () => {
+    // `-1` is not "a few fewer than nothing": a negative omission makes the page's own total
+    // incomputable, so the page is unreadable rather than trusted - and no `mostrando N de N` is
+    // invented out of it.
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={1}
+        page={{ findings: [finding()], truncated: true, omittedCount: -1 }}
+      />,
+    );
+
+    expect(anyRows()).toHaveLength(0);
+    expect(anyGroups()).toHaveLength(0);
+    expect(screen.getByTestId(`${ID}-unreadable`).textContent).toBe(
+      ingestText("dimensionFindingsUnreadable"),
+    );
+    expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
+  });
 
   it("declares a page whose own flags cannot be read", () => {
     // `omittedCount` is what makes the total computable: a page that hides it cannot be checked
@@ -408,6 +529,13 @@ describe("DimensionFindings: a dimension that reported findings and shipped no l
       <DimensionFindings dimension="wiki" findingCount={0} page={page({ findings: [] })} />,
     );
     expect(emptyPage.container.innerHTML).toBe("");
+
+    // And a page that DOES carry entries is still nothing to draw: a measured zero needs no list,
+    // and drawing one would contradict the count right above it.
+    const nonEmptyPage = render(
+      <DimensionFindings dimension="wiki" findingCount={0} page={page({ findings: [finding()] })} />,
+    );
+    expect(nonEmptyPage.container.innerHTML).toBe("");
   });
 });
 
@@ -503,6 +631,32 @@ describe("DimensionFindings: wire values reach the screen verbatim", () => {
     expect(root.innerHTML).not.toContain("warning");
     expect(root.innerHTML).not.toContain("advertencia");
     expect(root.innerHTML).not.toContain("hallazgo");
+  });
+
+  it("never reads severity, so a nonsense severity cannot spoil the list", () => {
+    /*
+      `severity` is not drawn, not validated and not a hook, so a field nobody reads must not be
+      able to make a list unreadable either: two entries carrying values that are not even
+      severity-shaped are still two rows.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={2}
+        page={{
+          findings: [
+            { rule: "a", message: "m", threat: "HIGH", severity: { not: "a severity" } },
+            { rule: "b", message: "m", threat: "LOW", severity: 4242 },
+          ],
+          truncated: false,
+          omittedCount: 0,
+        }}
+      />,
+    );
+
+    expect(rows(drawn()).map((row) => row.getAttribute("data-rule"))).toEqual(["a", "b"]);
+    expect(anyGroups()).toHaveLength(2);
+    expect(screen.queryByTestId(`${ID}-unreadable`)).toBeNull();
   });
 });
 
