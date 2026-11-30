@@ -560,6 +560,27 @@ inventa uno y no se imprime ningún aviso cuando difieren. Para que un lector no
 la etiqueta de la fila es `Findings de esta corrida` (`runFindingsLabel`) y el bloque lo dice en su
 propia oración de alcance (`lintRunsScope`): ese recuento NO es el total de la dimensión.
 
+S16 — Un finding cuyo `threat` este build no puede ubicar se DECLARA en un grupo propio, y JAMÁS se
+rinde como `LOW`. Pedido del owner, verbatim: "Do not merge distinct unknown tier tokens into one
+bucket. Losing the token is losing information". Los dos casos son DOS hechos distintos:
+
+- `threat` ausente, `null` o en blanco → el grupo plano `sin tier`, heading `sin tier: 2`, testid
+  `lint-dimension-findings-group-untiered`.
+- `threat` presente pero fuera de `HIGH|MEDIUM|LOW` → SU PROPIO grupo con el token, dibujado después
+de `LOW`, heading `sin tier (CRITICAL): 2`, testid `lint-dimension-findings-group-untiered-CRITICAL`,
+  "so an operator can see `CRITICAL` on screen instead of a silent merge". Varios tokens distintos
+  son varios grupos, ordenados "deterministically (token ascending by code unit), with the plain `sin
+tier` group last".
+
+`sin tier` va lowercase, exactamente como está escrito, y el token se reproduce verbatim: es
+vocabulario del wire y no se traduce, no se baja a minúsculas y no se fusiona. Nunca `LOW`, nunca un
+grupo vacío (el grupo plano se dibuja solo con conteo > 0, como los tres tiers). Una entrada
+ESTRUCTURALMENTE malformada —no-objeto, `rule`/`message` no-string, `file`/`line` del tipo equivocado,
+`threat` que no es ni string ni `null`— SIGUE invalidando la lista entera: faltante de tier y
+deformidad son cosas distintas. El wire no trae ningún bucket untiered por dimensión, así que la
+reconciliación del job (`Σ dimensiones + unstamped = findingCount` y las patas por tier) NO se toca y
+no se inventa un cuarto bucket del lado del wire.
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -611,6 +632,14 @@ propia oración de alcance (`lintRunsScope`): ese recuento NO es el total de la 
   string inventado y su hermano `measurementReason` BORRADOS con sus fixtures movidas a la forma real,
   y las contradicciones declaradas `unreadable`. Route: inline (P0 con diagnóstico confirmado).
   Commit: el de esta unidad.
+- F19 — Un tier que este build no puede ubicar se declara, nunca se vuelve `LOW` (S16): `untieredRow`
+  y `untieredTokenRow` en `web/src/lib/ingest-texts.ts`, y en
+  `web/src/components/dimension-findings.tsx` el lector `readTier` (tres respuestas, solo la forma no
+  string invalida la lista) más `bucketsOf` (LOW, luego un grupo por token por code unit, y el grupo
+  plano `sin tier` último, con los vacíos descartados en UN lugar). Tests en
+  `web/src/components/dimension-findings.test.tsx` y el comentario de la paleta sin cuarto tono en
+  `web/src/styles.css`. SIN tocar `ingest.ts`: no hay bucket untiered en el wire, así que la
+  reconciliación del job queda exactamente como estaba. Route: worker. Commit: el de esta unidad.
 
 ## Open risks
 
@@ -1165,3 +1194,47 @@ la regresión que habría atrapado el P0; después, **217 passed (217)**. Suite 
   cosas a la vez, el commit y el entorno; acá el entorno no está sano. **Decisión del owner
   (2026-01-01): se documenta el ledger y se sigue; no se apagan tests.** Distinguir "este commit está
   roto" de "este entorno está roto" es la misma vara que ya se aplica a la copia scratch.
+
+L18 — LA LISTA NO SE PIERDE POR UNA FILA, Y UN TOKEN NO SE PIERDE POR FUSIONARLO (S16, F19; base
+`4577270`, sin commit: la unidad la verifica y la commitea el owner). (a) EL DEFECTO. `readEntry`
+devolvía `undefined` para cualquier `threat` que no fuera HIGH/MEDIUM/LOW, y una sola entrada así
+hacía ILEGIBLE la lista entera: un trabajo real lleva 889 findings en el wiki, así que una fila rara
+tapaba las otras 888. (b) EL ARREGLO, y la enmienda del owner que lo corrigió a mitad de camino: el
+primer corte mandaba todo lo no ubicable a un solo bucket `sin tier`, y el owner lo rechazó —
+"Do not merge distinct unknown tier tokens into one bucket. Losing the token is losing information" —,
+así que ahora hay TRES hechos y TRES respuestas en `readTier`: un tier conocido es un tier; `threat`
+ausente, `null` o en blanco es el grupo plano `sin tier`; y un token presente fuera de
+HIGH|MEDIUM|LOW es SU PROPIO grupo, con el token en el heading (`sin tier (CRITICAL): 2`), dibujado
+después de LOW, tokens ordenados por code unit ascendente (comparación `<`, no `localeCompare`) y el
+grupo plano ÚLTIMO. `bucketsOf` descarta los vacíos en UN solo lugar, así que "un grupo se dibuja solo
+con filas" es una regla y no cinco. `threat` que no es ni string ni `null` (`12`, `["HIGH"]`) SIGUE
+siendo deformidad estructural y sigue invalidando la lista: faltante de tier ≠ deformidad. Nada se
+rinde como `LOW`: ese es el defecto que la unidad entera existe para matar. (c) LOS NOMBRES, verbatim:
+heading plano `sin tier: 1`, heading con token `sin tier (CRITICAL): 1`, testids
+`lint-dimension-findings-group-untiered` y `lint-dimension-findings-group-untiered-CRITICAL` (con sus
+`-heading-` hermanos), y `data-threat-row` de la fila vale el tier, el token o `untiered` — nunca queda
+vacío. Ningún heading de los dos buckets no-tier lleva `data-threat` ni `.lint-tier`: no hay cuarto
+tono, y reusar el azul de LOW sería exactamente la afirmación que el código rechaza (comentado en
+`styles.css`). Dos claves nuevas de plantilla en el módulo de textos (`untieredRow`,
+`untieredTokenRow`), ninguna renombrada ni borrada: 55 claves con valor de función contra 53 en la misma
+medida sobre `4577270`. (d) RED OBSERVADO antes de implementar, con la copia ya agregada para que el
+fallo fuera de conducta y no de compilación: `npx vitest run src/components/dimension-findings.test.tsx`
+→ **11 failed | 43 passed (54)**, y los once fallaban con `Error: the wiki findings toggle was not
+rendered` — la lista declarada ilegible, sin puerta, que es exactamente el defecto. GREEN después:
+**54 passed (54)**. (e) LA ÚNICA EXPECTATIVA QUE SE MOVIÓ, declarada: el caso
+`["an unknown threat", { rule: "broken-citation", message: "m", threat: "CRITICAL" }]` de la tabla
+`MALFORMED` salió de esa tabla —`CRITICAL` ya no invalida nada— y en su lugar entraron dos formas que sí
+son estructurales, `["a numeric threat", { …, threat: 12 }]` y `["an array threat", { …, threat:
+["HIGH"] }]`, más la aserción de que una lista ilegible no inventa ningún bucket `untiered`. Ninguna
+otra aserción previa se tocó. (f) LO QUE NO SE TOCÓ, y por qué: `ingest.ts` queda intacto porque el
+wire NO trae un bucket untiered por dimensión, así que `Σ dimensiones + unstamped = findingCount` y las
+patas por tier siguen exactamente como están; un cuarto bucket del lado del wire sería inventar un
+campo. Tampoco se tocaron `lint-runs.tsx`, el `IngestJobView.tsx` ni la declaración de las 26 reglas
+(`ingest-texts.ts:508`). (g) GATES OBSERVADOS sobre un árbol que es HEAD más SOLO los cinco archivos de
+esta unidad (`git archive HEAD` a un `mktemp -d` con `web/node_modules` enlazado; el worker no stagea
+ni commitea, así que exportar el índice era imposible sin tocar el índice real, y esta copia reproduce
+el árbol del commit): `tsc --noEmit` limpio, **683 tests en 27 archivos, 0 fallos** (base 670; +13 es la
+diferencia de este archivo, 41 → 54), `npm run build` OK. (h) EL ÁRBOL DE TRABAJO NO ESTABA LIMPIO AL
+EMPEZAR, y eso NO es de esta unidad: `web/src/lib/ingest.ts` y `web/src/lib/ingest.test.ts` ya venían
+modificados por otro escritor (la pata de buckets de `lintReconciliation`), quedan intactos y NO forman
+parte de estos cinco archivos; el commit de S16 no los incluye.

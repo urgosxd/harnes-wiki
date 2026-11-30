@@ -361,6 +361,30 @@ export const INGEST_TEXTS = {
      */
     threatRow: (threat: string, count: number) => `${threat}: ${count}`,
     /**
+     * THE FOURTH HEADING: the findings whose `threat` the wire did not give at all.
+     *
+     * `sin tier` is Spanish prose around English wire vocabulary, and it is LOWERCASE exactly as
+     * written: it is the name of a declared bucket, not a threat the payload published. It keeps the
+     * `name: count` shape of `threatRow` above, so a reader compares the four headings as one family.
+     *
+     * IT DOES NOT INFLECT: one row and many rows both say `sin tier`, because the bucket's name is
+     * not a counted noun. That is why this factory takes the count and owns the whole heading - the
+     * call site cannot pick a shape, and no plural-only template can ship `1 sin tiers`.
+     *
+     * NOTHING HERE IS EVER `LOW`: the wire said nothing about this row's tier, and filling that
+     * silence with the mildest known tier would be a claim nobody made.
+     */
+    untieredRow: (count: number) => `sin tier: ${count}`,
+    /**
+     * THE SAME BUCKET WHEN THE WIRE DID NAME A TIER THIS BUILD CANNOT PLACE (`CRITICAL`, say).
+     *
+     * The token is KEPT AND QUOTED, never translated, lowercased or merged into the plain bucket:
+     * merging two unknown tokens would delete one of them, and the token is the only thing the
+     * producer said about that row's tier. It sits in parentheses so the heading still reads as the
+     * family above - `sin tier (CRITICAL): 2` - and the number is the bucket's own count.
+     */
+    untieredTokenRow: (token: string, count: number) => `sin tier (${token}): ${count}`,
+    /**
      * The per-rule note, REPLACED: this sentence used to say the per-rule detail was not exposed
      * per job, and that stopped being true the moment the findings list reached this surface.
      *

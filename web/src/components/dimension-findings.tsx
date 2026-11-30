@@ -47,6 +47,24 @@
  * the threat axis, so they reuse the palette the strip already has; the corpus panel's severity
  * palette is a different axis and is not touched from here.
  *
+ * ## A tier this build cannot place is DECLARED, and it is never LOW
+ *
+ * The wire can send no tier at all, or a token a build does not know (`CRITICAL`, from a newer
+ * producer). Neither is a malformed entry, and neither may be softened into `LOW` - the wire never
+ * said LOW - nor may either void the list: a real job carries 889 findings in the wiki, and one odd
+ * row used to hide every one of them. So each such row lands in a bucket that is DRAWN and COUNTED,
+ * after LOW:
+ *
+ *   1. one bucket PER UNKNOWN TOKEN, carrying the token verbatim (`sin tier (CRITICAL): 2`), ordered
+ *      ascending by code unit. Merging two tokens into one bucket would delete one of them, and the
+ *      token is the only thing the producer said about that row's tier;
+ *   2. LAST, the plain `sin tier` bucket, for a `threat` that is absent, `null` or blank - the wire
+ *      saying nothing, which is the least specific statement of the two.
+ *
+ * A token bucket is therefore NOT the same bucket as the plain one, and neither wears a tier
+ * colour: there is no fourth hue, and reusing LOW's would make exactly the claim this file refuses.
+ * The plain bucket is drawn only when it has rows, like the three tiers.
+ *
  * ## `severity` is deliberately NOT drawn, and not even read
  *
  * Every entry carries `severity` (`error` / `warning` / `info`), and this box speaks `threat`. One
@@ -61,10 +79,11 @@
  *    and NO groups are drawn and BOTH numbers are named: a wrong list is worse than a declared gap,
  *    because a partial list presented as the whole one cannot be told apart from a complete one.
  * 2. **A list with an unreadable entry.** One entry without a string `rule` and a string `message`
- *    (or with a `threat` this build cannot group, or a `file`/`line` of the wrong type) makes the
+ *    (or with a `file`/`line` of the wrong type, or a `threat` that is not even a string) makes the
  *    LIST unreadable: the remaining rows would be a subset presented as the payload's, and the
  *    missing one looks exactly like a finding the producer never reported. Nothing is claimed and
- *    the totals above the list are untouched.
+ *    the totals above the list are untouched. A MISSING or UNKNOWN-BUT-STRING tier is not this
+ *    case: it is declared in its own bucket, above.
  * 3. **A page that contradicts itself about its own completeness.** `truncated` and `omittedCount`
  *    are two statements about ONE fact, and the producer's own definition makes
  *    `truncated === (omittedCount > 0)`. When the two disagree — `truncated: true` with nothing
@@ -97,11 +116,21 @@ import { SpacedParts } from "./spaced-parts.tsx";
  */
 export const DIMENSION_FINDINGS_TESTID = "lint-dimension-findings";
 
-/** The fields of a finding this section DRAWS. `severity` is not among them, by design. */
+/**
+ * The fields of a finding this section DRAWS. `severity` is not among them, by design.
+ *
+ * THE TIER IS TWO FIELDS, because the wire has THREE distinct facts here and not two: a threat this
+ * build groups by (`threat`), a token it cannot place (`unknownThreat`, kept verbatim), and no tier
+ * at all (neither field). Collapsing the last two would delete the token; collapsing any of them
+ * into `threat: "LOW"` is the defect this file exists to stop.
+ */
 interface ListedFinding {
   readonly rule: string;
   readonly message: string;
-  readonly threat: Threat;
+  /** One of `THREAT_ORDER`, present only when the wire named a tier this build groups by. */
+  readonly threat?: Threat;
+  /** The wire's OWN token when it named a tier outside `THREAT_ORDER`. Never translated or merged. */
+  readonly unknownThreat?: string;
   /** Named by the producer or absent: absent renders no location, never a placeholder. */
   readonly file?: string;
   /** Only read beside a `file` - a line with no file names nothing. */
@@ -153,6 +182,86 @@ export interface DimensionFindingsProps {
    * are different facts - no list shipped, and a list this build cannot read.
    */
   page?: unknown;
+}
+
+/** The bucket a finding with no usable `threat` at all is drawn in. */
+const UNTIERED = "untiered";
+
+/**
+ * One group this section draws, decided before a single node exists.
+ *
+ * `suffix` is what the group's test ids end with and what React keys on, so it must be unique per
+ * bucket: the tier name, `untiered` for the plain bucket, and `untiered-<token>` for a token this
+ * build cannot place.
+ */
+interface Bucket {
+  readonly suffix: string;
+  readonly label: string;
+  readonly rows: readonly ListedFinding[];
+  /** The tier whose palette the heading may wear. Absent for BOTH untiered kinds: no fourth hue. */
+  readonly tone?: Threat;
+}
+
+/**
+ * The groups of one page, in the ONLY order this build declares.
+ *
+ * HIGH, MEDIUM, LOW through `THREAT_ORDER`; then ONE bucket per unknown token, ascending by code
+ * unit (not `localeCompare`, so the order is not a property of the reader's locale); then the plain
+ * `sin tier` bucket LAST, because "the wire said nothing" is the least specific statement of the
+ * three and belongs after the two that name something.
+ *
+ * Empty buckets are dropped HERE and nowhere else, which is what makes "a group is drawn only when
+ * it has rows" one rule instead of five. Nothing is re-sorted inside a bucket: those rows keep the
+ * producer's arrival order.
+ */
+function bucketsOf(findings: readonly ListedFinding[]): readonly Bucket[] {
+  const buckets: Bucket[] = [];
+
+  for (const threat of THREAT_ORDER) {
+    const rows = findings.filter((finding) => finding.threat === threat);
+    buckets.push({
+      suffix: threat,
+      label: ingestText("threatRow")(threat, rows.length),
+      rows,
+      tone: threat,
+    });
+  }
+
+  // ONE BUCKET PER TOKEN, never one merged bucket: `CRITICAL` and `BLOCKER` are two different words
+  // the producer published, and merging them would delete one of them from the screen.
+  const tokens = [
+    ...new Set(
+      findings.flatMap((finding) =>
+        finding.unknownThreat === undefined ? [] : [finding.unknownThreat],
+      ),
+    ),
+  ].sort(compareCodeUnits);
+  for (const token of tokens) {
+    const rows = findings.filter((finding) => finding.unknownThreat === token);
+    buckets.push({
+      suffix: `${UNTIERED}-${token}`,
+      label: ingestText("untieredTokenRow")(token, rows.length),
+      rows,
+    });
+  }
+
+  // THE PLAIN BUCKET, last: no `threat` and no token at all, which is the wire saying nothing.
+  const unplaced = findings.filter(
+    (finding) => finding.threat === undefined && finding.unknownThreat === undefined,
+  );
+  buckets.push({
+    suffix: UNTIERED,
+    label: ingestText("untieredRow")(unplaced.length),
+    rows: unplaced,
+  });
+
+  return buckets.filter((bucket) => bucket.rows.length > 0);
+}
+
+/** Code-unit order, the way `a < b` compares: the order is NOT a property of the reader's locale. */
+function compareCodeUnits(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 /**
@@ -241,48 +350,50 @@ export function DimensionFindings({
           )}
 
           {/*
-            HIGH, then MEDIUM, then LOW, through the ONE threat order this build declares. The
-            filter removes nothing but empty groups, so it cannot reorder: a stylesheet can hide a
-            row but cannot move one, and the DOM order is what a screen reader reads and a
-            copy-paste carries.
+            THE BUCKETS, in the order `bucketsOf` declares and nothing else: HIGH, MEDIUM, LOW,
+            then one bucket per unknown token ascending, then the plain `sin tier` last. Empty
+            buckets are dropped before markup, so a stylesheet can hide a row but cannot move one,
+            and the DOM order is what a screen reader reads and a copy-paste carries. The heading
+            wears the tier hook ONLY when a tier is what it names.
           */}
-          {THREAT_ORDER.map((threat) => {
-            const rows = reading.findings.filter((finding) => finding.threat === threat);
-            if (rows.length === 0) return null;
-            return (
-              <div
-                className="lint-findings__group"
-                key={threat}
-                data-testid={testId(`group-${threat}`)}
-                data-threat-count={String(rows.length)}
+          {bucketsOf(reading.findings).map((bucket) => (
+            <div
+              className="lint-findings__group"
+              key={bucket.suffix}
+              data-testid={testId(`group-${bucket.suffix}`)}
+              data-threat-count={String(bucket.rows.length)}
+            >
+              {/*
+                The bucket's word and the number of rows under it, composed by the texts module:
+                `HIGH: 2` for a tier, `sin tier: 2` for the plain bucket, `sin tier (CRITICAL): 2`
+                for a token this build cannot place. `data-threat` + `.lint-tier` is the SAME colour
+                hook the strip's rows wear, and it sits on a TIERED heading only - there is no
+                fourth hue, and reusing LOW's would assert a tier the payload never published.
+              */}
+              <h4
+                className={
+                  bucket.tone === undefined
+                    ? "lint-findings__heading"
+                    : "lint-tier lint-findings__heading"
+                }
+                data-testid={testId(`heading-${bucket.suffix}`)}
+                {...(bucket.tone === undefined ? {} : { "data-threat": bucket.tone })}
               >
-                {/*
-                  The tier word and the number of rows under it, in the format the strip and the
-                  boxes already use (`threatRow`). `data-threat` + `.lint-tier` is the SAME colour
-                  hook those rows wear - findings are on the threat axis - and it sits on the
-                  heading only, so the rows themselves stay body text.
-                */}
-                <h4
-                  className="lint-tier lint-findings__heading"
-                  data-testid={testId(`heading-${threat}`)}
-                  data-threat={threat}
-                >
-                  {ingestText("threatRow")(threat, rows.length)}
-                </h4>
-                <ul className="lint-findings__rows">
-                  {rows.map((finding, index) => (
-                    <FindingRow
-                      // The producer's order is the list's identity here: two entries can share a
-                      // rule and a message and still be two findings, so the position is part of
-                      // the key.
-                      key={`${threat}:${index}:${finding.rule}`}
-                      finding={finding}
-                    />
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
+                {bucket.label}
+              </h4>
+              <ul className="lint-findings__rows">
+                {bucket.rows.map((finding, index) => (
+                  <FindingRow
+                    // The producer's order is the list's identity here: two entries can share a
+                    // rule and a message and still be two findings, so the position is part of
+                    // the key.
+                    key={`${bucket.suffix}:${index}:${finding.rule}`}
+                    finding={finding}
+                  />
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -305,7 +416,7 @@ function FindingRow({ finding }: { finding: ListedFinding }) {
       className="lint-findings__finding"
       data-testid={`${DIMENSION_FINDINGS_TESTID}-row`}
       data-rule={finding.rule}
-      data-threat-row={finding.threat}
+      data-threat-row={rowTier(finding)}
     >
       <span className="lint-findings__rule">{finding.rule}</span>
       <span className="lint-findings__message">{finding.message}</span>
@@ -317,6 +428,16 @@ function FindingRow({ finding }: { finding: ListedFinding }) {
       )}
     </SpacedParts>
   );
+}
+
+/**
+ * What a row declares about its own bucket: a tier, the plain untiered bucket, or the wire's token.
+ *
+ * A row with NO declared bucket used to be impossible, and the silence is exactly what let one odd
+ * entry hide the list. So this attribute always carries a value, and `untiered` is one of them.
+ */
+function rowTier(finding: ListedFinding): string {
+  return finding.threat ?? finding.unknownThreat ?? UNTIERED;
 }
 
 /**
@@ -437,8 +558,10 @@ function readPage(raw: unknown): ReadablePage | undefined {
  *
  * `rule` and `message` must be strings and `rule` must not be blank - a blank identifier is not a
  * rule, and it would render an empty label beside a message with nothing to attribute it to.
- * `threat` must be one of the three this build groups by: an unknown threat has no group to sit in,
- * and dropping it silently would ship a list that is not the payload's.
+ *
+ * `threat` gets THREE answers and only one of them can void the list (see `readTier`): a threat this
+ * build groups by, a token it cannot place but KEEPS, or no tier at all. A value that is not even a
+ * string is the one threat shape that is malformed.
  *
  * `severity` is NOT read here, so it is not validated: nothing on this surface draws it, and a field
  * nobody reads must not be able to make a list unreadable.
@@ -455,7 +578,11 @@ function readEntry(entry: unknown): ListedFinding | undefined {
 
   if (typeof rule !== "string" || rule.trim() === "") return undefined;
   if (typeof message !== "string") return undefined;
-  if (typeof threat !== "string" || !isThreat(threat)) return undefined;
+
+  // A TIER THIS BUILD CANNOT PLACE IS NOT A MALFORMED ENTRY, and it is no reason to void the list.
+  const tier = readTier(threat);
+  if (tier === undefined) return undefined;
+
   if (file !== undefined && (typeof file !== "string" || file.trim() === "")) return undefined;
   if (line !== undefined && (typeof line !== "number" || !Number.isFinite(line))) return undefined;
 
@@ -464,10 +591,37 @@ function readEntry(entry: unknown): ListedFinding | undefined {
   return {
     rule,
     message,
-    threat,
+    ...(tier.kind === "tier" ? { threat: tier.threat } : {}),
+    ...(tier.kind === "unknown" ? { unknownThreat: tier.token } : {}),
     ...(typeof file === "string" ? { file } : {}),
     ...(typeof line === "number" ? { line } : {}),
   };
+}
+
+/** The three answers `readTier` can give about one entry's `threat` field. */
+type TierReading =
+  | { readonly kind: "tier"; readonly threat: Threat }
+  | { readonly kind: "unknown"; readonly token: string }
+  | { readonly kind: "none" };
+
+/**
+ * The bucket one entry's `threat` puts it in, or `undefined` when the value is not a tier slot at all.
+ *
+ * THREE FACTS, THREE ANSWERS. A threat this build groups by is a tier. A token outside
+ * HIGH|MEDIUM|LOW is KEPT - it is the producer's own word, and it gets a bucket that names it, since
+ * two distinct tokens must stay two buckets. Absent, `null` and blank are the wire saying nothing,
+ * and all three get the plain bucket.
+ *
+ * A value that is not a string at all is a DIFFERENT fact: the wire declares a string here, so `12`
+ * or an array is a shape this build cannot read, and the LIST is unreadable rather than shipped with
+ * a guessed bucket. Missing tier and malformedness stay two things.
+ */
+function readTier(value: unknown): TierReading | undefined {
+  if (value === undefined || value === null) return { kind: "none" };
+  if (typeof value !== "string") return undefined;
+  // Blank is the wire saying nothing, not a token: `sin tier (): 2` would claim a word nobody sent.
+  if (value.trim() === "") return { kind: "none" };
+  return isThreat(value) ? { kind: "tier", threat: value } : { kind: "unknown", token: value };
 }
 
 /** Whether a string is one of the threats this build groups by. */

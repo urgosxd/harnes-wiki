@@ -50,6 +50,29 @@ function page(overrides: Partial<DimensionFindingsPage> = {}): DimensionFindings
   return { findings: [], truncated: false, omittedCount: 0, ...overrides };
 }
 
+/**
+ * One entry as the wire COULD send it with no usable `threat`, typed `unknown` on purpose.
+ *
+ * `JobLintFinding` promises a `threat`, and this rule exists exactly because the wire can break
+ * that promise: typing the fixture would hide the case the test is about.
+ */
+function untiered(overrides: Record<string, unknown> = {}): unknown {
+  return {
+    rule: "untiered-rule",
+    severity: "warning",
+    message: "the wire gave no tier",
+    ...overrides,
+  };
+}
+
+/** A page carrying entries this build cannot type, for the same reason as `untiered`. */
+function rawPage(
+  findings: readonly unknown[],
+  overrides: Partial<DimensionFindingsPage> = {},
+): unknown {
+  return { findings, truncated: false, omittedCount: 0, ...overrides };
+}
+
 /** The section a dimension draws, or `null` when it drew none. */
 function section(name: "wiki" | "kg" = "wiki"): HTMLElement | null {
   return document.querySelector(`[data-testid="${ID}-${name}"]`);
@@ -206,6 +229,272 @@ describe("DimensionFindings: the producer's order survives being grouped", () =>
       "bravo",
       "lima",
     ]);
+  });
+});
+
+describe("DimensionFindings: a finding with no placeable tier is DECLARED, never LOW", () => {
+  /*
+    THE DEFECT THIS DESCRIBE EXISTS FOR. A real job carries 889 findings in the wiki; an entry whose
+    `threat` this build could not place used to make the WHOLE list unreadable, so one odd row hid
+    the other 888. A tier a build cannot place is now DECLARED, after LOW and counted like its
+    siblings - and never softened into LOW, because LOW is a tier the payload did not publish for it.
+
+    TWO BUCKETS, NOT ONE: absent/`null`/blank is the plain `sin tier` bucket, while a token the wire
+    DID publish gets its own bucket that names it. Merging `CRITICAL` into the plain bucket would
+    delete the only word the producer said about that row's tier.
+  */
+  it("draws the untiered bucket after LOW, with its own label and its own count", () => {
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={3}
+        page={rawPage([
+          finding({ rule: "high-one", threat: "HIGH", message: "a high finding" }),
+          finding({ rule: "low-one", threat: "LOW", message: "a low finding" }),
+          untiered({ rule: "no-tier", message: "the wire left this one untiered" }),
+        ])}
+      />,
+    );
+
+    const root = open();
+
+    // THE ORDER, from the DOM: the three tiers this build groups by, then the declared bucket. A
+    // bucket drawn between them, or `order:` in a stylesheet, would move what a screen reader reads.
+    expect(groups(root).map((group) => group.getAttribute("data-testid"))).toEqual([
+      `${ID}-group-HIGH`,
+      `${ID}-group-LOW`,
+      `${ID}-group-untiered`,
+    ]);
+
+    // Its heading wears the module's own label and the same `name: count` shape as its siblings.
+    const heading = screen.getByTestId(`${ID}-heading-untiered`);
+    expect(heading.textContent).toBe(ingestText("untieredRow")(1));
+    expect(heading.textContent).toBe("sin tier: 1");
+    // And no palette: there is no fourth hue, so the heading carries no tier colour hook.
+    expect(heading.hasAttribute("data-threat")).toBe(false);
+    expect(screen.getByTestId(`${ID}-group-untiered`).getAttribute("data-threat-count")).toBe("1");
+
+    // The row lives INSIDE that bucket and declares which one it landed in.
+    const unplaced = rows(root).find((row) => row.getAttribute("data-rule") === "no-tier");
+    expect(unplaced).toBeDefined();
+    expect(unplaced?.getAttribute("data-threat-row")).toBe("untiered");
+    expect(screen.getByTestId(`${ID}-group-untiered`).contains(unplaced ?? null)).toBe(true);
+  });
+
+  it("counts only its own rows, so the bucket never borrows a sibling's number", () => {
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={4}
+        page={rawPage([
+          finding({ rule: "high-one", threat: "HIGH" }),
+          finding({ rule: "high-two", threat: "HIGH" }),
+          untiered({ rule: "unplaced-one" }),
+          untiered({ rule: "unplaced-two" }),
+        ])}
+      />,
+    );
+
+    open();
+    expect(screen.getByTestId(`${ID}-heading-untiered`).textContent).toBe(
+      ingestText("untieredRow")(2),
+    );
+    expect(screen.getByTestId(`${ID}-heading-untiered`).textContent).toBe("sin tier: 2");
+    expect(screen.getByTestId(`${ID}-group-untiered`).getAttribute("data-threat-count")).toBe("2");
+    expect(screen.getByTestId(`${ID}-heading-HIGH`).textContent).toBe(
+      ingestText("threatRow")("HIGH", 2),
+    );
+  });
+
+  it("never renders an absent threat under LOW", () => {
+    /*
+      THE GUARD. Defaulting an untiered finding to LOW would be a claim the payload never made -
+      the wire said nothing about this row's threat - and it would quietly move a row into the tier
+      that reads as the mildest one. So the LOW bucket must not exist at all here: no heading, no
+      group, no row claiming that tier.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={2}
+        page={rawPage([
+          finding({ rule: "high-one", threat: "HIGH" }),
+          untiered({ rule: "no-tier-at-all" }),
+        ])}
+      />,
+    );
+
+    const root = open();
+    expect(screen.queryByTestId(`${ID}-group-LOW`)).toBeNull();
+    expect(screen.queryByTestId(`${ID}-heading-LOW`)).toBeNull();
+    expect(rows(root).map((row) => row.getAttribute("data-threat-row"))).toEqual([
+      "HIGH",
+      "untiered",
+    ]);
+    // Both listed rows are still drawn, one bucket each: declared, not withheld.
+    expect(rows(root)).toHaveLength(2);
+    expect(groups(root)).toHaveLength(2);
+  });
+
+  it("reads a tier from a newer build as its own bucket, with the token on screen", () => {
+    // `CRITICAL` is not a malformed entry: it is an entry whose tier this build cannot place. The
+    // list stays readable, and the token the producer published reaches the screen instead of being
+    // merged away - the heading NAMES it, so an operator can see what the wire actually said.
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={2}
+        page={rawPage([
+          finding({ rule: "known", threat: "MEDIUM" }),
+          untiered({ rule: "future-tier", threat: "CRITICAL" }),
+        ])}
+      />,
+    );
+
+    const root = open();
+    expect(screen.queryByTestId(`${ID}-unreadable`)).toBeNull();
+    expect(rows(root)).toHaveLength(2);
+
+    // Its OWN group, whose test id and heading both carry the token verbatim.
+    const group = screen.getByTestId(`${ID}-group-untiered-CRITICAL`);
+    expect(group.getAttribute("data-threat-count")).toBe("1");
+    const heading = screen.getByTestId(`${ID}-heading-untiered-CRITICAL`);
+    expect(heading.textContent).toBe(ingestText("untieredTokenRow")("CRITICAL", 1));
+    expect(heading.textContent).toBe("sin tier (CRITICAL): 1");
+    // No palette invented for it: there is no fourth hue.
+    expect(heading.hasAttribute("data-threat")).toBe(false);
+
+    // A present token is NOT the plain bucket: nothing here was left untiered silently.
+    expect(screen.queryByTestId(`${ID}-group-untiered`)).toBeNull();
+    expect(screen.getByTestId(`${ID}-group-untiered-CRITICAL`).contains(
+      rows(root).find((row) => row.getAttribute("data-rule") === "future-tier") ?? null,
+    )).toBe(true);
+    expect(rows(root).map((row) => row.getAttribute("data-threat-row"))).toEqual([
+      "MEDIUM",
+      "CRITICAL",
+    ]);
+  });
+
+  it("draws two distinct unknown tokens as two groups, in code-unit order, plain bucket last", () => {
+    /*
+      MERGING TWO TOKENS WOULD DELETE ONE OF THEM. `CRITICAL` and `BLOCKER` are two different words
+      from the producer, so they get two headings and two counts; the arrival order here is
+      deliberately not the group order (`CRITICAL`, then the plain row, then `BLOCKER`), and the
+      order that must survive is the DECLARED one: LOW, then the tokens ascending by code unit, then
+      the plain `sin tier` bucket last.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={5}
+        page={rawPage([
+          untiered({ rule: "critical-one", threat: "CRITICAL" }),
+          untiered({ rule: "plain-one" }),
+          untiered({ rule: "blocker-one", threat: "BLOCKER" }),
+          untiered({ rule: "blocker-two", threat: "BLOCKER" }),
+          finding({ rule: "low-one", threat: "LOW" }),
+        ])}
+      />,
+    );
+
+    const root = open();
+    expect(groups(root).map((group) => group.getAttribute("data-testid"))).toEqual([
+      `${ID}-group-LOW`,
+      `${ID}-group-untiered-BLOCKER`,
+      `${ID}-group-untiered-CRITICAL`,
+      `${ID}-group-untiered`,
+    ]);
+    // Each heading counts its OWN rows, and each row stays in the bucket it arrived in.
+    expect(headings(root).map((heading) => heading.textContent)).toEqual([
+      ingestText("threatRow")("LOW", 1),
+      ingestText("untieredTokenRow")("BLOCKER", 2),
+      ingestText("untieredTokenRow")("CRITICAL", 1),
+      ingestText("untieredRow")(1),
+    ]);
+    expect(rows(root).map((row) => row.getAttribute("data-rule"))).toEqual([
+      "low-one",
+      "blocker-one",
+      "blocker-two",
+      "critical-one",
+      "plain-one",
+    ]);
+  });
+
+  const PLAIN_UNPLACEABLE: Array<[shape: string, threat: unknown]> = [
+    ["an absent threat", undefined],
+    ["a null threat", null],
+    ["a blank threat", ""],
+    ["a whitespace-only threat", "   "],
+  ];
+
+  for (const [shape, threat] of PLAIN_UNPLACEABLE) {
+    it(`declares ${shape} in the plain untiered bucket` , () => {
+      render(
+        <DimensionFindings
+          dimension="wiki"
+          findingCount={2}
+          page={rawPage([
+            finding({ rule: "tiered", threat: "HIGH" }),
+            untiered({ rule: "unplaced", threat }),
+          ])}
+        />,
+      );
+
+      const root = open();
+      expect(screen.queryByTestId(`${ID}-unreadable`)).toBeNull();
+      expect(rows(root)).toHaveLength(2);
+      expect(groups(root)).toHaveLength(2);
+      expect(screen.getByTestId(`${ID}-heading-untiered`).textContent).toBe(
+        ingestText("untieredRow")(1),
+      );
+    });
+  }
+
+  const UNKNOWN_TOKENS = ["CRITICAL", "high"];
+
+  for (const token of UNKNOWN_TOKENS) {
+    it(`declares an unknown token \`${token}\` in a bucket that names it`, () => {
+      // A token outside HIGH|MEDIUM|LOW is kept and stated, never translated, lowercased or merged
+      // into the plain bucket: it is the only thing the producer said about this row's tier.
+      render(
+        <DimensionFindings
+          dimension="wiki"
+          findingCount={2}
+          page={rawPage([
+            finding({ rule: "tiered", threat: "HIGH" }),
+            untiered({ rule: "unplaced", threat: token }),
+          ])}
+        />,
+      );
+
+      const root = open();
+      expect(screen.queryByTestId(`${ID}-unreadable`)).toBeNull();
+      expect(rows(root)).toHaveLength(2);
+      expect(screen.getByTestId(`${ID}-heading-untiered-${token}`).textContent).toBe(
+        ingestText("untieredTokenRow")(token, 1),
+      );
+      expect(screen.queryByTestId(`${ID}-group-untiered`)).toBeNull();
+    });
+  }
+
+  it("draws no untiered bucket and no empty heading when every finding has a tier", () => {
+    // A bucket of zero is not drawn, exactly like the three tiers: an empty `sin tier` heading under
+    // a list of tiered findings would announce a category nobody is in.
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={2}
+        page={page({
+          findings: [finding({ rule: "a", threat: "HIGH" }), finding({ rule: "b", threat: "LOW" })],
+        })}
+      />,
+    );
+
+    const root = open();
+    expect(screen.queryByTestId(`${ID}-group-untiered`)).toBeNull();
+    expect(screen.queryByTestId(`${ID}-heading-untiered`)).toBeNull();
+    expect(headings(root)).toHaveLength(2);
+    expect(root.textContent ?? "").not.toContain("sin tier");
   });
 });
 
@@ -427,7 +716,15 @@ describe("DimensionFindings: an unreadable entry makes the whole list unreadable
     ["a blank rule", { rule: "   ", message: "m", threat: "HIGH" }],
     ["no message", { rule: "broken-citation", threat: "HIGH" }],
     ["a numeric message", { rule: "broken-citation", message: 7, threat: "HIGH" }],
-    ["an unknown threat", { rule: "broken-citation", message: "m", threat: "CRITICAL" }],
+    /*
+      A THREAT SLOT THAT IS NOT EVEN A TIER IS STILL STRUCTURAL. `CRITICAL` used to be in this list
+      and is not anymore: a string outside HIGH|MEDIUM|LOW is now the DECLARED untiered bucket (see
+      the describe above), so it no longer voids the list. What still voids it is a value that
+      cannot be a tier at all - a number, an array - because that is a shape this build cannot read
+      as the wire's `threat` string, which is a different fact from the wire naming an unknown one.
+    */
+    ["a numeric threat", { rule: "broken-citation", message: "m", threat: 12 }],
+    ["an array threat", { rule: "broken-citation", message: "m", threat: ["HIGH"] }],
     ["a non-string file", { rule: "broken-citation", message: "m", threat: "HIGH", file: 12 }],
     [
       "an unusable line",
@@ -459,6 +756,8 @@ describe("DimensionFindings: an unreadable entry makes the whole list unreadable
         ingestText("dimensionFindingsUnreadable"),
       );
       expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
+      // Malformedness is NOT missing tier: no bucket is invented for a shape nobody can read.
+      expect(screen.queryByTestId(`${ID}-group-untiered`)).toBeNull();
     });
   }
 

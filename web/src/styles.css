@@ -1178,6 +1178,18 @@ body {
 }
 
 /*
+ * NO HUE FOR A TIER THIS BUILD CANNOT PLACE, AND THAT IS A DECISION, NOT AN OVERSIGHT.
+ *
+ * The findings list draws two buckets below LOW: the plain `sin tier` one, and one per unknown token
+ * the producer published (`sin tier (CRITICAL): 2`). NEITHER heading carries `data-threat`, so
+ * neither can inherit a tier colour: a fourth hue would assert a tier the payload never published,
+ * and reusing LOW's blue would make exactly the claim the code refuses to make. The token is stated
+ * in the heading's TEXT instead - the channel that survives a colourblind reader, a printout and a
+ * copy-paste. If someone later wants these groups coloured, the answer is a token the producer
+ * published, not a new value in this palette.
+ */
+
+/*
  * THE JOB'S LINT RUNS: one block, one record per invocation.
  *
  * Layout only, and it moves NOTHING: the records arrive in the payload's order, and the rows inside
@@ -1214,11 +1226,12 @@ body {
 /*
  * ONE DIMENSION'S FINDINGS, under the counts they belong to.
  *
- * Layout only, and it reorders NOTHING: the groups arrive HIGH, MEDIUM, LOW from `THREAT_ORDER` and
- * no `order:` may be added here - the DOM order is what a screen reader reads and a copy-paste
- * carries. The tier colour comes from `.lint-tier[data-threat]` above and sits on each group's
- * HEADING, so the rows below it stay body text: a finding is not its threat, and painting the whole
- * row would make the colour carry meaning it does not have.
+ * Layout only, and it reorders NOTHING: the groups arrive HIGH, MEDIUM, LOW from `THREAT_ORDER`, then
+ * one bucket per unknown token, then the plain `sin tier` bucket last, and no `order:` may be added
+ * here - the DOM order is what a screen reader reads and a copy-paste carries. The tier colour comes
+ * from `.lint-tier[data-threat]` above and sits on each TIERED group's HEADING, so the rows below it
+ * stay body text: a finding is not its threat, and painting the whole row would make the colour
+ * carry meaning it does not have.
  *
  * No rule here hides a truncation line, a mismatch sentence or an unreadable warning. Those are the
  * declarations that keep a partial list from reading as a whole one, so they are ordinary visible
