@@ -1690,9 +1690,11 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
  * nothing is UNKNOWN - never upgraded to `complete`, and never given the floor's mark.
  *
  * The run record lives in the same describe because it is the same trap from the other side: a run
- * skipped for budget or failed did not measure, so it may not be drawn as a run that measured zero.
+ * skipped for budget or failed did not measure, so it may not be drawn as a run that measured zero -
+ * and because it is the one part of this surface that is a fact about the JOB: its block is drawn ONCE
+ * at job level, never per dimension, so it cannot vanish when the per-dimension breakdown is missing.
  */
-describe("IngestJobView: a dimension's declared runs, and the measurement under them", () => {
+describe("IngestJobView: the job's declared runs, and the measurement under each box", () => {
   /** One dimension's cut of the lint, as the producer publishes it. */
   function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
     return { findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides };
@@ -1751,19 +1753,20 @@ describe("IngestJobView: a dimension's declared runs, and the measurement under 
 
   it("invents NOTHING when the payload carries no run record", () => {
     /*
-      THE WHOLE POINT OF THE SEAM. A header that filled the gap with `corpus`, `0 ms` or `0 reglas`
+      THE WHOLE POINT OF THE SEAM. A block that filled the gap with `corpus`, `0 ms` or `0 reglas`
       would manufacture a run the producer never reported, and nothing on screen would let a reader
       tell it from a reported one. So: no container, no placeholder, no `data-testid`, no scope word,
-      no duration, no rule count.
+      no duration, no rule count - and, with 0 runs, not even the block's own wrapper.
 
       The KG's box is the one asserted for text: the wiki's box legitimately says `corpus` and
       `reglas` in `wikiIngestScope`, which is a sentence about the 26 corpus rules and not a run.
     */
     const { container } = render(<IngestJobView job={job({ lint: bareBoxes() })} />);
 
-    // No node at all, anywhere: `queryAllByTestId` on the prefix is what catches an empty container.
-    expect(screen.queryAllByTestId(/^lint-dimension-run/)).toHaveLength(0);
-    expect(container.querySelectorAll(".dimension__run")).toHaveLength(0);
+    // No block at all, and no record anywhere inside it.
+    expect(screen.queryByTestId("lint-runs")).toBeNull();
+    expect(screen.queryAllByTestId("lint-runs-record")).toHaveLength(0);
+    expect(container.querySelectorAll(".lint-runs__run")).toHaveLength(0);
 
     for (const name of ["wiki", "kg"] as const) {
       const text = box(name).textContent ?? "";
@@ -1776,7 +1779,22 @@ describe("IngestJobView: a dimension's declared runs, and the measurement under 
     expect(kg).not.toMatch(/reglas?/i);
   });
 
-  it("mounts each dimension's OWN runs under its own box, in one shape", () => {
+  it("draws nothing for an EMPTY run list either, which is a job that ran no lint", () => {
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({ findingCount: 0, byDimension: { wiki: dim(), kg: dim() }, lintRuns: [] }),
+        })}
+      />,
+    );
+
+    // Two boxes are drawn - the breakdown exists - and the run block is not, because 0 runs is a
+    // fact with nothing in it: no wrapper node, no "0 corridas".
+    expect(box("kg")).toBeDefined();
+    expect(screen.queryByTestId("lint-runs")).toBeNull();
+  });
+
+  it("mounts ONE run block for the JOB, never one per dimension", () => {
     render(
       <IngestJobView
         job={job({
@@ -1792,17 +1810,145 @@ describe("IngestJobView: a dimension's declared runs, and the measurement under 
       />,
     );
 
-    // Each box declares its own run: the KG's page-local pass is not the wiki's corpus pass.
-    expect(box("kg").textContent ?? "").toContain(ingestText("runScopeWord")("page-local"));
-    expect(box("kg").textContent ?? "").not.toContain(ingestText("runScopeWord")("corpus"));
-    expect(box("wiki").textContent ?? "").toContain(ingestText("runScopeWord")("corpus"));
-    expect(box("wiki").textContent ?? "").toContain(ingestText("runRuleCount")(26));
-    // Two runs, two records: one per box here, and neither is duplicated into the other.
-    expect(screen.getAllByTestId("lint-dimension-run-kg-record")).toHaveLength(1);
-    expect(screen.getAllByTestId("lint-dimension-run-wiki-record")).toHaveLength(1);
+    // ONE block for the whole job, and both invocations inside it.
+    expect(screen.getAllByTestId("lint-runs")).toHaveLength(1);
+    expect(screen.getAllByTestId("lint-runs-record")).toHaveLength(2);
+
+    // And NOT one per box: a run is a fact about the job, so no box carries a record any more.
+    for (const name of ["wiki", "kg"] as const) {
+      expect(box(name).querySelectorAll(".lint-runs__run")).toHaveLength(0);
+      expect(box(name).textContent ?? "").not.toContain(ingestText("lintRunsTitle"));
+    }
+
+    // Each record names its own dimension and its own scope: nothing is attributed by position.
+    const records = screen.getAllByTestId("lint-runs-record");
+    expect(records.map((node) => node.getAttribute("data-run-dimension"))).toEqual(["kg", "wiki"]);
+    expect(records.map((node) => node.getAttribute("data-run-scope"))).toEqual([
+      "page-local",
+      "corpus",
+    ]);
   });
 
-  it("declares an unreadable run list instead of drawing a job that ran nothing", () => {
+  it("draws the runs even when the payload carries NO `byDimension` at all", () => {
+    /*
+      THE COMBINATION THIS CHANGE EXISTS FOR. The runs used to live inside the per-dimension boxes,
+      so a payload with `lintRuns` and no `byDimension` rendered no boxes - and the runs, which ARE
+      on the wire, had nowhere to go. What ran is information about the JOB, so the block must not
+      depend on the breakdown existing.
+    */
+    const { container } = render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 2,
+            findingsByThreat: { HIGH: 2 },
+            lintRuns: [
+              run({ dimension: "kg", scope: "page-local", findings: 2 }),
+              run({ dimension: "wiki", scope: "corpus", rulesRun: 26, findings: 0 }),
+            ],
+          }),
+        })}
+      />,
+    );
+
+    // No breakdown to draw, and the block is drawn anyway.
+    expect(screen.queryByTestId("lint-dimensions")).toBeNull();
+    expect(screen.getAllByTestId("lint-runs")).toHaveLength(1);
+    expect(screen.getAllByTestId("lint-runs-record")).toHaveLength(2);
+    expect(container.textContent ?? "").toContain(ingestText("lintRunsTitle"));
+    expect(screen.getAllByTestId("lint-runs-record").map((node) => node.getAttribute("data-run-dimension"))).toEqual([
+      "kg",
+      "wiki",
+    ]);
+  });
+
+  it("mounts the run block BETWEEN the strip and the boxes, and OUTSIDE every dimension card", () => {
+    /*
+      PRESENCE IS NOT POSITION. The three job-level blocks have an order that states what each one
+      is about: the strip decides, the runs say what ran, the boxes break the total down. A run
+      block drawn above the strip - or drawn as part of the boxes - would be read as one of them, so
+      the order is asserted from the DOM itself, in document order, and not from the component tree.
+    */
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: { wiki: dim(), kg: dim() },
+            lintRuns: [run({ dimension: "kg", scope: "page-local" })],
+          }),
+        })}
+      />,
+    );
+
+    const blockIds = new Set(["lint-strip", "lint-runs", "lint-dimensions"]);
+    // `querySelectorAll` answers in document order, so this is the order the reader sees.
+    const order = Array.from(
+      screen.getByTestId("lint-strip").ownerDocument.querySelectorAll<HTMLElement>("[data-testid]"),
+    )
+      .map((node) => node.getAttribute("data-testid") ?? "")
+      .filter((id) => blockIds.has(id));
+    expect(order).toEqual(["lint-strip", "lint-runs", "lint-dimensions"]);
+
+    /*
+      AND NOT INSIDE A BOX. The block is a fact about the JOB, so its nearest box ancestor must not
+      exist: a run filed under a dimension claims the run belongs to that dimension, which is the
+      attribution this change removed - and one of the runs covers the whole corpus.
+    */
+    expect(screen.getByTestId("lint-runs").closest('[data-testid^="lint-dimension-box"]')).toBeNull();
+    for (const record of screen.getAllByTestId("lint-runs-record")) {
+      expect(record.closest('[data-testid^="lint-dimension-box"]')).toBeNull();
+    }
+  });
+
+  it("draws the ONE run of a CLEAN job with no breakdown, where no box exists to hold it", () => {
+    /*
+      THE INDEPENDENCE, STATED AS A COUNT. This job is clean (`findingCount: 0`), carries no
+      `byDimension` at all, and reports exactly one run. The run block cannot borrow its existence
+      from the dimension boxes - there are none - so the single record drawn here is the whole
+      proof that the block stands on the job's own payload.
+    */
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            verdict: "proceed",
+            findingCount: 0,
+            findingsByThreat: {},
+            blocked: false,
+            lintRuns: [run({ dimension: "kg", scope: "page-local", findings: 0 })],
+          }),
+        })}
+      />,
+    );
+
+    expect(screen.queryByTestId("lint-dimensions")).toBeNull();
+    expect(screen.getAllByTestId("lint-runs-record")).toHaveLength(1);
+  });
+
+  it("writes a run's own two counts in the SINGULAR when the run reports one of each", () => {
+    /*
+      THE LITERALS ARE THE POINT, not the module. Calling `ingestText("runRuleCount")(1)` would
+      agree with itself even if the module drifted to a plural, which is exactly the drift to catch:
+      the singular is a promise about one rule and one finding, so it is pinned here in characters.
+    */
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: { wiki: dim(), kg: dim() },
+            lintRuns: [run({ dimension: "kg", scope: "page-local", rulesRun: 1, findings: 1 })],
+          }),
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("lint-runs-record-rules").textContent).toBe("1 regla");
+    expect(screen.getByTestId("lint-runs-record-findings").textContent).toBe("1 finding");
+  });
+
+  it("declares an unreadable run list ONCE, at job level, and never per dimension", () => {
     // A payload whose records cannot be read is NOT a job with no runs: silence would be a claim.
     render(
       <IngestJobView
@@ -1816,10 +1962,14 @@ describe("IngestJobView: a dimension's declared runs, and the measurement under 
       />,
     );
 
-    expect(screen.getByTestId("lint-runs-unreadable").textContent).toBe(
-      ingestText("runUnreadable"),
-    );
-    expect(screen.queryAllByTestId(/^lint-dimension-run-\w+-record/)).toHaveLength(0);
+    // ONE declaration for the whole job, wherever the reader looks for it.
+    const alerts = screen.getAllByTestId("lint-runs-unreadable");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.textContent).toBe(ingestText("runUnreadable"));
+    expect(screen.queryAllByTestId("lint-runs-record")).toHaveLength(0);
+    for (const name of ["wiki", "kg"] as const) {
+      expect(box(name).textContent ?? "").not.toContain(ingestText("runUnreadable"));
+    }
   });
 
   it("marks a FLOOR on the numbers and states it in its own sentence", () => {

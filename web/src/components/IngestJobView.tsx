@@ -11,7 +11,6 @@ import {
   lintReconciliation,
   readDimensionLint,
   readJobLint,
-  readLintRuns,
   stageLabel,
   THREAT_ORDER,
   type CompileDimensionState,
@@ -22,7 +21,6 @@ import {
   type DimensionMeasurementReason,
   type DimensionMeasurementState,
   type DimensionName,
-  type LintRun,
   type DimensionOutcomeRecord,
   type DimensionSkipReason,
   type IngestDimensionState,
@@ -34,7 +32,7 @@ import {
 } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import { DimensionFindings } from "./dimension-findings.tsx";
-import { DimensionRunHeader } from "./dimension-run-header.tsx";
+import { LintRuns } from "./lint-runs.tsx";
 import { SpacedParts } from "./spaced-parts.tsx";
 
 export interface IngestJobViewProps {
@@ -230,7 +228,17 @@ export function IngestJobView({ job }: IngestJobViewProps) {
         <LintStrip job={job} />
 
         {/*
-          (3b) EACH DIMENSION'S CONTRIBUTION - its own block, right after the job-level strip.
+          (3a) WHAT RAN - the job's declared runs, in ONE block for the job.
+          "What ran" is information about the JOB: the runs name their own dimension, and one of
+          them covers the whole corpus, so a run has no box to belong to. Rendering this inside the
+          boxes made a payload carrying runs but no per-dimension breakdown lose them entirely. It
+          draws nothing at all when there are no records, and it draws nothing here when the lint
+          itself is unreadable, because the strip above already declares that.
+        */}
+        <LintRuns lint={job.lint} />
+
+        {/*
+          (3b) EACH DIMENSION'S CONTRIBUTION - its own block, right after the job-level facts.
           Not a second strip and not part of the per-output cards: a strip is a job's result, a
           contribution is what one output added to it, and mixing them would state a coverage
           nobody measured. It draws nothing at all when the payload carries no `byDimension`.
@@ -954,27 +962,24 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
   const findingsByDimension = job.lint?.findingsByDimension;
 
   /*
-    THE RUN RECORDS, read through the guard and never off the wire type.
+    THE RUN RECORDS ARE NOT READ HERE ANY MORE.
 
-    A job carries 0 to 3 invocations of ONE lint, and each is drawn under the dimension it belongs
-    to - so the box shows its OWN runs and none of another's. `absent` and `[]` both draw nothing
-    (a seam that filled the gap would manufacture a run); an UNREADABLE list is declared here,
-    once, because silence would read as a job that ran no lint at all.
+    They used to be read, filtered by dimension and mounted under each box, which made a run look
+    like a property of the box it sat in - and left a payload carrying `lintRuns` but no `byDimension`
+    with no box to draw them in, so its runs disappeared entirely. What ran is a fact about the JOB:
+    the records are drawn ONCE by `LintRuns` above, with each record stating its own dimension.
   */
-  const runsReading = readLintRuns(job.lint);
-  const runsFor = (name: DimensionName): readonly LintRun[] =>
-    runsReading.kind === "runs" ? runsReading.runs.filter((run) => run.dimension === name) : [];
 
   /*
-    THE GATE SENTENCE BELONGS TO THE SECTION, NOT TO A BOX.
+    THE DECISION'S SENTENCE BELONGS TO THE SECTION, NOT TO A BOX.
 
-    It is a property of the GATE — only the KG's findings can reject a run — and it used to be
+    It is a property of the DECISION — only the KG's findings can reject a run — and it used to be
     drawn inside the wiki's box, directly under "Se ejecutó y no encontró nada.", which made an
     empty box read as a broken one: a box whose only other sentence is an admonition about what
     its dimension does NOT do. So it is rendered ONCE, here, and the condition is the same one it
     had inline: the payload must carry a wiki entry and that entry must say `blocked: false`.
     `blocked: true` on the wiki is still the unexpected-payload declaration, and it is drawn in
-    the box, because that one is about that payload's entry and not about the gate.
+    the box, because that one is about that payload's entry and not about the decision.
 
     `failure === undefined` for the same reason the boxes require it: with counts that do not
     close there is no breakdown to comment on, and a gate line beside a refusal to draw the
@@ -1003,18 +1008,13 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
       <h3 className="dimension__title">{ingestText("lintPerDimension")}</h3>
 
       {/*
-        THE GATE LINE, ONCE, AT SECTION LEVEL. Same key, same condition, and never inside a box:
-        the box states what its dimension measured, the section states what the gate does with it.
+        THE DECISION LINE, ONCE, AT SECTION LEVEL. Same key, same condition, and never inside a
+        box: the box states what its dimension measured, the section states what the decision does
+        with it.
       */}
       {showWikiGate && (
         <p className="dimension__hint" data-testid="lint-dimension-gate-wiki">
           {ingestText("wikiGateParticipation")}
-        </p>
-      )}
-
-      {runsReading.kind === "unreadable" && (
-        <p className="dimension__error" role="alert" data-testid="lint-runs-unreadable">
-          {ingestText("runUnreadable")}
         </p>
       )}
 
@@ -1052,7 +1052,6 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
             <DimensionLintCard
               key={entry.name}
               entry={entry}
-              runs={runsFor(entry.name)}
               findingsPage={findingsByDimension?.[entry.name]}
             />
           ))}
@@ -1076,15 +1075,9 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
 /** One dimension's box: the state in words, its buckets, its findings and what it contributed. */
 function DimensionLintCard({
   entry,
-  runs,
   findingsPage,
 }: {
   entry: DimensionLintEntry;
-  /**
-   * This dimension's declared runs, already read and filtered - `undefined` when the payload reports
-   * none at all, `[]` when it reports none for THIS dimension. The header draws nothing for either.
-   */
-  runs?: readonly LintRun[] | undefined;
   /**
    * `lint.findingsByDimension[name]`, or `undefined` when the payload ships no page for it.
    *
@@ -1174,19 +1167,14 @@ function DimensionLintCard({
       <h3 className="dimension__title">{boxTitle}</h3>
 
       {/*
-        THE DECLARED RUN, when the producer reports one: what ran, over what, for how long, over how
-        many rules - one shape for the wiki and for the KG. It sits at the TOP of the box, above the
-        counts it produced, and it draws NOTHING when there is no record: no wrapper, no placeholder,
-        no invented scope or duration.
-      */}
-      <DimensionRunHeader dimension={name} runs={runs} />
+        THE WIKI'S SCOPE, INSIDE THE BOX AND IN ITS OWN LINE. The title says what runs; this
+        sentence says what does NOT, and only the pair keeps the box from being read as the wiki
+        linter's verdict. A tooltip would hide it and a footnote would detach it from the box it
+        qualifies, so it is a rendered line here - and it is not the decision's sentence, which is
+        drawn once at the level of the section (see `LintDimensionBoxes`).
 
-      {/*
-        THE SCOPE, INSIDE THE BOX AND IN ITS OWN LINE. The title says what runs; this sentence says
-        what does NOT, and only the pair keeps the box from being read as the wiki linter's verdict.
-        A tooltip would hide it and a footnote would detach it from the box it qualifies, so it is a
-        rendered line here - and it is not the gate sentence, which is a property of the SECTION and
-        is drawn once there (see `LintDimensionBoxes`).
+        THE RUN RECORD IS NOT HERE ANY MORE: what ran is a job fact and it is drawn once, above,
+        so a box shows its own measurement and its own findings and nothing about execution.
       */}
       {name === "wiki" && (
         <p className="dimension__hint">{ingestText("wikiIngestScope")}</p>

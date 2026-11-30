@@ -503,7 +503,30 @@ export const INGEST_TEXTS = {
       the DECISION stays the strip's: a run reports what it did and never a verdict, so no key
       below has a verdict or a blocking flag in it.
     */
+    /**
+     * THE BLOCK'S TITLE, and the concept it names: the RUNS of the job's lint.
+     *
+     * It is a JOB-level block because "what ran" is information about the job: the runs name their
+     * own dimension, and one of them covers the whole corpus, so filing them under a per-dimension
+     * box would have to guess an owner for a run that has none.
+     */
+    lintRunsTitle: "Corridas de lint",
+    /**
+     * WHAT THE BLOCK IS SAYING, including the one distinction a reader would otherwise merge: a
+     * run's `findings` is what THAT RUN reported, not the dimension's total over possibly several
+     * runs. The two answer different questions and are deliberately NOT reconciled - so the
+     * sentence fixes which number is which instead of warning when they differ.
+     */
+    lintRunsScope:
+      "Cada corrida informa lo que ejecutó sobre su propio alcance y los findings que esa corrida " +
+      "encontró: ese recuento NO es el total de la dimensión, que puede sumar varias corridas. La " +
+      "dimensión se nombra tal como la manda el productor.",
     /** The row labels of one run. Short words, because they qualify values on a row. */
+    runDimensionLabel: "Dimensión",
+    /** The run's OWN report, labelled so it cannot be read as the dimension's aggregate. */
+    runFindingsLabel: "Findings de esta corrida",
+    /** `findings`, in both shapes: one finding is `1 finding`. */
+    runFindingCount: findingCountWord,
     runScopeLabel: "Alcance",
     runStartedLabel: "Inicio",
     /** Drawn only when the run published an end and no duration to stand for it. */

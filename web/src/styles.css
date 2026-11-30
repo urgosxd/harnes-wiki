@@ -1178,6 +1178,40 @@ body {
 }
 
 /*
+ * THE JOB'S LINT RUNS: one block, one record per invocation.
+ *
+ * Layout only, and it moves NOTHING: the records arrive in the payload's order, and the rows inside
+ * a record arrive in one fixed order - dimension, scope, start, end, duration, rules, findings,
+ * outcome - so the DOM order a screen reader reads and a copy-paste carries is the order this block
+ * declares. No `order:`, no `column-reverse`.
+ *
+ * ONE BLOCK, NOT ONE PER DIMENSION: this is a job-level fact, so the box is neutral and carries no
+ * per-dimension tone. A record states its own dimension in TEXT - the colour is not a channel here
+ * at all, which is why nothing below keys a hue off `data-run-dimension` or `data-run-outcome`: an
+ * outcome that needs a colour to be read would be an outcome the sentence failed to state.
+ */
+.lint-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.lint-runs__run {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+/*
  * ONE DIMENSION'S FINDINGS, under the counts they belong to.
  *
  * Layout only, and it reorders NOTHING: the groups arrive HIGH, MEDIUM, LOW from `THREAT_ORDER` and
