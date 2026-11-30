@@ -30,7 +30,13 @@ S9 — La aritmética es del CLIENTE, en un solo lugar: `Σ byDimension[*].findi
 
 S10 — Cada dimensión es una CONTRIBUCIÓN, no un segundo veredicto: cinco estados con oraciones distintas, sin badge de veredicto, y `blocked` no decide ninguno de los cinco. `byDimension: {}` con un total distinto de cero es UNA sola oración.
 
-S11 — La oración de la compuerta del wiki se renderiza solo con `blocked === false` y un wiki `blocked: true` se declara payload inesperado. Es un acoplamiento DECLARADO a `BLOCKING_DIMENSIONS = ["kg"]` del compilador (`blocking-eligibility.ts:40`), cita que vive en el árbol del compilador y no es verificable desde este repo.
+S11 — La oración de la DECISIÓN sobre el wiki (`El wiki no participa en la decisión de lint: un
+finding HIGH aquí no puede rechazar un trabajo.`) se renderiza solo con `blocked === false` y un wiki
+`blocked: true` se declara payload inesperado. Es un acoplamiento DECLARADO a
+`BLOCKING_DIMENSIONS = ["kg"]` del compilador (`blocking-eligibility.ts:40`), cita que vive en el
+árbol del compilador y no es verificable desde este repo. (L15 cambió UNA palabra —`compuerta` pasó a
+`decisión de lint`— porque el mismo concepto tenía dos nombres en la misma pantalla; la afirmación, la
+condición y el acoplamiento no se tocaron.)
 
 S12 — Cada caja se nombra por lo que la PRODUCE, nunca por la dimensión sola: la del KG es `Linter de KG` y la del wiki es `Comprobación de citas malformadas (wiki)`, con una línea adentro que dice `Las 26 reglas de lint de wiki no se ejecutan durante la ingesta: se ejecutan sobre el corpus completo.` Un nombre de dimensión que este build no sabe describir se renderiza crudo, tal como lo manda el wire. (Decisión del owner: el número no cambia —KG 118, wiki 0—; solo el nombre y una oración de alcance, porque la ingesta corre UNA sola regla de wiki y el título `wiki` reclamaba el linter de 26 reglas.)
 
@@ -429,11 +435,14 @@ publicó: **0 a 3 corridas por job** —el clasificador de amenazas sobre un doc
 dentro de la transacción y el lint de corpus del wiki después del compile—, cada una con
 `dimension`, `scope` (`page-local` | `corpus` | `threat-classifier`), `rulesRun`, `startedAt`,
 `endedAt`, `durationMs`, `findings`, `outcome` (`completed` | `skipped-budget` | `failed`) y
-`reason?`. **Una corrida NO lleva veredicto ni flag de bloqueo**: eso lo decide el job. La costura por
-dimensión acepta una LISTA y dibuja alcance, tiempo y cantidad de reglas con UNA sola forma para wiki
-y para kg; sin registro no dibuja NADA —ni contenedor, ni placeholder, ni `data-testid`—; y
-`skipped-budget` / `failed` no se dibujan como una corrida completada con cero: cada desenlace tiene su
-oración y un `failed` muestra su `reason`.
+`reason?`. **Una corrida NO lleva veredicto ni flag de bloqueo**: eso lo decide el job. La costura es
+un bloque **DEL JOB**, renderizado UNA vez (`Corridas de lint`, en
+`web/src/components/lint-runs.tsx`): cada corrida declara su `dimension` y su `scope` propios, así que
+nada se atribuye por posición y ninguna corrida se archiva bajo una caja. Sin registro no dibuja NADA
+—ni contenedor, ni placeholder, ni `data-testid`—; un registro ilegible se declara UNA vez, a nivel del
+job; y `skipped-budget` / `failed` no se dibujan como una corrida completada con cero: cada desenlace
+tiene su oración y un `failed` muestra su `reason`. El `findings` de una corrida es lo que ESA corrida
+informó y NO se reconcilia contra `byDimension[d].findingCount` (ver A8).
 
 S15 — `byDimension[d].measurement` tiene TRES estados: **ausente = desconocido** (un job anterior al
 campo; nunca se rellena con `complete`), `complete`, y **`not-measured` + razón** (`lint-failed` |
@@ -444,6 +453,90 @@ porque …`, con la razón en prosa —el token en inglés no llega a la pantall
 respeta la misma distinción: con `complete` afirma lo que el lint **encontró**, con
 `not-measured` lo enuncia como mínimo, y con `measurement` **ausente** afirma solo lo que el trabajo
 **informa** —nunca lo que el lint encontró, y nunca un cero medido—.
+
+## Addendum — lo que corrió es del JOB, y la decisión tiene una sola palabra
+
+Tres decisiones del owner tomadas al revisar el bloque anterior. Ninguna cambia números, ni el wire,
+ni un `S#` que no sea el que estas tres tocan (S11 y S14).
+
+### A8 — El guard del barrido mide una PROPIEDAD, no un conteo
+
+El barrido del literal retirado (`ingest-lint-view.test.tsx`, «leaves no trace of the retired wording
+anywhere in `web/src`») guardaba al glob con `> 20` archivos. Eso es un parche con fecha de
+vencimiento: el día que el árbol tenga 21 —o el día que un rename lo deje en 19— el test se pone rojo
+por el GUARD y no por un cambio real, que es el mismo defecto que esta entrega viene sacando, en
+miniatura.
+
+El guard ahora afirma la propiedad que el barrido necesita: que **alcanzó los archivos que el rename
+TIENE que tocar**. La lista es un conjunto NOMBRADO —`components/spaced-parts.tsx`,
+`components/IngestJobView.tsx`, `components/lint-runs.tsx`, `lib/ingest-texts.ts`, `styles.css`—, así
+que un barrido que no llegó a `spaced-parts.tsx` falla, y un barrido que llegó a un conjunto vacío
+también. No queda ningún umbral numérico.
+
+El glob pasó a ser **root-absoluto** (`/src/**/*.{ts,tsx,css}`) por una razón medida: con el patrón
+relativo (`../**/*…`) el bundler nombra los archivos de este directorio `./x` y el resto `../y`, o sea
+que las claves no son comparables entre sí — exactamente la inconsistencia que un guard de «¿llegamos
+a este archivo?» no puede permitirse. Con la raíz absoluta toda clave es `/src/...`, se le saca el
+prefijo y quedan los nombres que el guard afirma.
+
+### A9 — Un concepto, una palabra: `decisión`
+
+`wikiGateParticipation` decía `compuerta` mientras la franja de arriba decía `decisión`: dos palabras
+para un concepto en una pantalla, que le piden al lector decidir si son dos cosas. La oración ahora
+dice `El wiki no participa en la decisión de lint: un finding HIGH aquí no puede rechazar un
+trabajo.` — **la afirmación no se tocó**, y sigue siendo la mitad opuesta de `lintDecisionScope`
+(solo el KG puede bloquear).
+
+El barrido de `web/src` buscando `compuerta` / `gate` encontró, además de esa oración, siete
+apariciones y NINGUNA es copia visible:
+
+| Dónde | Qué es | Qué pasó |
+| --- | --- | --- |
+| `App.tsx` (`type Gate`, `gate`, `gate__card`, `gate__title`, `gate__hint`, `gate__submit`) | la compuerta de SESIÓN (boot / login / unreachable) | se deja: es otro concepto y otro idioma de identificador, no copia de la decisión de lint |
+| `login-screen.tsx` (`className="gate"`, comentario «a second gate beside `pending`») | el mismo gate de sesión | se deja, misma razón |
+| `styles.css` («Sign-in gate») | el mismo gate de sesión | se deja, misma razón |
+| `stack-notice-regressions.test.tsx` (comentario) | cita el nombre de un archivo del server, `stack-scope-gate.test.ts` | se deja: renombrar un archivo de otro árbol no es de esta unidad |
+| `lib/ingest.ts` (comentario) | «the gate between the wire and this type», o sea el LECTOR | se deja: es un guard de validación, no la decisión de lint |
+| `lib/ingest-texts.ts` y `IngestJobView.tsx` (comentarios y nombre de clave `wikiGateParticipation`) | la MISMA decisión, nombrada en inglés | se deja el identificador a propósito: la clave está citada por nombre en S11, A5 y los logs, y renombrarla es un cambio de contrato interno que no cambia una letra en pantalla |
+| `data-testid="lint-dimension-gate-wiki"` | el hook del nodo que dibuja esa oración | se deja: es un hook de test, no copia |
+
+La copia visible de la sección nombra el concepto UNA vez y con una palabra; un test lee las DOS
+oraciones **desde el DOM renderizado** y falla si alguna empieza a nombrar otro concepto (`compuerta`,
+`gate`) o si la del wiki pierde su afirmación.
+
+### A10 — El registro de corrida es del JOB: un bloque, no un campo de cada caja
+
+El verificador no podía cubrir `lintRuns` presente SIN `byDimension`: no se dibujaba ninguna caja, así
+que las corridas no tenían dónde ir. La razón es conceptual, no de layout: **lo que corrió es
+información del JOB, no de una caja**. Una corrida cubre un ALCANCE, y uno de esos alcances es el
+corpus entero — una corrida que no pertenece a ninguna caja.
+
+- El registro vive en `web/src/components/lint-runs.tsx` (renombrado desde
+  `dimension-run-header.tsx`, porque el concepto se mudó), se titula **`Corridas de lint`**
+  (`lintRunsTitle`, clave nueva) y se monta UNA vez en `IngestJobView`, entre la franja de la decisión
+  y el bloque por dimensión: `<LintRuns lint={job.lint} />`.
+- **Cada corrida declara lo suyo**: `dimension`, `scope`, ventana (`startedAt`, y `endedAt` o
+  `durationMs`), `rulesRun`, `findings` y `outcome` (`completed` / `skipped-budget` / `failed` +
+  `reason`). Nada se atribuye por posición: no hay filtro por dimensión ni montaje por dimensión.
+- **0 corridas no dibuja NADA** — ni bloque, ni wrapper, ni `data-testid` — (`innerHTML === ""`).
+  Un `lintRuns` ILEGIBLE se declara UNA vez, a nivel del job; y una lint entera ilegible no se declara
+  acá, porque la franja ya lo hizo: un hecho, una voz.
+- **La dimensión se dibuja como la manda el wire**, no con `dimensionBoxTitle`: ese título describe lo
+  que mide una CAJA (`Comprobación de citas malformadas (wiki)`) y una corrida de alcance `corpus` es
+  el lint de las 26 reglas, así que ese nombre afirmaría una cobertura que la corrida no tiene.
+- Las cajas vuelven a ser lo suyo: su medición y su lista de hallazgos. Pierden el prop `runs`, el
+  filtro `runsFor` y el montaje del header.
+- **Ninguna corrida lleva veredicto ni flag de bloqueo**: el job decide, la corrida informa. El lector
+  los descarta aunque el payload los traiga, y hay un test que se los pasa y afirma que no sobreviven.
+
+#### La nota de política que este addendum tiene que dejar escrita
+
+**El `findings` de una corrida es lo que ESA corrida informó, y NO se reconcilia contra
+`byDimension[d].findingCount`.** Responden preguntas distintas —una invocación contra el agregado de
+la dimensión sobre posiblemente varias corridas—, así que no hay invariante entre los dos, no se
+inventa uno y no se imprime ningún aviso cuando difieren. Para que un lector no confunda uno con otro,
+la etiqueta de la fila es `Findings de esta corrida` (`runFindingsLabel`) y el bloque lo dice en su
+propia oración de alcance (`lintRunsScope`): ese recuento NO es el total de la dimensión.
 
 ## Tasks
 
@@ -479,6 +572,17 @@ respeta la misma distinción: con `complete` afirma lo que el lint **encontró**
   de piso con su razón en prosa y las oraciones de `complete` y de desconocido, con el test que
   compara las dos cadenas renderizadas. La regla del PISO en el TOTAL de la caja es la unidad
   siguiente, `7d6e709`. Route: worker. Commit `8d91fc9`.
+- F15 — El registro de corrida pasa a nivel del JOB (S14, A10): `web/src/components/lint-runs.tsx`
+  (renombrado desde `dimension-run-header.tsx`, con `LintRuns` en lugar de `DimensionRunHeader`), el
+  título `Corridas de lint`, el montaje ÚNICO entre la franja y el bloque por dimensión, la fila del
+  `findings` de la corrida con su etiqueta propia, y la retirada del prop `runs`, del filtro
+  `runsFor` y del montaje por caja. Route: worker. Commit `369af9a`.
+- F16 — El guard del barrido de la copia retirada mide una PROPIEDAD (A8): conjunto nombrado de
+  archivos alcanzados, glob root-absoluto y sin umbral numérico, con el guard probado en ROJO
+  estrechando el glob. Route: inline. Commit `ac7a954`.
+- F17 — Un concepto, una palabra (S11, A9): `wikiGateParticipation` dice `la decisión de lint` con su
+  afirmación intacta, el test que lee las DOS oraciones desde el DOM, y el barrido de
+  `compuerta`/`gate` en `web/src` con cada aparición clasificada. Route: inline. Commit `ac7a954`.
 
 ## Open risks
 
@@ -904,3 +1008,79 @@ que la regla del TOTAL sí se separó: `dimensionLintSentence` vuelve a recibir 
 del total, que es el único que lo usa, para que el commit del medio no dejara un helper sin sujeto. Nada
 se reescribió: sin `amend`, sin `rebase`, sin `stash`, y el árbol de trabajo queda limpio con el
 historial tal como se observó.
+
+L14 (owner, verbatim, tres decisiones de la revisión del bloque anterior): (1) "The sweep guard must
+measure a PROPERTY, not a count… Replace the threshold with a property assertion: the sweep must prove
+it actually scanned the files the rename MUST reach. Assert the glob result contains a **named set** of
+paths, at minimum `components/spaced-parts.tsx`, `lib/ingest-texts.ts`, `components/IngestJobView.tsx`…
+A sweep that failed to reach `spaced-parts.tsx` must fail the test, and so must a sweep that reached an
+empty set. Remove the numeric threshold." (2) "One concept, one word. `compuerta` survives in the wiki
+box's sentence while the strip says `decisión`… Unify on **decisión**… A test must read both sentences
+together and fail if either one starts naming a different concept. Scan `web/src` for any other
+surviving `compuerta`/`gate` copy and unify those too; report what you found." (3) "Move the run record
+to JOB level — structural fix, not an exception… **what ran is information about the JOB, not about a
+box.** Move the run record OUT of the per-dimension cards into ONE job-level block, titled `Corridas de
+lint`, rendered once." Con las cinco condiciones de la corrida (dimensión, alcance, ventana/duración,
+`findings`, `outcome`), "0 runs draws nothing at all", "An unreadable `lintRuns` is declared ONCE at job
+level", "Remove the per-dimension filtering and the per-dimension mount", "No run carries a verdict or
+a blocking flag", y la nota de política: "a run's `findings` is what THAT RUN reported, and it is
+deliberately NOT reconciled against `byDimension[d].findingCount`… Do not invent an invariant between
+them; do not print a warning when they differ."
+
+L15 — EVIDENCIA de A8, A9 y A10 (base `0da918e`, sin commit: todo queda en el árbol de trabajo para la
+verificación independiente). (a) EL GUARD ES UNA PROPIEDAD. La lista nombrada es
+`components/spaced-parts.tsx`, `components/IngestJobView.tsx`, `components/lint-runs.tsx`,
+`lib/ingest-texts.ts` y `styles.css`, y el glob pasó a `/src/**/*.{ts,tsx,css}` porque con el patrón
+relativo las claves llegan como `./spaced-parts.tsx` y `../lib/ingest-texts.ts` —medido, no supuesto— y
+no son comparables entre sí. ROJO observado estrechando el glob a `/src/*.{…}` (el barrido deja de
+alcanzar los archivos que el rename tiene que tocar):
+`AssertionError: expected [ 'App.tsx', …(6) ] to include 'components/spaced-parts.tsx'`; restaurado el
+glob, verde. (b) UNA PALABRA. `wikiGateParticipation` pasó de `no participa en la compuerta` a `no
+participa en la decisión de lint` con la afirmación intacta, y el test nuevo lee las DOS oraciones
+desde el DOM (`lint-decision-scope` y `lint-dimension-gate-wiki`). ROJO observado restaurando la
+oración vieja: `AssertionError: expected 'El wiki no participa en la compuerta:…' to match
+/decisión/i`; después, verde. El barrido de `compuerta`/`gate` en `web/src` y qué se hizo con cada
+aparición queda en la tabla de A9. (c) EL BLOQUE ES DEL JOB. `dimension-run-header.tsx` se renombró a
+`lint-runs.tsx` (`mv`, sin `git mv`: nada se stagea) y `DimensionRunHeader` pasó a `LintRuns`, que lee
+`readJobLint` y después `readLintRuns` y se monta una sola vez en `IngestJobView` entre la franja y el
+bloque por dimensión. Las cajas perdieron el prop `runs`, el filtro `runsFor` y el montaje. La fila
+nueva es `Findings de esta corrida` con `runFindingCount` (singular incluido), y el bloque declara en
+`lintRunsScope` que ese recuento no es el total de la dimensión. ROJO/GREEN observados en
+`lint-runs.test.tsx`: los 21 casos nuevos fallaron primero con el módulo todavía exportando el
+componente viejo (`Element type is invalid: … got: undefined`) y después pasaron 21/21. Los casos de
+integración que el owner pidió —`lintRuns` SIN `byDimension`, 0 corridas, varias corridas con su
+dimensión y alcance propios, ilegible declarado una sola vez— quedaron en `ingest-lint-view.test.tsx`.
+(d) LA PROPIEDAD DE SOLDADURA SIGUE ALCANZANDO EL BLOQUE: con un mutante que cambió `SpacedParts` por
+dos `span` hermanos en la fila de dimensión, `welds nothing on a fully populated job` falló
+(`expected [ 'Dimensión␣kg' ] to deeply equal []`) y se revirtió. (e) GATES observados: `cd web && npx
+tsc --noEmit` limpio, `npx vitest run` → **645 tests en 27 archivos, 0 fallos**, `npm run build` OK;
+`cd server && npm test` → **567 tests, 0 fail**. Nada se commiteó.
+
+L16 — EVIDENCIA de los commits y de las tres sondas durables (owner, 2026-01-01, sobre `0da918e`). El
+árbol se partió en tres slices, cada uno verde en su PROPIO árbol (verificado sobre el índice, no sobre
+el árbol sucio):
+
+- `369af9a` `feat(web): report the lint runs once for the job, not per dimension` — 8 archivos,
+  +946/−524: `lint-runs.tsx` y su test, la baja de `dimension-run-header.*`, `IngestJobView.tsx`,
+  `styles.css`, las claves de corrida de `ingest-texts.ts` y los tests de corrida de
+  `ingest-lint-view.test.tsx`. Gates: `tsc --noEmit` limpio, `vitest run` → **647 passed / 27
+  archivos**, `npm run build` OK.
+- `ac7a954` `fix(web): picture the lint decision with one word everywhere` — 2 archivos, +77/−13: la
+  oración del wiki, el test que lee las DOS oraciones desde el DOM y el guard del barrido como
+  propiedad. Gates: `tsc --noEmit` limpio, `vitest run` → **648 passed / 27 archivos**, `build` OK.
+- `docs(odd): record the job-level runs and the unified wording` — este documento.
+
+LAS TRES SONDAS DURABLES del verificador están en `ingest-lint-view.test.tsx` y se probaron en ROJO
+contra `0da918e` en una copia del commit base fuera del worktree (con `node_modules` enlazado), una por
+una: (1) el orden de los bloques —`expected [ 'lint-strip', 'lint-dimensions' ] to deeply equal
+[ 'lint-strip', 'lint-runs', 'lint-dimensions' ]`— más el `closest('[data-testid^="lint-dimension-box"]')`
+que debe ser `null`; (2) un job LIMPIO con `findingCount: 0`, sin `byDimension` y UNA corrida, donde
+`lint-runs-record` cuenta 1 sin que exista ninguna caja; (3) los dos recuentos de la corrida fijados a
+los literales `1 regla` y `1 finding`, no al resultado del módulo (una llamada al módulo coincidiría
+consigo misma aunque derivara a plural). En el árbol del cambio las tres pasan.
+
+EL ROJO DEL SERVER NO SE REPRODUJO EN EL WORKSPACE: `cd server && npm test` dos veces → **# tests 567,
+# pass 567, # fail 0** y el test nombrado presente y `ok` (`ok 408 - a turn whose model step throws
+reports the real message`). El árbol `server/` está intacto respecto de `0da918e` (`git status
+--short server/` vacío), así que el fallo que el verificador vio en SU scratch fue de su copia y no de
+esta entrega; no se tocó ni un archivo del server.
