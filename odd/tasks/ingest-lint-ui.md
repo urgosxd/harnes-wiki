@@ -608,6 +608,18 @@ lista compacta con los alcances nombrados (`trabajo` para el agregado, y el nomb
 dimensión), sin una caja por dimensión. El camino `ok` y el camino `mismatch` quedan intactos, y un
 `mismatch` DEMOSTRADO gana sobre un `incomplete` del mismo alcance: la evidencia manda sobre un silencio.
 
+S20 — Todo recuento del lint es ENTERO y NO NEGATIVO; lo fraccionario es ILEGIBLE de su nivel, nunca se
+trunca ni se redondea. Decisión del owner, verbatim: "todo recuento del lint es entero no negativo; lo
+fraccionario es ilegible de su nivel, nunca se trunca ni se redondea". Un predicado ÚNICO
+(`Number.isInteger(value) && value >= 0`) guarda `findingCount` y `untieredCount` en los dos niveles,
+`unstampedCount` y cada valor de bucket por threat, sin condicionales duplicados. Un fraccionario llega
+al estado `unreadable` de su NIVEL —el cuerpo del job, o toda la mitad `byDimension`— y no se redondea
+porque redondear inventaría el recuento que el productor no pudo expresar: un valor que nada pudo
+contar no se dibuja como dato. Un bucket NEGATIVO es igual de ilegible: es el mismo agujero en otra
+esquina (ese loop miraba solo finitud). `durationMs` NO es un recuento y tiene su propio guard: un
+milisegundo fraccionario es lectura de reloj, y apretarlo habría cambiado un contrato ajeno por
+accidente.
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -672,6 +684,11 @@ dimensión), sin una caja por dimensión. El camino `ok` y el camino `mismatch` 
   los casos RED pineados en `web/src/lib/ingest.test.ts` (cero declarado con faltante → mismatch; positivo
   por encima del job → NO se acusa). Route: worker (el agente no commitea; el commit lo hace el orquestador
   con el gate sobre el índice). Commit: el de esta unidad.
+- F24 — Todo recuento entero y no negativo (S20): predicado único `isMeasuredCount` en
+  `web/src/lib/ingest.ts` guardando job, dimensión, buckets y `unstampedCount`; `isMeasuredDuration`
+  separado para `durationMs`; y 8 casos en `web/src/lib/ingest.test.ts` (7 fraccionarios + un borde
+  entero) probados también por MUTACIÓN —restaurado el predicado finito, los 7 vuelven a rojo—. Route:
+  worker. Commit `05d3ca0`.
 - F23 — La tercera respuesta de la reconciliación (S19): `lintIncompleteTiers`,
   `lintIncompleteScopesLabel`, `lintIncompleteScopeJob` y `lintIncompleteScopeRow` en
   `web/src/lib/ingest-texts.ts`; en `web/src/components/IngestJobView.tsx` la oración y la lista compacta
@@ -1338,3 +1355,11 @@ tipo es el defecto, no un detalle de redacción: es el mismo "no está" que desp
 cuando en realidad nadie lo había leído. Consecuencia aplicada: L21 registra las reglas reales del campo,
 S19 el estado que las lee sin inventar un cero, y la lección queda escrita acá —una ausencia se mide
 leyendo la fuente, nunca se deduce de que ningún test verde la mencione—.
+
+L23 — La regla del entero entra al spec, verbatim del owner: "todo recuento del lint es entero no
+negativo; lo fraccionario es ilegible de su nivel, nunca se trunca ni se redondea". Entra al documento
+porque hasta ahora vivía SOLO en el cuerpo de `05d3ca0`, y lo que no está en el spec no lo implementa la
+próxima sesión: lo redescubre por accidente o lo viola. Es la misma razón por la que se reescribió S9
+cuando seguía afirmando el `≤` derogado. Evidencia del commit citado, medida sobre su propio índice:
+`tsc` limpio, 715/27, build OK; RED de los 7 casos fraccionarios y prueba por mutación de que el
+predicado entero es el que los mantiene en rojo.
