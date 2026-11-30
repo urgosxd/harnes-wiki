@@ -609,7 +609,7 @@ export interface JobLintState {
    *
    * REQUIRED BY THE PRODUCER'S TYPE AND OPTIONAL HERE, because a record written before the field
    * existed does not carry it. ABSENT IS UNKNOWN AND NEVER ZERO, and a present value that is not a
-   * finite non-negative number makes the payload unreadable rather than being coerced.
+   * finite non-negative INTEGER makes the payload unreadable, never rounded or truncated.
    *
    * NEVER RECOMPOSED FROM THE DIMENSIONS. Each dimension reports its own untiered count and this is
    * the producer's aggregate, not a total this build is entitled to compute: adding the dimensions
@@ -762,9 +762,9 @@ export const DIMENSIONS: readonly DimensionName[] = ["wiki", "kg"];
  * This is the guard a surface needs before it draws a verdict: the wire type says what the
  * producer sends, and a decoder that trusts it would render `{verdict: "nope"}` as a lint that
  * ran, found nothing and cleared the job. So the checks are positive and complete - the verdict
- * is one of the three, the count is a finite number at least zero, `blocked` is a boolean, and
- * `findingsByThreat` is either absent or an object of finite numbers - and anything that fails
- * one of them is `unreadable` with the raw value attached, NEVER coerced into `clean`.
+ * is one of the three, the count is a non-negative INTEGER, `blocked` is a boolean, and
+ * `findingsByThreat` is either absent or an object of non-negative INTEGER counts - and anything
+ * that fails one of them is `unreadable` with the raw value attached, NEVER coerced into `clean`.
  *
  * `undefined` is not garbage: it is the absence `jobLintPresence` reasons about.
  */
@@ -778,7 +778,7 @@ export function readJobLint(raw: unknown): JobLintReading {
   if (typeof verdict !== "string" || !LINT_DECISIONS.has(verdict)) {
     return { kind: "unreadable", raw };
   }
-  if (typeof findingCount !== "number" || !Number.isFinite(findingCount) || findingCount < 0) {
+  if (!isMeasuredCount(findingCount)) {
     return { kind: "unreadable", raw };
   }
   if (typeof blocked !== "boolean") return { kind: "unreadable", raw };
@@ -804,7 +804,7 @@ export function readJobLint(raw: unknown): JobLintReading {
       // A bucket the payload did not report stays absent: a zero nobody measured would be a
       // finding count the producer never published.
       if (value === undefined) continue;
-      if (typeof value !== "number" || !Number.isFinite(value)) return { kind: "unreadable", raw };
+      if (!isMeasuredCount(value)) return { kind: "unreadable", raw };
       buckets[threat] = value;
     }
   }
@@ -846,7 +846,8 @@ export type DimensionLintBox =
        * field existed says nothing about untiered findings, so the key is left off entirely and no
        * reader may supply a `0` that would turn "nobody told me" into "there are none". A PRESENT
        * `0` is a measurement and is kept as one. Read it through `readDimensionLint`, which makes a
-       * present value that is not a finite non-negative number `unreadable`.
+       * present value that is not a non-negative INTEGER `unreadable` - a fractional count is not a
+       * measurement.
        */
       readonly untieredCount?: number;
     }
@@ -895,8 +896,8 @@ export type DimensionLintReading =
  *
  * The guard is here for the same reason `readJobLint` exists: the wire type says what the producer
  * sends, and a renderer that trusted it would paint boxes over counts nobody could read. So every
- * check is positive - a known dimension name, a finite non-negative `findingCount`, a boolean
- * `blocked`, finite non-negative buckets, and a `skippedReason` that is a non-blank string - and
+ * check is positive - a known dimension name, a non-negative INTEGER `findingCount`, a boolean
+ * `blocked`, non-negative INTEGER buckets, and a `skippedReason` that is a non-blank string - and
  * anything that fails one of them is `unreadable` with the raw value attached. An unknown
  * `skippedReason` VALUE is carried and spelled out by the renderer rather than deleted here, the
  * same tolerance `dimensionOutcomes` applies to a reason it does not know.
@@ -924,7 +925,7 @@ export function readDimensionLint(raw: unknown): DimensionLintReading {
   let unstampedCount: number | undefined;
   const rawUnstamped = record.unstampedCount;
   if (rawUnstamped !== undefined) {
-    if (typeof rawUnstamped !== "number" || !Number.isFinite(rawUnstamped) || rawUnstamped < 0) {
+    if (!isMeasuredCount(rawUnstamped)) {
       return { kind: "unreadable", raw };
     }
     unstampedCount = rawUnstamped;
@@ -969,7 +970,7 @@ function readDimensionLintEntry(
   const record = value as Record<string, unknown>;
   const { findingCount, blocked, findingsByThreat, skippedReason } = record;
 
-  if (typeof findingCount !== "number" || !Number.isFinite(findingCount) || findingCount < 0) {
+  if (!isMeasuredCount(findingCount)) {
     return undefined;
   }
   if (typeof blocked !== "boolean") return undefined;
@@ -988,7 +989,7 @@ function readDimensionLintEntry(
       const bucket = counts[threat];
       // Absent stays absent: a zero nobody measured is a count the producer never published.
       if (bucket === undefined) continue;
-      if (typeof bucket !== "number" || !Number.isFinite(bucket) || bucket < 0) return undefined;
+      if (!isMeasuredCount(bucket)) return undefined;
       buckets[threat] = bucket;
     }
   }
@@ -1128,9 +1129,11 @@ function readMeasurement(record: Record<string, unknown>): MeasurementReading {
  *
  * The checks are the fields a header DRAWS or a box needs in order to attribute the run at all:
  * a non-blank `dimension` (exactly matched, like every other dimension comparison here), a
- * non-blank `scope` and `outcome` (kept verbatim, even when unknown), a finite non-negative
- * `rulesRun` and `findings`, a non-blank `startedAt`, and an `endedAt` / `durationMs` that are
- * either published properly or absent. `reason` is optional and, when present, must say something.
+ * non-blank `scope` and `outcome` (kept verbatim, even when unknown), a non-negative INTEGER
+ * `rulesRun` and `findings`, a non-blank `startedAt`, and an `endedAt` that is published properly
+ * or absent plus a `durationMs` that is a finite non-negative number (milliseconds are measured by
+ * a clock, not counted, so a fractional one is legal). `reason` is optional and, when present,
+ * must say something.
  *
  * THE WIRE TYPE ON `JobLintState` IS NOT ENOUGH: it promises this shape and the payload is the only
  * thing that can keep the promise, which is why the boxes call this and draw what it returns.
@@ -1182,7 +1185,7 @@ function readLintRun(value: unknown): LintRun | undefined {
   if (endedAt !== undefined && (typeof endedAt !== "string" || endedAt.trim() === "")) {
     return undefined;
   }
-  if (durationMs !== undefined && !isMeasuredCount(durationMs)) return undefined;
+  if (durationMs !== undefined && !isMeasuredDuration(durationMs)) return undefined;
   if (reason !== undefined && (typeof reason !== "string" || reason.trim() === "")) {
     return undefined;
   }
@@ -1206,8 +1209,29 @@ function readLintRun(value: unknown): LintRun | undefined {
   };
 }
 
-/** A count this build can draw: a finite, non-negative number. A string `"3"` is not one. */
+/**
+ * A COUNT this build can draw: a finite, non-negative INTEGER. A string `"3"` is not one, and
+ * neither is `1.5`.
+ *
+ * WHY THE INTEGER REQUIREMENT: a count is something a counter produced, so a FRACTION is not a
+ * measurement this build failed to round - it is a payload this build cannot read. Truncating it
+ * would invent a number nobody counted, and drawing it would put "1.5 findings" on screen, a
+ * number nothing can have counted. Only this predicate decides, so every count in the payload
+ * (`findingCount`, `untieredCount`, `unstampedCount`, the per-threat buckets, and a run's
+ * `rulesRun` / `findings`) answers with the same rule instead of its own copy of it.
+ */
 function isMeasuredCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * A DURATION this build can draw: a finite, non-negative number - and deliberately NOT an integer.
+ *
+ * Milliseconds are measured by a clock, not counted by a counter, so a fractional duration is a
+ * measurement. The integer rule above is about counts; applying it here would make a legal run
+ * unreadable for reporting `12.5` ms.
+ */
+function isMeasuredDuration(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 

@@ -1100,6 +1100,89 @@ describe("readDimensionLint: absent, empty, measured and unreadable are four fac
   }
 });
 
+describe("a count is an INTEGER: a fraction is unreadable, never truncated", () => {
+  /*
+    A COUNT is something a counter produced, so a fraction is not a measurement this build failed
+    to round - it is a payload this build cannot read. Truncating `1.5` to `1` would invent a
+    number nobody counted, and drawing it would put "1.5 findings" on screen.
+  */
+  it("reads the JOB's fractional `findingCount` as unreadable", () => {
+    const raw = { verdict: "proceed", findingCount: 1.5, blocked: false };
+    expect(readJobLint(raw)).toEqual({ kind: "unreadable", raw });
+  });
+
+  it("reads the JOB's fractional `untieredCount` as unreadable", () => {
+    const raw = { verdict: "proceed", findingCount: 2, blocked: false, untieredCount: 1.5 };
+    expect(readJobLint(raw)).toEqual({ kind: "unreadable", raw });
+  });
+
+  it("reads a fractional JOB bucket as unreadable", () => {
+    const raw = { verdict: "proceed", findingCount: 1, blocked: false, findingsByThreat: { HIGH: 0.5 } };
+    expect(readJobLint(raw)).toEqual({ kind: "unreadable", raw });
+  });
+
+  it("reads a DIMENSION's fractional `findingCount` as unreadable", () => {
+    const raw = {
+      verdict: "proceed",
+      findingsByThreat: {},
+      findingCount: 1,
+      blocked: false,
+      byDimension: { wiki: { findingCount: 1.5, blocked: false } },
+    };
+    expect(readDimensionLint(raw)).toEqual({ kind: "unreadable", raw });
+  });
+
+  it("reads a DIMENSION's fractional `untieredCount` as unreadable", () => {
+    const raw = {
+      verdict: "proceed",
+      findingsByThreat: {},
+      findingCount: 2,
+      blocked: false,
+      byDimension: { wiki: { findingCount: 2, blocked: false, untieredCount: 1.5 } },
+    };
+    expect(readDimensionLint(raw)).toEqual({ kind: "unreadable", raw });
+  });
+
+  it("reads a fractional DIMENSION bucket as unreadable", () => {
+    const raw = {
+      verdict: "proceed",
+      findingsByThreat: {},
+      findingCount: 1,
+      blocked: false,
+      byDimension: { wiki: { findingCount: 1, blocked: false, findingsByThreat: { HIGH: 0.5 } } },
+    };
+    expect(readDimensionLint(raw)).toEqual({ kind: "unreadable", raw });
+  });
+
+  it("reads a fractional `unstampedCount` as unreadable", () => {
+    const raw = {
+      verdict: "proceed",
+      findingsByThreat: {},
+      findingCount: 0,
+      blocked: false,
+      byDimension: {},
+      unstampedCount: 0.5,
+    };
+    expect(readDimensionLint(raw)).toEqual({ kind: "unreadable", raw });
+  });
+
+  it("still reads INTEGER counts as the measurements they are", () => {
+    // The boundary the rule keeps: zero and a plain integer are counts, and they survive.
+    const job = { verdict: "proceed", findingCount: 2, blocked: false, untieredCount: 0 };
+    expect(readJobLint(job).kind).toBe("reported");
+    expect(
+      readDimensionLint({
+        verdict: "proceed",
+        findingsByThreat: {},
+        findingCount: 2,
+        blocked: false,
+        byDimension: { wiki: { findingCount: 2, blocked: false, findingsByThreat: { HIGH: 2 } } },
+        unstampedCount: 0,
+      }).kind,
+    ).toBe("measured");
+  });
+});
+
 describe("readDimensionLint: a dimension's MEASUREMENT is complete, a floor, or unknown", () => {
   /**
    * `unknown` IS THE ABSENT FIELD, and it is the state an old job arrives in. Nothing here may
