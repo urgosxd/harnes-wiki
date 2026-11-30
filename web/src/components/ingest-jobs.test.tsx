@@ -620,6 +620,20 @@ describe("IngestJobView: no label is welded to its value", () => {
           wiki: { findingCount: 3, findingsByThreat: { HIGH: 2, LOW: 1 }, blocked: false },
           kg: { findingCount: 0, findingsByThreat: {}, blocked: false },
         },
+        // The DECLARED RUN is part of the panel now, so the weld property has to walk it too: a
+        // label and its value on a run row are exactly the pair this property exists to protect.
+        lintRuns: [
+          {
+            dimension: "kg",
+            scope: "page-local",
+            outcome: "completed",
+            rulesRun: 7,
+            startedAt: "2026-01-01T00:00:01.000Z",
+            endedAt: "2026-01-01T00:00:02.500Z",
+            durationMs: 1500,
+            findings: 0,
+          },
+        ],
       },
     });
   }

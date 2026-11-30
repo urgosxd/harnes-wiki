@@ -10,6 +10,7 @@ import {
   type DimensionOutcome,
   type IngestJob,
   type JobLintState,
+  type LintRun,
 } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 
@@ -1660,3 +1661,409 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// The run record, and the floor it can carry
+// ---------------------------------------------------------------------------
+
+/**
+ * THE FOURTH MEMBER OF THE SAME FAMILY.
+ *
+ * This surface already refuses to draw absent as empty, empty as zero, or zero as "did not run".
+ * A FLOOR is the fourth: `HIGH 2` from a lint that was cut is not two, it is "at least two", and a
+ * box that draws it bare lies with a published number. So the floor gets a visible mark ON the
+ * numbers and a sentence of its own, `complete` gets its own sentence, and an old job that says
+ * nothing is UNKNOWN - never upgraded to `complete`, and never given the floor's mark.
+ *
+ * The run record lives in the same describe because it is the same trap from the other side: a run
+ * skipped for budget or failed did not measure, so it may not be drawn as a run that measured zero.
+ */
+describe("IngestJobView: a dimension's declared runs, and the measurement under them", () => {
+  /** One dimension's cut of the lint, as the producer publishes it. */
+  function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
+    return { findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides };
+  }
+
+  /** One invocation of the lint, exactly as `readLintRuns` hands it over. */
+  function run(overrides: Partial<LintRun> = {}): LintRun {
+    return {
+      dimension: "kg",
+      scope: "page-local",
+      outcome: "completed",
+      rulesRun: 7,
+      startedAt: "2026-01-01T00:00:01.000Z",
+      endedAt: "2026-01-01T00:00:02.500Z",
+      durationMs: 1500,
+      findings: 2,
+      ...overrides,
+    };
+  }
+
+  function box(name: "wiki" | "kg"): HTMLElement {
+    return screen.getByTestId(`lint-dimension-box-${name}`);
+  }
+
+  /** A payload whose two dimensions reconcile and carry no measurement and no runs at all. */
+  function bareBoxes(): JobLintState {
+    return lint({ findingCount: 0, byDimension: { wiki: dim(), kg: dim() } });
+  }
+
+  /**
+   * ONE payload whose KG found `found` findings, measured as the caller says.
+   *
+   * `absent` is the third state: the field is simply not there, which is an old job saying nothing -
+   * NOT `complete` and NOT a floor. Every payload here reconciles, so the boxes are drawn.
+   */
+  function kgFound(found: number, measurement: "complete" | "not-measured" | "absent"): JobLintState {
+    const buckets = found === 0 ? {} : { HIGH: found };
+    return lint({
+      findingCount: found,
+      findingsByThreat: buckets,
+      byDimension: {
+        wiki: dim(),
+        kg: dim({
+          findingCount: found,
+          findingsByThreat: buckets,
+          ...(measurement === "absent"
+            ? {}
+            : measurement === "complete"
+              ? { measurement: "complete" }
+              : { measurement: "not-measured", measurementReason: "lint-timeout" }),
+        }),
+      },
+    });
+  }
+
+
+  it("invents NOTHING when the payload carries no run record", () => {
+    /*
+      THE WHOLE POINT OF THE SEAM. A header that filled the gap with `corpus`, `0 ms` or `0 reglas`
+      would manufacture a run the producer never reported, and nothing on screen would let a reader
+      tell it from a reported one. So: no container, no placeholder, no `data-testid`, no scope word,
+      no duration, no rule count.
+
+      The KG's box is the one asserted for text: the wiki's box legitimately says `corpus` and
+      `reglas` in `wikiIngestScope`, which is a sentence about the 26 corpus rules and not a run.
+    */
+    const { container } = render(<IngestJobView job={job({ lint: bareBoxes() })} />);
+
+    // No node at all, anywhere: `queryAllByTestId` on the prefix is what catches an empty container.
+    expect(screen.queryAllByTestId(/^lint-dimension-run/)).toHaveLength(0);
+    expect(container.querySelectorAll(".dimension__run")).toHaveLength(0);
+
+    for (const name of ["wiki", "kg"] as const) {
+      const text = box(name).textContent ?? "";
+      expect(text).not.toMatch(/\d\s*(?:ms|s|min)\b/i);
+      expect(box(name).querySelectorAll("time")).toHaveLength(0);
+    }
+
+    const kg = box("kg").textContent ?? "";
+    expect(kg).not.toMatch(/\b(?:corpus|local|classifier)\b/i);
+    expect(kg).not.toMatch(/reglas?/i);
+  });
+
+  it("mounts each dimension's OWN runs under its own box, in one shape", () => {
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: { wiki: dim(), kg: dim() },
+            lintRuns: [
+              run({ dimension: "kg", scope: "page-local" }),
+              run({ dimension: "wiki", scope: "corpus", rulesRun: 26 }),
+            ],
+          }),
+        })}
+      />,
+    );
+
+    // Each box declares its own run: the KG's page-local pass is not the wiki's corpus pass.
+    expect(box("kg").textContent ?? "").toContain(ingestText("runScopeWord")("page-local"));
+    expect(box("kg").textContent ?? "").not.toContain(ingestText("runScopeWord")("corpus"));
+    expect(box("wiki").textContent ?? "").toContain(ingestText("runScopeWord")("corpus"));
+    expect(box("wiki").textContent ?? "").toContain(ingestText("runRuleCount")(26));
+    // Two runs, two records: one per box here, and neither is duplicated into the other.
+    expect(screen.getAllByTestId("lint-dimension-run-kg-record")).toHaveLength(1);
+    expect(screen.getAllByTestId("lint-dimension-run-wiki-record")).toHaveLength(1);
+  });
+
+  it("declares an unreadable run list instead of drawing a job that ran nothing", () => {
+    // A payload whose records cannot be read is NOT a job with no runs: silence would be a claim.
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: { wiki: dim(), kg: dim() },
+            lintRuns: [{ dimension: "kg", rulesRun: "seven" } as unknown as LintRun],
+          }),
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("lint-runs-unreadable").textContent).toBe(
+      ingestText("runUnreadable"),
+    );
+    expect(screen.queryAllByTestId(/^lint-dimension-run-\w+-record/)).toHaveLength(0);
+  });
+
+  it("marks a FLOOR on the numbers and states it in its own sentence", () => {
+    // The floor is the state that must never look exact: the mark rides every tier row and the
+    // sentence says why, in prose, from the reason the payload published.
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 42,
+            findingsByThreat: { HIGH: 2, LOW: 40 },
+            byDimension: {
+              kg: dim({
+                findingCount: 42,
+                findingsByThreat: { HIGH: 2, LOW: 40 },
+                measurement: "not-measured",
+                measurementReason: "lint-timeout",
+              }),
+              wiki: dim(),
+            },
+          }),
+        })}
+      />,
+    );
+
+    const floor = screen.getByTestId("lint-dimension-measurement-floor-kg");
+    expect(floor.textContent).toBe(
+      ingestText("measurementFloor")(ingestText("measurementReasonLintTimeout")),
+    );
+    // The form the owner fixed, in the copy module and therefore on screen.
+    expect(floor.textContent).toContain("estos números son un piso");
+    // The English enum token never reaches the screen.
+    expect(floor.textContent).not.toContain("lint-timeout");
+
+    // A visible mark ON the numbers, not only a sentence below them.
+    expect(screen.getByTestId("lint-dimension-threat-kg-HIGH").textContent).toBe(
+      ingestText("threatRowFloor")("HIGH", 2),
+    );
+    expect(screen.getByTestId("lint-dimension-threat-kg-HIGH").getAttribute("data-threat-floor")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("lint-dimension-threat-kg-LOW").textContent).toContain("≥40");
+  });
+
+  it("renders `not-measured` and `complete` with DIFFERENT text, so no copy edit can collapse them", () => {
+    /*
+      A COMPARISON, NOT A `toContain`. If a future edit gave the floor the sentence of a complete
+      measurement, `HIGH 2` would read as exact and the panel would lie - so the two rendered strings
+      are compared to each other and to the module, not just searched.
+    */
+    const { unmount } = render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 2,
+            findingsByThreat: { HIGH: 2 },
+            byDimension: {
+              kg: dim({ findingCount: 2, findingsByThreat: { HIGH: 2 }, measurement: "complete" }),
+              wiki: dim(),
+            },
+          }),
+        })}
+      />,
+    );
+    const completeText = screen.getByTestId("lint-dimension-measurement-complete-kg").textContent;
+    const completeNumbers = screen.getByTestId("lint-dimension-threat-kg-HIGH").textContent;
+    unmount();
+
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 2,
+            findingsByThreat: { HIGH: 2 },
+            byDimension: {
+              kg: dim({
+                findingCount: 2,
+                findingsByThreat: { HIGH: 2 },
+                measurement: "not-measured",
+                measurementReason: "lint-failed",
+              }),
+              wiki: dim(),
+            },
+          }),
+        })}
+      />,
+    );
+    const floorText = screen.getByTestId("lint-dimension-measurement-floor-kg").textContent;
+    const floorNumbers = screen.getByTestId("lint-dimension-threat-kg-HIGH").textContent;
+
+    expect(completeText).toBe(ingestText("measurementComplete"));
+    expect(floorText).not.toBe(completeText);
+    expect(floorText).toBe(
+      ingestText("measurementFloor")(ingestText("measurementReasonLintFailed")),
+    );
+    // And the numbers themselves changed shape: a floor cannot be read as a value.
+    expect(completeNumbers).toBe(ingestText("threatRow")("HIGH", 2));
+    expect(floorNumbers).toBe(ingestText("threatRowFloor")("HIGH", 2));
+    expect(floorNumbers).not.toBe(completeNumbers);
+  });
+
+  it("says it does NOT KNOW when the payload has no measurement: no floor mark, no complete claim", () => {
+    // An old job is unknown, and unknown is a state - not a floor, and not a value dressed as one.
+    render(<IngestJobView job={job({ lint: bareBoxes() })} />);
+
+    const unknown = screen.getByTestId("lint-dimension-measurement-unknown-kg");
+    expect(unknown.textContent).toBe(ingestText("measurementUnknown"));
+    expect(unknown.getAttribute("data-lint-measurement")).toBe("unknown");
+    // "no sé qué pasó" and "me cortaron" are not the same fact, and neither node is the other's.
+    expect(screen.queryByTestId("lint-dimension-measurement-floor-kg")).toBeNull();
+    expect(screen.queryByTestId("lint-dimension-measurement-complete-kg")).toBeNull();
+    // It does not print the FLOOR's sentence, and it makes no "complete" claim either: it says it
+    // does not know, which is the third state.
+    expect(unknown.textContent).not.toContain("estos números son un piso");
+    expect(unknown.textContent).not.toContain(ingestText("measurementComplete"));
+    expect(unknown.textContent).toContain("no se sabe");
+    // No floor mark on the numbers either.
+    expect(
+      screen.getByTestId("lint-dimension-threat-kg-HIGH").getAttribute("data-threat-floor"),
+    ).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // The attribute claims only the measurement the box DRAWS, from ONE derivation
+  // -------------------------------------------------------------------------
+
+  /*
+    AN ATTRIBUTE IS A PROMISE THAT SOMETHING ON SCREEN BACKS IT, and the box carries one
+    (`data-lint-measurement`). Two ways it could come to lie:
+
+      - a SECOND reading of the wire, so the attribute and the box's own wording derive the same
+        value from two expressions - equal today, two owners tomorrow. The derivation therefore
+        happens in exactly one expression and the attribute reads it;
+      - a box that draws no measurement at all - `not-run`, `no-entry` - wearing a measurement the
+        reader cannot see. No stylesheet keys on it today, so nothing on screen would contradict
+        it, which is precisely how it would come to be believed. So it wears none.
+  */
+
+  it("derives the measurement in ONE expression, so the attribute cannot disagree with the box", () => {
+    // The source itself, read by the bundler: no filesystem access and no path to get wrong.
+    const sources = import.meta.glob("./IngestJobView.tsx", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }) as Record<string, string>;
+    const source = Object.values(sources)[0] ?? "";
+
+    // Guard the guard: an empty glob would make the count below read as a passing zero.
+    expect(source).toContain("export function IngestJobView");
+    // `entry.measurement?.kind` is the derivation. Re-spelling it at the attribute - or anywhere
+    // else in the box - is how one owner of "how were these counts measured" becomes two.
+    expect(source.split("entry.measurement?.kind").length - 1).toBe(1);
+  });
+
+  it("states in the attribute exactly the measurement it draws, for all three states", () => {
+    const cases = [
+      { measurement: "complete", attribute: "complete", node: "complete" },
+      { measurement: "not-measured", attribute: "not-measured", node: "floor" },
+      { measurement: "absent", attribute: "unknown", node: "unknown" },
+    ] as const;
+
+    for (const each of cases) {
+      const drawn = render(<IngestJobView job={job({ lint: kgFound(2, each.measurement) })} />);
+      expect(box("kg").getAttribute("data-lint-measurement")).toBe(each.attribute);
+      // And the box draws the state the attribute states, so the mark is not a bare claim.
+      expect(screen.getByTestId(`lint-dimension-measurement-${each.node}-kg`)).toBeDefined();
+      drawn.unmount();
+    }
+  });
+
+  it("carries no measurement attribute on a box that draws no measurement at all", () => {
+    /*
+      A `not-run` box whose payload still carries `measurement` is the dangerous shape: the reader
+      KEEPS it (a cut run is real information), the box draws no measurement wording, so an
+      attribute alone would state a measurement nothing on screen supports.
+    */
+    const skipped = render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: {
+              wiki: dim({
+                skippedReason: "declined",
+                measurement: "not-measured",
+                measurementReason: "lint-failed",
+              }),
+              kg: dim(),
+            },
+          }),
+        })}
+      />,
+    );
+
+    const notRun = screen.getByTestId("lint-dimension-box-wiki");
+    expect(notRun.getAttribute("data-lint-box")).toBe("not-run");
+    expect(notRun.getAttribute("data-lint-measurement")).toBeNull();
+    // Nothing inside it either: no measurement line, so no measurement mark anywhere in the box.
+    expect(notRun.querySelectorAll("[data-lint-measurement]")).toHaveLength(0);
+    // The rule is about THIS box's rendering, not about switching the mark off everywhere: the KG
+    // box states counts and carries its state, unknown one included.
+    expect(box("kg").getAttribute("data-lint-measurement")).toBe("unknown");
+    skipped.unmount();
+
+    // `no-entry`: the payload reports the KG and says nothing about the wiki, so the wiki's box is a
+    // declared absence - it draws no measurement, and it claims none.
+    render(
+      <IngestJobView job={job({ lint: lint({ findingCount: 0, byDimension: { kg: dim() } }) })} />,
+    );
+    const noEntry = screen.getByTestId("lint-dimension-box-wiki");
+    expect(noEntry.getAttribute("data-lint-box")).toBe("no-entry");
+    expect(noEntry.getAttribute("data-lint-measurement")).toBeNull();
+    expect(noEntry.querySelectorAll("[data-lint-measurement]")).toHaveLength(0);
+  });
+
+  /**
+   * The box's OWN total sentence: the claim about what the run found, above the tier rows.
+   *
+   * `Total` is the right word for it because the defect this suite pins lives exactly here: the tier
+   * rows carry `≥` and the floor sentence arrives before the counts, and this sentence went on
+   * declaring an exact count - or, worse, a measured nothing - right underneath them.
+   */
+  function total(dimension: "wiki" | "kg"): string {
+    return screen.getByTestId(`lint-dimension-sentence-${dimension}`).textContent ?? "";
+  }
+
+  it("keeps the FLOOR of zero marked on every tier, not only in the prose", () => {
+    /*
+      THE ZERO IS THE CASE THAT LOOKS LIKE NO MARK IS NEEDED: there is nothing to inflate, so a floor
+      of zero could be argued to need no `≥`. It does: the floor says the count was CUT, so `0` is
+      where counting stopped and not where findings ran out, and an unmarked `HIGH: 0` beside a
+      cut-run sentence is a measured zero the payload never measured.
+    */
+    render(<IngestJobView job={job({ lint: kgFound(0, "not-measured") })} />);
+
+    for (const tier of ["HIGH", "MEDIUM", "LOW"] as const) {
+      const row = screen.getByTestId(`lint-dimension-threat-kg-${tier}`);
+      expect(row.textContent).toBe(ingestText("threatRowFloor")(tier, 0));
+      expect(row.getAttribute("data-threat-floor")).toBe("true");
+    }
+  });
+
+  it("states a floor that published NO reason, instead of a cut nobody explains", () => {
+    // `not-measured` without a reason is still a floor: the cut is known and the cause is not.
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: { wiki: dim(), kg: dim({ measurement: "not-measured" }) },
+          }),
+        })}
+      />,
+    );
+
+    const floor = screen.getByTestId("lint-dimension-measurement-floor-kg");
+    expect(floor.textContent).toBe(ingestText("measurementFloorUnstated"));
+    expect(floor.getAttribute("data-lint-measurement")).toBe("floor");
+  });
+});
+

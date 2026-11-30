@@ -14,6 +14,7 @@ import {
   lintReconciliation,
   readDimensionLint,
   readJobLint,
+  readLintRuns,
   POLL_INITIAL_MS,
   POLL_MAX_MS,
   stageLabel,
@@ -1021,6 +1022,198 @@ describe("readDimensionLint: absent, empty, measured and unreadable are four fac
       // Garbage is never "nothing measured" and never "did not run": it is this build failing
       // to hear what the payload said.
       expect(readDimensionLint(raw)).toEqual({ kind: "unreadable", raw });
+    });
+  }
+});
+
+describe("readDimensionLint: a dimension's MEASUREMENT is complete, a floor, or unknown", () => {
+  /**
+   * `unknown` IS THE ABSENT FIELD, and it is the state an old job arrives in. Nothing here may
+   * upgrade it: a default of `complete` would turn "nobody told me how this was measured" into
+   * "it measured everything", and `not-measured` is the opposite fact - the run was CUT.
+   */
+  const withMeasurement = (entry: Record<string, unknown>) => ({
+    verdict: "proceed",
+    findingsByThreat: { HIGH: 2 },
+    findingCount: 2,
+    blocked: false,
+    byDimension: { wiki: { findingCount: 2, findingsByThreat: { HIGH: 2 }, blocked: false }, ...entry },
+  });
+
+  it("adds NO `measurement` key at all when the payload does not carry one", () => {
+    // Not `measurement: undefined`: the key is absent, so the renderer's unknown branch is reached
+    // by the payload's own silence and by nothing else.
+    const reading = readDimensionLint(withMeasurement({}));
+    expect(reading.kind).toBe("measured");
+    const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
+    expect(wiki).toEqual({
+      name: "wiki",
+      blocked: false,
+      box: { kind: "found-findings", findingCount: 2, findingsByThreat: { HIGH: 2 } },
+    });
+    // `toEqual` above already proves the shape; this states the thing it is proving.
+    expect(wiki !== undefined && "measurement" in wiki).toBe(false);
+  });
+
+  it("reads `complete` as a measurement of values", () => {
+    const reading = readDimensionLint(withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: "complete" } }));
+    const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
+    expect(wiki?.measurement).toEqual({ kind: "complete" });
+  });
+
+  it("reads `not-measured` with its reason as a FLOOR, reason and all", () => {
+    for (const reason of ["lint-failed", "lint-timeout"] as const) {
+      const reading = readDimensionLint(
+        withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: "not-measured", measurementReason: reason } }),
+      );
+      const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
+      expect(wiki?.measurement).toEqual({ kind: "not-measured", reason });
+    }
+  });
+
+  it("keeps a floor whose reason this build does not know, instead of deleting the reason", () => {
+    const reading = readDimensionLint(
+      withMeasurement({
+        wiki: { findingCount: 2, blocked: false, measurement: "not-measured", measurementReason: "lint-cancelled" },
+      }),
+    );
+    const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
+    expect(wiki?.measurement).toEqual({ kind: "not-measured", reason: "lint-cancelled" });
+  });
+
+  it("keeps a floor that states no reason as a floor, never as unknown", () => {
+    const reading = readDimensionLint(
+      withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: "not-measured" } }),
+    );
+    const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
+    expect(wiki?.measurement).toEqual({ kind: "not-measured", reason: undefined });
+  });
+
+  it("carries the measurement on a NOT-RUN entry too, because both paths must state it", () => {
+    const reading = readDimensionLint(
+      withMeasurement({
+        wiki: { findingCount: 0, blocked: false, skippedReason: "declined", measurement: "not-measured", measurementReason: "lint-failed" },
+      }),
+    );
+    const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
+    expect(wiki?.box).toEqual({ kind: "not-run", reason: "declined" });
+    expect(wiki?.measurement).toEqual({ kind: "not-measured", reason: "lint-failed" });
+  });
+
+  const CONTRADICTIONS: Array<[string, Record<string, unknown>]> = [
+    ["a reason with no measurement", { measurementReason: "lint-failed" }],
+    ["`complete` beside a reason for being cut", { measurement: "complete", measurementReason: "lint-timeout" }],
+    ["a measurement value this build does not know", { measurement: "partial" }],
+    ["a blank reason", { measurement: "not-measured", measurementReason: "  " }],
+    ["a non-string reason", { measurement: "not-measured", measurementReason: 7 }],
+  ];
+
+  for (const [label, entry] of CONTRADICTIONS) {
+    it(`reads ${label} as unreadable instead of choosing a reading`, () => {
+      const raw = withMeasurement({ wiki: { findingCount: 2, blocked: false, ...entry } });
+      expect(readDimensionLint(raw)).toEqual({ kind: "unreadable", raw });
+    });
+  }
+});
+
+describe("readLintRuns: 0 to 3 invocations of ONE lint, and each reports what it ran", () => {
+  /** One run exactly as the producer publishes it. */
+  const run = (overrides: Record<string, unknown> = {}) => ({
+    dimension: "kg",
+    scope: "page-local",
+    rulesRun: 7,
+    startedAt: "2026-01-01T00:00:01.000Z",
+    endedAt: "2026-01-01T00:00:02.500Z",
+    durationMs: 1500,
+    findings: 2,
+    outcome: "completed",
+    ...overrides,
+  });
+
+  const withRuns = (lintRuns: unknown) => ({
+    verdict: "proceed",
+    findingsByThreat: {},
+    findingCount: 0,
+    blocked: false,
+    ...(lintRuns === undefined ? {} : { lintRuns }),
+  });
+
+  it("is ABSENT when the payload has no lint, or a lint with no run records", () => {
+    // A job whose lint never ran has nothing to say here, and saying "zero runs" would be a claim.
+    expect(readLintRuns(undefined)).toEqual({ kind: "absent" });
+    expect(readLintRuns(withRuns(undefined))).toEqual({ kind: "absent" });
+  });
+
+  it("reads an empty list as zero runs, which draws nothing and claims nothing", () => {
+    expect(readLintRuns(withRuns([]))).toEqual({ kind: "runs", runs: [] });
+  });
+
+  it("reads a record verbatim: dimension, scope, rules, times, findings and outcome", () => {
+    expect(readLintRuns(withRuns([run()]))).toEqual({ kind: "runs", runs: [run()] });
+  });
+
+  it("keeps an end stamp and a duration when published, and invents neither when absent", () => {
+    // A FAILED run may never have closed its window: requiring an end would turn a visible failure
+    // into an unreadable record, and the reason is the point of the record.
+    const failed = run({ outcome: "failed", reason: "provider refused the batch", endedAt: undefined, durationMs: undefined });
+    const reading = readLintRuns(withRuns([failed]));
+    expect(reading.kind).toBe("runs");
+    const first = reading.kind === "runs" ? reading.runs[0] : undefined;
+    expect(first).toEqual({
+      dimension: "kg",
+      scope: "page-local",
+      outcome: "failed",
+      rulesRun: 7,
+      startedAt: "2026-01-01T00:00:01.000Z",
+      findings: 2,
+      reason: "provider refused the batch",
+    });
+    expect(first !== undefined && "endedAt" in first).toBe(false);
+    expect(first !== undefined && "durationMs" in first).toBe(false);
+  });
+
+  it("keeps a scope and an outcome this build cannot translate, instead of dropping the run", () => {
+    // The vocabulary rule: an unknown token is rendered AS ITSELF. Deleting the record would erase
+    // an invocation that really happened, and no other line on this surface would report it.
+    const reading = readLintRuns(
+      withRuns([run({ scope: "stack-wide", outcome: "aborted" })]),
+    );
+    const first = reading.kind === "runs" ? reading.runs[0] : undefined;
+    expect(first?.scope).toBe("stack-wide");
+    expect(first?.outcome).toBe("aborted");
+  });
+
+  it("carries NO verdict and NO blocking flag, whatever the payload says", () => {
+    // A run reports what ran; the JOB decides what it means. A payload that smuggles a verdict into
+    // a run cannot make this build publish a second opinion.
+    const reading = readLintRuns(
+      withRuns([run({ verdict: "dismiss", blocked: true })]),
+    );
+    const first = reading.kind === "runs" ? reading.runs[0] : undefined;
+    expect(first).toBeDefined();
+    expect(first !== undefined && "verdict" in first).toBe(false);
+    expect(first !== undefined && "blocked" in first).toBe(false);
+  });
+
+  const GARBAGE: Array<[string, unknown]> = [
+    ["a `lintRuns` that is not an array", withRuns({ one: run() })],
+    ["a run that is not an object", withRuns([42])],
+    ["a run with a blank dimension", withRuns([run({ dimension: "  " })])],
+    ["a run with no scope", withRuns([run({ scope: undefined })])],
+    ["a run with no outcome", withRuns([run({ outcome: undefined })])],
+    ["a run whose `rulesRun` is a string", withRuns([run({ rulesRun: "7" })])],
+    ["a run with a negative `findings`", withRuns([run({ findings: -1 })])],
+    ["a run with an infinite `durationMs`", withRuns([run({ durationMs: Number.POSITIVE_INFINITY })])],
+    ["a run with a blank start", withRuns([run({ startedAt: "" })])],
+    ["a run with a non-string end", withRuns([run({ endedAt: 12 })])],
+    ["a run with a blank reason", withRuns([run({ outcome: "failed", reason: " " })])],
+    ["one good run and one broken one", withRuns([run(), run({ rulesRun: null })])],
+  ];
+
+  for (const [label, raw] of GARBAGE) {
+    it(`reads ${label} as an unreadable LIST, never as fewer runs`, () => {
+      // One broken entry spoils the list: the rest would be a subset presented as the payload's.
+      expect(readLintRuns(raw)).toEqual({ kind: "unreadable", raw });
     });
   }
 });

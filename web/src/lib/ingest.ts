@@ -420,6 +420,36 @@ export type DimensionSkipReason = "not-in-route" | "disabled" | "declined" | "no
 export type DimensionLintSkipReason = "disabled" | "declined" | "not-attempted";
 
 /**
+ * How a dimension's counts were MEASURED, as `byDimension[name].measurement` reports it.
+ *
+ * TWO values, and the field's ABSENCE is the third state: a job produced before the field existed.
+ * `${undefined}` is not a default to be filled in - an old job is UNKNOWN, and this reader never
+ * invents `complete` for a payload that does not say it.
+ */
+export type DimensionMeasurementState = "complete" | "not-measured";
+
+/**
+ * Why the counts are a FLOOR instead of a value: the lint did not finish its sweep.
+ *
+ * Two ways to be cut, and the operator's next step differs, so they stay apart. A value this build
+ * does not know is still carried (`DimensionMeasurement.reason` is a string) rather than deleted:
+ * dropping a reported reason hides the one thing the payload was explaining.
+ */
+export type DimensionMeasurementReason = "lint-failed" | "lint-timeout";
+
+/**
+ * A dimension's measurement, NORMALISED out of the wire's flat pair of fields.
+ *
+ * THREE STATES AND NO DEFAULT: `undefined` means the payload does not say (unknown), `complete`
+ * means the counts are values, and `not-measured` means the run was cut so the counts are a FLOOR.
+ * The floor is the state this type exists for: `HIGH 2` from a run that was cut is NOT the number
+ * two, it is "at least two", and a surface that draws it bare is lying with a published number.
+ */
+export type DimensionMeasurement =
+  | { readonly kind: "complete" }
+  | { readonly kind: "not-measured"; readonly reason: string | undefined };
+
+/**
  * One dimension's contribution to the job's lint, as `lint.byDimension[name]` reports it.
  *
  * `blocked` is carried because the wire carries it, and it decides NOTHING: whether a dimension's
@@ -443,7 +473,89 @@ export interface DimensionLintState {
   readonly blocked: boolean;
   /** Present when it did not run, and then it decides the state whatever the counts say. */
   readonly skippedReason?: DimensionLintSkipReason;
+  /**
+   * How this dimension's counts were measured, when the producer says.
+   *
+   * OPTIONAL, and the absence is a state, not a default: a job older than this field is UNKNOWN,
+   * and filling in `complete` here would upgrade "nobody told me" into "it measured everything" - the
+   * family of lies (absent / empty / zero / floor) this surface keeps apart.
+   */
+  readonly measurement?: DimensionMeasurementState;
+  /**
+   * Why the counts are a floor, when `measurement` is `not-measured`. Never drawn as its own token:
+   * the renderer maps it into prose.
+   */
+  readonly measurementReason?: string;
 }
+
+/**
+ * The scopes ONE lint run can cover, as the wire names them.
+ *
+ * The threat classifier over a single document, the KG stack lint inside the transaction, and the
+ * wiki corpus lint after the compile. These are three INVOCATIONS OF ONE LINT, not three systems -
+ * which is why they share a record shape and a renderer.
+ */
+export type LintRunScope = "page-local" | "corpus" | "threat-classifier";
+
+/** How one run of the lint ended. A run that did not measure is never drawn as one that measured 0. */
+export type LintRunOutcome = "completed" | "skipped-budget" | "failed";
+
+/**
+ * ONE run of the lint, as `lint.lintRuns[]` reports it.
+ *
+ * A RUN REPORTS WHAT RAN. It carries NO verdict and NO blocking flag, deliberately and permanently:
+ * whether a run's findings block the job is the JOB's decision, already published as
+ * `lint.verdict` and `lint.blocked`. A per-run verdict would be a second opinion this build would
+ * have to derive, and deriving it is the fabrication `wikiGateParticipation` exists to prevent.
+ *
+ * ## The three fields that are not a closed union, and why
+ *
+ * `scope` and `outcome` are typed as `string`, not as `LintRunScope` / `LintRunOutcome`: the
+ * reader below is the gate between the wire and this type, and it keeps a token it does not know AS
+ * ITSELF instead of deleting the run over vocabulary - the same rule `skippedReason` follows. The
+ * closed unions are exported beside this type so a renderer can name the values it does translate.
+ *
+ * ## Why `endedAt` and `durationMs` are optional although the producer publishes them
+ *
+ * A FAILED run may never have closed its window. Requiring an end stamp would make the record
+ * unreadable, and the failure - with the reason that is the whole point of the record - would
+ * vanish into "this payload cannot be read". Optional means the header draws the time it has and
+ * no line for the one it does not, which is the rule every other timestamp on this surface follows.
+ */
+export interface LintRun {
+  /** Which dimension this invocation belongs to, exactly as the wire names it. Matched exactly. */
+  readonly dimension: string;
+  /** `page-local` | `corpus` | `threat-classifier`, or a token this build does not translate. */
+  readonly scope: string;
+  /** `completed` | `skipped-budget` | `failed`, or a token this build does not translate. */
+  readonly outcome: string;
+  /** How many rules this invocation executed before it ended. */
+  readonly rulesRun: number;
+  /** When it started, verbatim: never reformatted, so it cannot disagree with the payload. */
+  readonly startedAt: string;
+  /** When it ended, when it published an end. Absent draws no end line, never a placeholder. */
+  readonly endedAt?: string;
+  /** What it measured as its own duration, in milliseconds. Never derived from two stamps. */
+  readonly durationMs?: number;
+  /** Findings this run reported at the time it ended. A number it published, floor or not. */
+  readonly findings: number;
+  /** Why a `skipped-budget` or `failed` run did not complete, verbatim from the payload. */
+  readonly reason?: string;
+}
+
+/**
+ * What a job's run records read as.
+ *
+ * `absent` (no `lintRuns` key at all) and `runs: []` (a job that ran no lint) are two different
+ * facts of the same family as `absent` / `{}` in `readDimensionLint`, and neither draws a node.
+ * `unreadable` is the third and it is DECLARED, never drawn as an absence: a payload whose runs
+ * cannot be read would otherwise become "this job ran nothing", which is a claim. One unreadable
+ * entry spoils the list - the remaining ones would be a subset presented as the payload's.
+ */
+export type LintRunsReading =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly raw: unknown }
+  | { readonly kind: "runs"; readonly runs: readonly LintRun[] };
 
 /**
  * The lint half of an ingest-job snapshot.
@@ -491,6 +603,13 @@ export interface JobLintState {
    * report the field at all. Both render no block, and neither may be drawn as the other.
    */
   readonly unstampedCount?: number;
+  /**
+   * The lint's invocations, when the producer reports them: 0 to 3 runs per job.
+   *
+   * Additive and optional, like every other field below the aggregates. Read it through
+   * `readLintRuns`, never directly, and never give a run a verdict - see `LintRun`.
+   */
+  readonly lintRuns?: readonly LintRun[];
 }
 
 /**
@@ -678,6 +797,13 @@ export interface DimensionLintEntry {
    * it decides `box`, because the block is a contribution and not a measurement.
    */
   readonly blocked?: boolean;
+  /**
+   * How this dimension's counts were measured, normalised by the reader.
+   *
+   * `undefined` is the UNKNOWN state and it is NOT `complete`: it means the payload does not say,
+   * which is what every job produced before the field existed looks like. Never defaulted here.
+   */
+  readonly measurement?: DimensionMeasurement;
 }
 
 /**
@@ -765,10 +891,14 @@ export function readDimensionLint(raw: unknown): DimensionLintReading {
   return { kind: "measured", dimensions, unstampedCount };
 }
 
-/** One entry's box and block, or `undefined` when the shape is one this build cannot read. */
+/** One entry's box, block and measurement, or `undefined` when the shape cannot be read. */
 function readDimensionLintEntry(
   value: unknown,
-): { readonly box: DimensionLintBox; readonly blocked: boolean } | undefined {
+): {
+  readonly box: DimensionLintBox;
+  readonly blocked: boolean;
+  readonly measurement?: DimensionMeasurement;
+} | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   const { findingCount, blocked, findingsByThreat, skippedReason } = record;
@@ -797,11 +927,25 @@ function readDimensionLintEntry(
     }
   }
 
+  /*
+    THE MEASUREMENT IS READ BEFORE THE STATE BRANCHES, so BOTH paths carry it and neither can
+    forget it. It is spread in ONLY when the payload carried the field: an object with
+    `measurement: undefined` and an object without the key are different shapes under
+    `exactOptionalPropertyTypes`, and the absent key is the UNKNOWN state.
+  */
+  const measured = readMeasurement(record);
+  if (measured.kind === "unreadable") return undefined;
+  const measurement = measured.kind === "read" ? measured.measurement : undefined;
+
   // A reason decides the state WHATEVER the counts say: a dimension that did not run cannot have
   // measured findings, so counts beside a reason are the contradiction, and the reason explains it.
   if (skippedReason !== undefined) {
     if (typeof skippedReason !== "string" || skippedReason.trim() === "") return undefined;
-    return { box: { kind: "not-run", reason: skippedReason.trim() }, blocked };
+    return {
+      box: { kind: "not-run", reason: skippedReason.trim() },
+      blocked,
+      ...(measurement === undefined ? {} : { measurement }),
+    };
   }
 
   return {
@@ -810,7 +954,147 @@ function readDimensionLintEntry(
         ? { kind: "found-nothing" }
         : { kind: "found-findings", findingCount, findingsByThreat: buckets },
     blocked,
+    ...(measurement === undefined ? {} : { measurement }),
   };
+}
+
+/** What one entry's measurement fields read as. THREE answers, and the third is the absence. */
+type MeasurementReading =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "read"; readonly measurement: DimensionMeasurement };
+
+/**
+ * `measurement` and `measurementReason`, read as ONE fact instead of two independent fields.
+ *
+ * The pairs that are allowed are exactly the ones the contract describes, and the pairs that
+ * contradict themselves are unreadable rather than interpreted:
+ *
+ *  - absent state + absent reason  -> UNKNOWN. Not `complete`, and nothing is filled in;
+ *  - `complete` + absent reason    -> the counts are values;
+ *  - `not-measured` + absent reason -> still a FLOOR. The payload stated the cut and not why, and
+ *    dropping the floor to a mere "unknown" would turn a minimum into a value;
+ *  - `not-measured` + reason       -> the floor, with the reason carried (unknown vocabularies
+ *    included: the renderer spells an untranslated one raw rather than deleting it);
+ *  - a reason with no state, `complete` WITH a reason for being cut, or a state this build does not
+ *    know -> unreadable. Each is a payload nobody wrote, and choosing a reading would be inventing
+ *    the policy that produced it.
+ */
+function readMeasurement(record: Record<string, unknown>): MeasurementReading {
+  const { measurement, measurementReason } = record;
+
+  if (measurement === undefined) {
+    return measurementReason === undefined ? { kind: "absent" } : { kind: "unreadable" };
+  }
+  if (measurement === "complete") {
+    return measurementReason === undefined
+      ? { kind: "read", measurement: { kind: "complete" } }
+      : { kind: "unreadable" };
+  }
+  if (measurement !== "not-measured") return { kind: "unreadable" };
+  if (measurementReason === undefined) {
+    return { kind: "read", measurement: { kind: "not-measured", reason: undefined } };
+  }
+  if (typeof measurementReason !== "string" || measurementReason.trim() === "") {
+    return { kind: "unreadable" };
+  }
+  return {
+    kind: "read",
+    measurement: { kind: "not-measured", reason: measurementReason.trim() },
+  };
+}
+
+/**
+ * Read a job's `lintRuns` from a payload the compiler has NOT checked.
+ *
+ * The same guard-first doctrine as `readJobLint` and `readDimensionLint`: every check is POSITIVE,
+ * `absent` and `[]` are different facts, and a record this build cannot read makes the LIST
+ * unreadable instead of being dropped. A dropped run would be an invocation that happened and is
+ * not on screen - and nothing else on this surface would say a run was missing.
+ *
+ * The checks are the fields a header DRAWS or a box needs in order to attribute the run at all:
+ * a non-blank `dimension` (exactly matched, like every other dimension comparison here), a
+ * non-blank `scope` and `outcome` (kept verbatim, even when unknown), a finite non-negative
+ * `rulesRun` and `findings`, a non-blank `startedAt`, and an `endedAt` / `durationMs` that are
+ * either published properly or absent. `reason` is optional and, when present, must say something.
+ *
+ * THE WIRE TYPE ON `JobLintState` IS NOT ENOUGH: it promises this shape and the payload is the only
+ * thing that can keep the promise, which is why the boxes call this and draw what it returns.
+ */
+export function readLintRuns(raw: unknown): LintRunsReading {
+  // `undefined` is the producer saying nothing: a job whose lint never ran has no records to read.
+  if (raw === undefined) return { kind: "absent" };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { kind: "unreadable", raw };
+  }
+
+  const rawRuns = (raw as Record<string, unknown>).lintRuns;
+  // The whole lint object is readable and simply carries no records: ABSENT, not empty.
+  if (rawRuns === undefined) return { kind: "absent" };
+  if (!Array.isArray(rawRuns)) return { kind: "unreadable", raw };
+
+  const runs: LintRun[] = [];
+  for (const entry of rawRuns) {
+    const run = readLintRun(entry);
+    // One unreadable entry spoils the LIST, not the entry: see the type's `unreadable`.
+    if (run === undefined) return { kind: "unreadable", raw };
+    runs.push(run);
+  }
+  return { kind: "runs", runs };
+}
+
+/** One run, or `undefined` for a record this build cannot attribute or draw. */
+function readLintRun(value: unknown): LintRun | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const {
+    dimension,
+    scope,
+    outcome,
+    rulesRun,
+    startedAt,
+    endedAt,
+    durationMs,
+    findings,
+    reason,
+  } = record;
+
+  if (typeof dimension !== "string" || dimension.trim() === "") return undefined;
+  if (typeof scope !== "string" || scope.trim() === "") return undefined;
+  if (typeof outcome !== "string" || outcome.trim() === "") return undefined;
+  if (!isMeasuredCount(rulesRun)) return undefined;
+  if (!isMeasuredCount(findings)) return undefined;
+  if (typeof startedAt !== "string" || startedAt.trim() === "") return undefined;
+  if (endedAt !== undefined && (typeof endedAt !== "string" || endedAt.trim() === "")) {
+    return undefined;
+  }
+  if (durationMs !== undefined && !isMeasuredCount(durationMs)) return undefined;
+  if (reason !== undefined && (typeof reason !== "string" || reason.trim() === "")) {
+    return undefined;
+  }
+
+  /*
+    Spread rather than `endedAt: undefined`: with `exactOptionalPropertyTypes` an absent field and a
+    field set to `undefined` are different shapes, and "this run published no end" is the former.
+    `startedAt`, `scope` and `outcome` are kept EXACTLY as they arrived - this reader validates, it
+    does not reformat, and the renderer translates a scope or an outcome through the texts module.
+  */
+  return {
+    dimension: dimension.trim(),
+    scope,
+    outcome,
+    rulesRun,
+    startedAt,
+    ...(typeof endedAt === "string" ? { endedAt } : {}),
+    ...(typeof durationMs === "number" ? { durationMs } : {}),
+    findings,
+    ...(typeof reason === "string" ? { reason } : {}),
+  };
+}
+
+/** A count this build can draw: a finite, non-negative number. A string `"3"` is not one. */
+function isMeasuredCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 /** Which leg of the arithmetic failed: the total, or one of the threat buckets. */

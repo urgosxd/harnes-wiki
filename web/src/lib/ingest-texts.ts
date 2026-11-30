@@ -84,6 +84,16 @@ function requestCountWord(count: number): string {
 }
 
 /**
+ * How many RULES a run executed, in both shapes and for the same reason as the counted nouns above.
+ *
+ * `regla` is prose and is translated; the rule IDENTIFIERS a run names (`broken-citation`) are the
+ * payload's vocabulary and stay exactly as the payload spells them.
+ */
+function ruleCountWord(count: number): string {
+  return count === 1 ? "1 regla" : `${count} reglas`;
+}
+
+/**
  * The one locale this build ships.
  *
  * `IngestLocale` is derived from the map below, so adding a locale is adding a key to
@@ -439,6 +449,110 @@ export const INGEST_TEXTS = {
       `${findingCountWord(count)} sin procedencia: ` + "el payload no dice qué dimensión los produjo.",
 
     // -----------------------------------------------------------------------
+    // The run record: what ran, over what, and how it ended
+    // -----------------------------------------------------------------------
+
+    /*
+      ONE LINT, THREE INVOCATIONS. A job can carry 0 to 3 runs - the threat classifier over one
+      document, the KG stack lint inside the transaction, and the wiki corpus lint after the
+      compile - and every one of them is a RUN of the same lint. The words here are the run's, and
+      the DECISION stays the strip's: a run reports what it did and never a verdict, so no key
+      below has a verdict or a blocking flag in it.
+    */
+    /** The row labels of one run. Short words, because they qualify values on a row. */
+    runScopeLabel: "Alcance",
+    runStartedLabel: "Inicio",
+    /** Drawn only when the run published an end and no duration to stand for it. */
+    runEndedLabel: "Fin",
+    runDurationLabel: "Duración",
+    runRulesLabel: "Reglas",
+    /**
+     * The three scopes, as the surface says them.
+     *
+     * `page-local`, `corpus` and `threat-classifier` are the wire's tokens, and the words below are
+     * the shortest honest rendering of each - `corpus` is already vocabulary and stays. Dispatch is
+     * through `runScopeWord`, so no component decides a wording, and a scope this build cannot name
+     * is rendered AS THE WIRE SENT IT rather than parsed into one of the three: nothing here splits
+     * a string to find out what a run covered.
+     */
+    runScopePageLocal: "local",
+    runScopeCorpus: "corpus",
+    runScopeThreatClassifier: "classifier",
+    runScopeWord: (scope: string): string => RUN_SCOPE_WORDS[scope] ?? scope,
+    /** A duration the producer measured, in the unit it published. Never derived from two stamps. */
+    runDurationMs: (milliseconds: number) => `${milliseconds} ms`,
+    /** `rulesRun`, in both shapes: one rule is `1 regla`. */
+    runRuleCount: ruleCountWord,
+    /**
+     * The three outcomes, three sentences. None may borrow another's, because they answer different
+     * questions: a completed run MEASURED, a run skipped for budget was CUT, and a failed run did
+     * not finish. A skipped run drawn as a completed one with nothing found is the lie here.
+     */
+    runOutcomeCompleted: "La corrida completó sus reglas.",
+    runOutcomeSkippedBudget:
+      "Omitida por presupuesto: la corrida se cortó antes de completar sus reglas, así que no llegó a medir.",
+    /** A failure carries its REASON, verbatim: a silent zero would read as a clean measurement. */
+    runOutcomeFailed: (reason: string) => `La corrida falló: ${reason}`,
+    runOutcomeFailedNoReason: "La corrida falló y el payload no informa la razón.",
+    /**
+     * An outcome this build cannot translate is DECLARED, never read as `completed`: calling an
+     * unknown ending a finished measurement is the silent-zero trap with a different word.
+     */
+    runOutcomeUnknown: (outcome: string) =>
+      `La corrida informa un desenlace que esta compilación no conoce (${outcome}), así que aquí ` +
+      "no se afirma si llegó a medir.",
+    /**
+     * A run list this build cannot read. SILENCE WOULD BE A CLAIM: with no records drawn, a reader
+     * would conclude the job ran no lint - the exact absence this surface refuses to invent.
+     */
+    runUnreadable:
+      "Los registros de corrida de este lint no se pudieron leer, así que aquí no se dibuja ninguna corrida. Eso no significa que no haya corrido.",
+
+    // -----------------------------------------------------------------------
+    // How a dimension's counts were MEASURED: complete, a floor, or unknown
+    // -----------------------------------------------------------------------
+
+    /*
+      THE FOURTH MEMBER OF THE FAMILY: absent / empty / zero / FLOOR.
+
+      A count can be an exact measurement, a FLOOR (the run was cut, so the numbers are a minimum),
+      or UNKNOWN (the payload does not say how it was measured). The floor is the new one, and it is
+      the dangerous one: `HIGH 2 · LOW 40` with nothing beside it reads as exact, and a reader acts
+      on it. So a floor gets a visible mark on every count AND its own sentence, and unknown gets a
+      different sentence - because "no sé qué pasó en ese job" and "me cortaron" are not one fact.
+    */
+    /** `complete`: it measured, and the counts are values. */
+    measurementComplete: "Medición completa: la dimensión informó todos sus findings.",
+    /** Absent: this payload does not say how the dimension was measured. NOT a floor, NOT a value. */
+    measurementUnknown:
+      "El payload de este trabajo no informa cómo se midió esta dimensión, así que no se sabe si " +
+      "el recuento está completo ni si es un piso.",
+    /**
+     * `not-measured`: the run was cut, so these numbers are a MINIMUM. The form is the owner's -
+     * incomplete measurement, these numbers are a floor - and the `porque` clause carries the reason
+     * in prose, in Spanish, with the domain words left alone.
+     */
+    measurementFloor: (reason: string) =>
+      `Medición incompleta: estos números son un piso, porque ${reason}.`,
+    /** A floor that states the cut and not why: still a floor, and it says which half is missing. */
+    measurementFloorUnstated:
+      "Medición incompleta: estos números son un piso, y el payload no informa la razón.",
+    /** The two reasons the wire publishes, each as the prose that explains the floor. */
+    measurementReasonLintFailed: "el lint falló antes de terminar el recuento",
+    measurementReasonLintTimeout: "el lint se cortó por tiempo antes de terminar el recuento",
+    /** A reason this build cannot translate is spelled out rather than dropped or guessed at. */
+    measurementUnknownReason: (reason: string) =>
+      `el payload da una razón que esta compilación no conoce (${reason})`,
+    /**
+     * The floor's visible MARK, on the numbers themselves.
+     *
+     * Separate from `threatRow` on purpose: a floor is not the same row with a footnote below it,
+     * and `≥2` cannot be read as `2` even by a reader who skips the sentence. The threat name stays
+     * the payload's own.
+     */
+    threatRowFloor: (threat: string, count: number) => `${threat}: ≥${count}`,
+
+    // -----------------------------------------------------------------------
     // The findings list under each box: the producer's page, and its declarations
     // -----------------------------------------------------------------------
 
@@ -757,6 +871,19 @@ export const INGEST_TEXTS = {
 const DIMENSION_BOX_TITLES: Readonly<Record<string, string>> = {
   kg: INGEST_TEXTS.es.dimensionBoxTitleKg,
   wiki: INGEST_TEXTS.es.dimensionBoxTitleWiki,
+};
+
+/**
+ * The scopes this build can NAME, by the token the wire sends.
+ *
+ * Same shape and same rule as `DIMENSION_BOX_TITLES`: a token nobody described renders as itself, so
+ * a fourth scope the producer adds is visible on screen instead of being swallowed by a fallback
+ * that guessed which of the three it was.
+ */
+const RUN_SCOPE_WORDS: Readonly<Record<string, string>> = {
+  "page-local": INGEST_TEXTS.es.runScopePageLocal,
+  corpus: INGEST_TEXTS.es.runScopeCorpus,
+  "threat-classifier": INGEST_TEXTS.es.runScopeThreatClassifier,
 };
 
 /** The locales this build ships. Derived from the map, so it cannot list a locale that is not one. */

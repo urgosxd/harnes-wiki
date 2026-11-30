@@ -11,12 +11,18 @@ import {
   lintReconciliation,
   readDimensionLint,
   readJobLint,
+  readLintRuns,
   stageLabel,
   THREAT_ORDER,
   type CompileDimensionState,
   type DimensionLintBox,
   type DimensionLintEntry,
   type DimensionLintSkipReason,
+  type DimensionMeasurement,
+  type DimensionMeasurementReason,
+  type DimensionMeasurementState,
+  type DimensionName,
+  type LintRun,
   type DimensionOutcomeRecord,
   type DimensionSkipReason,
   type IngestDimensionState,
@@ -28,6 +34,7 @@ import {
 } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import { DimensionFindings } from "./dimension-findings.tsx";
+import { DimensionRunHeader } from "./dimension-run-header.tsx";
 import { SpacedParts } from "./spaced-parts.tsx";
 
 export interface IngestJobViewProps {
@@ -947,6 +954,18 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
   const findingsByDimension = job.lint?.findingsByDimension;
 
   /*
+    THE RUN RECORDS, read through the guard and never off the wire type.
+
+    A job carries 0 to 3 invocations of ONE lint, and each is drawn under the dimension it belongs
+    to - so the box shows its OWN runs and none of another's. `absent` and `[]` both draw nothing
+    (a seam that filled the gap would manufacture a run); an UNREADABLE list is declared here,
+    once, because silence would read as a job that ran no lint at all.
+  */
+  const runsReading = readLintRuns(job.lint);
+  const runsFor = (name: DimensionName): readonly LintRun[] =>
+    runsReading.kind === "runs" ? runsReading.runs.filter((run) => run.dimension === name) : [];
+
+  /*
     THE GATE SENTENCE BELONGS TO THE SECTION, NOT TO A BOX.
 
     It is a property of the GATE — only the KG's findings can reject a run — and it used to be
@@ -993,6 +1012,12 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
         </p>
       )}
 
+      {runsReading.kind === "unreadable" && (
+        <p className="dimension__error" role="alert" data-testid="lint-runs-unreadable">
+          {ingestText("runUnreadable")}
+        </p>
+      )}
+
       {reading.kind === "unreadable" && (
         <p className="dimension__error" role="alert" data-testid="lint-dimension-unreadable">
           {ingestText("lintDimensionUnreadable")}
@@ -1027,6 +1052,7 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
             <DimensionLintCard
               key={entry.name}
               entry={entry}
+              runs={runsFor(entry.name)}
               findingsPage={findingsByDimension?.[entry.name]}
             />
           ))}
@@ -1050,9 +1076,15 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
 /** One dimension's box: the state in words, its buckets, its findings and what it contributed. */
 function DimensionLintCard({
   entry,
+  runs,
   findingsPage,
 }: {
   entry: DimensionLintEntry;
+  /**
+   * This dimension's declared runs, already read and filtered - `undefined` when the payload reports
+   * none at all, `[]` when it reports none for THIS dimension. The header draws nothing for either.
+   */
+  runs?: readonly LintRun[] | undefined;
   /**
    * `lint.findingsByDimension[name]`, or `undefined` when the payload ships no page for it.
    *
@@ -1096,6 +1128,19 @@ function DimensionLintCard({
         ? NOTHING_FOUND_BUCKETS
         : undefined;
 
+  /*
+    A FLOOR IS NOT A VALUE, and this is the state the whole measurement treatment hangs off: the
+    payload either said the run was cut (`not-measured`, so every number below is a MINIMUM), said it
+    measured (`complete`), or said nothing at all (`unknown`). It marks the tiers and it states itself
+    in a sentence; it changes NO count, no state and no reconciliation.
+
+    ONE derivation, in ONE expression: the attribute, the tier marks and the box's own total all
+    read THIS value, so a second opinion about how the counts were measured cannot appear anywhere
+    else in the box - not above it in the markup, and not below it in the wording.
+  */
+  const measurementState: MeasurementState = entry.measurement?.kind ?? "unknown";
+  const floor = measurementState === "not-measured";
+
   return (
     <section
       className="dimension"
@@ -1103,12 +1148,38 @@ function DimensionLintCard({
       data-testid={`lint-dimension-box-${name}`}
       data-dimension={name}
       data-lint-box={box.kind}
+      /*
+        THE MEASUREMENT, AND ONLY WHEN THE BOX DRAWS ONE.
+
+        Three states: `complete`, `not-measured` (a floor) and, when the field is absent, `unknown` -
+        absence is NOT `complete`, because an old job says nothing, so the attribute states the
+        absence instead of letting a default upgrade it.
+
+        But an attribute may only state a measurement the box actually SHOWS, and only a box that
+        states counts draws a measurement at all (see `MeasurementLine`): a `not-run` or `no-entry`
+        box carries no measurement wording, so it carries no `data-lint-measurement` either. The
+        payload can well have sent one - a `not-measured` reading beside a `skippedReason` is a
+        shape the reader keeps - and marking a box with a measurement it never shows is a claim
+        nothing on screen can contradict, which is exactly how it would come to be believed.
+
+        Its value is `measurementState` and never a second reading of the wire: one owner of "how
+        were these counts measured", so the attribute, the sentence and the tier marks cannot drift.
+      */
+      {...(tiers === undefined ? {} : { "data-lint-measurement": measurementState })}
     >
       {/*
         The name, and NO badge. A verdict badge here would be a per-dimension verdict, and there is
         no such thing on the wire: the verdict is the job's, and this box shows a contribution.
       */}
       <h3 className="dimension__title">{boxTitle}</h3>
+
+      {/*
+        THE DECLARED RUN, when the producer reports one: what ran, over what, for how long, over how
+        many rules - one shape for the wiki and for the KG. It sits at the TOP of the box, above the
+        counts it produced, and it draws NOTHING when there is no record: no wrapper, no placeholder,
+        no invented scope or duration.
+      */}
+      <DimensionRunHeader dimension={name} runs={runs} />
 
       {/*
         THE SCOPE, INSIDE THE BOX AND IN ITS OWN LINE. The title says what runs; this sentence says
@@ -1121,12 +1192,24 @@ function DimensionLintCard({
         <p className="dimension__hint">{ingestText("wikiIngestScope")}</p>
       )}
 
+      {/*
+        HOW THE COUNTS WERE MEASURED, drawn only when the box states counts at all: a box that did
+        not run has nothing for a measurement to qualify. Three states, three different nodes.
+      */}
+      {tiers !== undefined && (
+        <MeasurementLine dimension={name} measurement={entry.measurement} />
+      )}
+
       <p className="dimension__message" data-testid={`lint-dimension-sentence-${name}`}>
         {dimensionLintSentence(box)}
       </p>
 
       {tiers !== undefined && (
-        <ThreatRows testidPrefix={`lint-dimension-threat-${name}`} counts={tiers} />
+        <ThreatRows
+          testidPrefix={`lint-dimension-threat-${name}`}
+          counts={tiers}
+          floor={floor}
+        />
       )}
 
       {/*
@@ -1179,6 +1262,88 @@ function DimensionLintCard({
 }
 
 /**
+ * HOW A DIMENSION'S COUNTS WERE MEASURED: complete, a FLOOR, or unknown.
+ *
+ * THREE STATES, THREE NODES, and none of them may render another's text:
+ *
+ *   - `undefined` - the payload does not say. An old job looks exactly like this, so it says it does
+ *     NOT KNOW and makes no claim in either direction. It is NOT `complete`, and it gets no mark;
+ *   - `complete` - it measured, and the counts are values;
+ *   - `not-measured` - the run was cut, so the counts are a FLOOR, and the sentence says why in
+ *     prose. The English enum token never reaches the screen: it is mapped to Spanish here.
+ *
+ * The nodes carry distinct test ids AND the `data-lint-measurement` hook the box carries, so
+ * "absent is not a floor" is measurable rather than a promise - the two states can never share a
+ * node, and the box above them says which one it is drawing. Neither the node nor the box's own
+ * attribute exists for a box that states no counts: this line is drawn only then, and so is the hook.
+ */
+function MeasurementLine({
+  dimension,
+  measurement,
+}: {
+  dimension: DimensionName;
+  measurement: DimensionMeasurement | undefined;
+}) {
+  const prefix = "lint-dimension-measurement";
+
+  if (measurement === undefined) {
+    return (
+      <p
+        className="dimension__hint"
+        data-testid={`${prefix}-unknown-${dimension}`}
+        data-lint-measurement="unknown"
+      >
+        {ingestText("measurementUnknown")}
+      </p>
+    );
+  }
+
+  if (measurement.kind === "complete") {
+    return (
+      <p
+        className="dimension__hint"
+        data-testid={`${prefix}-complete-${dimension}`}
+        data-lint-measurement="complete"
+      >
+        {ingestText("measurementComplete")}
+      </p>
+    );
+  }
+
+  return (
+    <p
+      className="dimension__message"
+      data-testid={`${prefix}-floor-${dimension}`}
+      data-lint-measurement="floor"
+    >
+      {floorSentence(measurement.reason)}
+    </p>
+  );
+}
+
+/**
+ * The two reasons the wire publishes, each in the prose that explains WHY these numbers are a floor.
+ *
+ * A `Record` over the closed union, so a fourth reason is a compile error here rather than a box
+ * that reads `undefined`; a reason this build does not know is spelled out raw, because deleting a
+ * reported reason hides the one thing the payload was explaining - and translating an unknown token
+ * by guessing would be worse than quoting it.
+ */
+const MEASUREMENT_REASON_PROSE: Record<DimensionMeasurementReason, string> = {
+  "lint-failed": ingestText("measurementReasonLintFailed"),
+  "lint-timeout": ingestText("measurementReasonLintTimeout"),
+};
+
+/** The floor's sentence, with its reason when the payload gave one. Never the enum token. */
+function floorSentence(reason: string | undefined): string {
+  if (reason === undefined) return ingestText("measurementFloorUnstated");
+  const prose = MEASUREMENT_REASON_PROSE[reason as DimensionMeasurementReason];
+  return ingestText("measurementFloor")(
+    prose ?? ingestText("measurementUnknownReason")(reason),
+  );
+}
+
+/**
  * The tier rows of one box, in the producer's threat order.
  *
  * ONE mechanism for both cases, so the two can never drift into two formats: a tier is drawn when
@@ -1200,9 +1365,12 @@ function DimensionLintCard({
 function ThreatRows({
   testidPrefix,
   counts,
+  floor,
 }: {
   testidPrefix: string;
   counts: Readonly<Partial<Record<Threat, number>>>;
+  /** Whether these counts are a MINIMUM because the run was cut. Adds a mark, changes no number. */
+  floor?: boolean;
 }) {
   return (
     <SpacedParts as="p" className="dimension__hint">
@@ -1225,8 +1393,15 @@ function ThreatRows({
             {...(measuredZero
               ? { "data-threat-zero": "true" }
               : { "data-threat": threat })}
+            {...(floor === true ? { "data-threat-floor": "true" } : {})}
           >
-            {ingestText("threatRow")(threat, count)}
+            {/*
+              THE FLOOR'S MARK, on the number itself. `≥2` cannot be read as `2` even by a reader
+              who skips the sentence, which is why the mark is here and not only below the row.
+            */}
+            {floor === true
+              ? ingestText("threatRowFloor")(threat, count)
+              : ingestText("threatRow")(threat, count)}
           </span>
         );
       })}
@@ -1259,6 +1434,16 @@ const DIMENSION_LINT_REASON: Record<DimensionLintSkipReason, string> = {
   declined: ingestText("lintReasonDeclined"),
   "not-attempted": ingestText("lintReasonNotAttempted"),
 };
+
+/**
+ * HOW A DIMENSION'S COUNTS WERE MEASURED, INCLUDING the absence.
+ *
+ * `DimensionMeasurementState` is the wire's pair; `unknown` is the ABSENT field, which is a state and
+ * not a missing value: an old job says nothing about how its counts were taken. It is a member of this
+ * union rather than `undefined` so every `switch` over it can be exhaustive, and a fourth state added
+ * to the wire becomes a compile error where the sentences are chosen instead of a silent fallback.
+ */
+type MeasurementState = DimensionMeasurementState | "unknown";
 
 /**
  * The sentence for one box, and the ONLY place a state becomes words.
