@@ -804,6 +804,39 @@ export const INGEST_TEXTS = {
     lintMismatchBucket: (component: string, computed: number, reported: number) =>
       `Los recuentos de ${component} no cuadran con el total del trabajo: los recuentos por ` +
       `dimensión suman ${computed}, mientras que el trabajo informa ${reported}.`,
+    /**
+     * THE THIRD ANSWER: the arithmetic was never checkable, so it is not a verdict either way.
+     *
+     * `untieredCount` absent is UNKNOWN and never `0`, so `HIGH + MEDIUM + LOW + untieredCount` cannot be
+     * closed at that scope. Neither of the two sentences above is true of that payload - it does not
+     * contradict itself (`mismatch`) and nothing was checked (`ok`) - so it gets its own sentence, and
+     * that sentence REPLACES the per-dimension picture: a job that could not be measured must not be
+     * drawn as one, which is why the boxes are withheld rather than annotated.
+     *
+     * `tier` is the wire's own vocabulary and stays English, exactly as in `untieredRow` and
+     * `threatRowFloor`; the Spanish prose around it is what gets translated. Lowercase as the owner
+     * wrote it: this is a statement, not a badge.
+     */
+    lintIncompleteTiers: "información de tier incompleta para este trabajo",
+    /**
+     * THE LIST'S OWN NAME, and the distinction it has to keep: the SCOPE is known, its DATUM is not.
+     *
+     * `missing` names the job and/or several dimensions, and this sentence may not choose which one - so
+     * the label says what is unknown, and each row below says whose it is.
+     */
+    lintIncompleteScopesLabel: "Alcance del dato desconocido",
+    /** The job's own scope, the one word this surface gives the aggregate when it has to name it. */
+    lintIncompleteScopeJob: "trabajo",
+    /**
+     * ONE ROW OF THE COMPACT LIST, and the reason the whole row is a factory: the separator, the
+     * position of the scope and the words for the missing datum are format, and format belongs here.
+     *
+     * `sin tier` is the declared bucket's name (`untieredRow`), so a reader can match this row against
+     * the strip's own heading; `desconocido` says the COUNT is what the payload never published. A
+     * scope this build cannot name keeps the wire's token instead of an invented label.
+     */
+    lintIncompleteScopeRow: (scope: string): string =>
+      `${INCOMPLETE_SCOPE_WORDS[scope] ?? scope}: recuento sin tier desconocido`,
 
     // -----------------------------------------------------------------------
     // The CORPUS lint: whole-corpus, on demand, stamped
@@ -1043,6 +1076,17 @@ const RUN_SCOPE_WORDS: Readonly<Record<string, string>> = {
   "page-local": INGEST_TEXTS.es.runScopePageLocal,
   corpus: INGEST_TEXTS.es.runScopeCorpus,
   "threat-classifier": INGEST_TEXTS.es.runScopeThreatClassifier,
+};
+
+/**
+ * The scopes a reconciliation answer can name, by the token `LintMissingDatum.scope` carries.
+ *
+ * Same shape and same rule as the two tables around it: `job` is the one name this surface has to
+ * translate, and a DIMENSION keeps the producer's own name - `wiki` is `wiki` in the payload, in the
+ * server's log and here, so translating it would hide which scope the datum is missing from.
+ */
+const INCOMPLETE_SCOPE_WORDS: Readonly<Record<string, string>> = {
+  job: INGEST_TEXTS.es.lintIncompleteScopeJob,
 };
 
 /** The locales this build ships. Derived from the map, so it cannot list a locale that is not one. */

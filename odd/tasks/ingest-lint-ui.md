@@ -591,8 +591,22 @@ como "no se encontró un mismatch", nunca como "los números están bien"). El `
 intermedia y era falsa en las dos direcciones: daba por bueno un tier por debajo del job mientras
 acusaba al que estaba por encima. La pata del total (`Σ byDimension.findingCount + (unstampedCount ??
 0) === lint.findingCount`) queda en igualdad ESTRICTA siempre y es la autoritativa: no se negocia un
-veredicto de bucket contra ella. No se agrega un tercer estado al tipo de retorno: es contrato de todos
-los renderers y no se inventa acá.
+veredicto de bucket contra ella. ~~No se agrega un tercer estado al tipo de retorno: es contrato de todos
+los renderers y no se inventa acá.~~ **DEROGADO por S19 (L21):** el tercer estado `incomplete` SÍ se
+agregó, porque sin él un trabajo que no se puede comprobar se dibujaba como medido.
+
+S19 — Un trabajo cuya aritmética de tier NO SE PUDO COMPROBAR no se dibuja como medido. Decisión del
+owner, verbatim: "información de tier incompleta para este trabajo". `lintReconciliation` responde una
+TERCERA cosa, `incomplete` con `missing: [{ scope, field }]`, cuando `untieredCount` falta —en el job o
+en una dimensión—: no es `mismatch`, porque nada en el payload se contradice, y no es `ok`, porque `ok`
+siempre significó "no se encontró un mismatch", nunca "los números están bien". La franja por dimensión
+dice EXACTAMENTE esa oración —prosa en español, con `tier` en inglés porque es vocabulario del wire— y
+esa oración REEMPLAZA el cuadro ordenado del trabajo: ninguna caja, ningún `encontró N`, ninguna caja
+"limpia", porque un trabajo que no se pudo comprobar no puede pasar por medido. `missing` puede nombrar
+el job y/o varias dimensiones, así que la copia NO elige por él: una sola oración más, como máximo, una
+lista compacta con los alcances nombrados (`trabajo` para el agregado, y el nombre del wire para cada
+dimensión), sin una caja por dimensión. El camino `ok` y el camino `mismatch` quedan intactos, y un
+`mismatch` DEMOSTRADO gana sobre un `incomplete` del mismo alcance: la evidencia manda sobre un silencio.
 
 ## Tasks
 
@@ -658,6 +672,14 @@ los renderers y no se inventa acá.
   los casos RED pineados en `web/src/lib/ingest.test.ts` (cero declarado con faltante → mismatch; positivo
   por encima del job → NO se acusa). Route: worker (el agente no commitea; el commit lo hace el orquestador
   con el gate sobre el índice). Commit: el de esta unidad.
+- F23 — La tercera respuesta de la reconciliación (S19): `lintIncompleteTiers`,
+  `lintIncompleteScopesLabel`, `lintIncompleteScopeJob` y `lintIncompleteScopeRow` en
+  `web/src/lib/ingest-texts.ts`; en `web/src/components/IngestJobView.tsx` la oración y la lista compacta
+  de alcances, que retiran las cajas y la línea de la compuerta del wiki; y los cuatro casos que fijan
+  el estado en `web/src/components/ingest-lint-view.test.tsx` (la oración y la ausencia de `encontró`,
+  los alcances nombrados sin caja, `ok` intacto y `mismatch` ganándole a `incomplete`). Route: worker (el
+  agente no commitea; el commit lo hace el orquestador con el gate sobre el índice). Commit: el de esta
+  unidad.
 
 ## Open risks
 
@@ -1281,3 +1303,38 @@ cambio de requisito—; (2) el cuerpo de `5245cf5` dice "683 passed" cuando su �
 agregados, 1 reemplazado en `ingest.test.ts`). **No se hace amend**: el hash `5245cf5` queda como está y
 la cifra correcta es la de esta línea. La lección es la misma que la del ledger del server: el número que
 un commit afirma sobre sí mismo también hay que medirlo, no heredarlo del árbol de trabajo.
+
+L21 — EL WIRE SÍ TIENE EL BUCKET SIN TIER, Y LAS REGLAS QUE LO LEEN (S19, F23; base `d4c0075`). (a) EL
+CAMPO ESTÁ EN LOS DOS NIVELES: `lint.untieredCount` en el agregado del job y `untieredCount` en cada
+entrada de `lint.byDimension`. (b) `undefined` ES DESCONOCIDO Y NUNCA `0`: un registro escrito antes de
+que el campo existiera no dice nada sobre findings sin tier, así que ningún lector rellena un cero que
+convierta "nadie me lo dijo" en "no hay"; un `0` presente SÍ es una medición y se queda como tal. (c) EL
+AGREGADO NUNCA SE RECOMPONE DESDE LAS DIMENSIONES: cada una publica su propio valor y sumarlos inventaría
+un número que el wire no mandó —y dejaría la invariante del agregado sin poder fallar—, que es por lo que
+`missing` nombra al job aparte de cualquier dimensión. (d) `incomplete` SALE SOLO CUANDO EL DATO FALTA DE
+VERDAD, y solo después de que ninguna pata demostrable haya fallado: la pata del total y las de bucket se
+contestan primero, así que un `mismatch` gana sobre un `incomplete` del mismo alcance. (e) LO QUE FALTABA
+EN LA SUPERFICIE, y de dónde salió: `lintReconciliation` ya devolvía `incomplete` y la vista lo ignoraba,
+de modo que un trabajo NO COMPROBABLE se dibujaba con su cuadro ordenado de cajas —el mismo defecto que
+dibujar un lint ausente como limpio, en otro eje—. S19 lo reemplaza por la oración del owner más una lista
+compacta de los alcances que `missing` nombra. (f) LÍMITE VIVO: `DimensionLintState` —el tipo del wire por
+dimensión— todavía NO declara `untieredCount`, aunque `readDimensionLint` lo lee y la caja lo lleva; esa
+línea pertenece a la unidad de `web/src/lib/ingest.ts` que corre al lado, y sin ella una dimensión con
+findings no se puede cerrar nunca. El árbol de tests lo asume con un solo helper (`dimTiers`), no con
+casts dispersos. (g) GATES OBSERVADOS: `npx tsc --noEmit` limpio sobre los cinco archivos de esta unidad
+más la autorización de (h); `npx vitest run` **707 passed en 27 archivos, 0 fallos** (`ingest-lint-view`
+103, +4 de esta unidad; base 703 tras `ddd153f`, 701 antes de él). (h) UN ARCHIVO FUERA DE LA SUPERFICIE
+AUTORIZADA, y por qué: `web/src/components/dimension-findings.test.tsx` — tres casos dibujaban cajas con
+fixtures que OMITÍAN `untieredCount`, que es exactamente "no se puede comprobar", así que con S19 vigente
+dejaron de dibujar. El arreglo NO es una aserción debilitada: sus helpers `lint()`, `dim()` y `kg()`
+declaran `untieredCount: 0` ("medido, no hay"), que es lo que esos fixtures siempre significaron. El job
+lo admite el tipo (`JobLintState.untieredCount?`) sin cast; la dimensión NO —`DimensionLintState` declara
+`findingCount`, `findingsByThreat`, `blocked`, `skippedReason` y `measurement`, y ningún `untieredCount`,
+que vive en la caja (`DimensionLintBox`, variante found-findings)— así que el helper `dimTiers` es el
+único cast, con la cita del tipo al lado. Ningún fixture que pruebe el caso desconocido recibió el cero.
+L22 — AUTOCORRECCIÓN DEL ORQUESTADOR, y es la misma clase de defecto que esta feature viene cazando:
+afirmamos que el wire no traía ningún bucket sin tier, y SÍ lo traía. Afirmar una AUSENCIA sin leer el
+tipo es el defecto, no un detalle de redacción: es el mismo "no está" que después se dibuja como "limpio"
+cuando en realidad nadie lo había leído. Consecuencia aplicada: L21 registra las reglas reales del campo,
+S19 el estado que las lee sin inventar un cero, y la lección queda escrita acá —una ausencia se mide
+leyendo la fuente, nunca se deduce de que ningún test verde la mencione—.

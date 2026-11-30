@@ -921,6 +921,19 @@ function LintStrip({ job }: { job: IngestJob }) {
  * does NO arithmetic: a mismatch means no box is drawn at all and both numbers are named, because a
  * box drawn over counts that contradict the total is a contradiction presented as data.
  *
+ * ## And it refuses to draw when the numbers could not be checked at all
+ *
+ * `lintReconciliation` answers THREE things, and the third one is the one this block used to
+ * swallow: `incomplete` means a datum the sums need (`untieredCount`) is ABSENT, never zero, so the
+ * arithmetic is not checkable anywhere the payload left it out. Silence there drew the tidy
+ * per-dimension picture for a job nothing had measured, which is the same defect as drawing an
+ * absent lint as clean — so the sentence REPLACES the picture: no box, no `encontró N`, and one
+ * compact list naming the scopes `missing` names. `ok` means "no mismatch was found" and it is not a
+ * statement that the numbers are right, so the two answers must not look alike on screen.
+ *
+ * A proven `mismatch` still wins over an unchecked sum, and that order is `lintReconciliation`'s
+ * (it returns the mismatch before it ever returns `incomplete`), not a second opinion kept here.
+ *
  * It reads the state itself rather than taking it as a prop, through the SAME `jobLintPresence` the
  * strip uses: one pure answer, no second opinion to keep in step.
  */
@@ -948,6 +961,15 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
   const unstamped = reading.kind === "unreadable" ? undefined : reading.unstampedCount;
   const failure =
     reconciliation.kind === "mismatch" && !unattributed ? reconciliation : undefined;
+  /*
+    THE THIRD ANSWER, and it withholds the picture instead of annotating it: a job whose tier
+    arithmetic could not be checked may not be drawn as a measured one. The scopes come from
+    `missing`, so this component never decides WHICH scope went unmeasured - it repeats what the
+    payload left open, one row per scope, and a dimension the payload named keeps the wire's own
+    name. `unattributed` stays its own branch, because `{}` with a non-zero total is a different
+    fact already stated once above.
+  */
+  const incomplete = reconciliation.kind === "incomplete" ? reconciliation : undefined;
 
   /*
     EACH DIMENSION'S FINDINGS PAGE, when the payload ships one.
@@ -988,7 +1010,7 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
     reading.kind === "measured"
       ? reading.dimensions.find((entry) => entry.name === "wiki")
       : undefined;
-  const showWikiGate = failure === undefined && wikiEntry?.blocked === false;
+  const showWikiGate = failure === undefined && incomplete === undefined && wikiEntry?.blocked === false;
 
   return (
     <section
@@ -1045,7 +1067,35 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
         </p>
       )}
 
-      {reading.kind === "measured" && failure === undefined && (
+      {/*
+        THE UNCHECKED SUM, stated instead of the picture it replaces. One sentence, then at most one
+        compact row per scope `missing` named: the job aggregate and any dimension whose own
+        `untieredCount` is absent. No box, no `encontró N` - and the rows are a list rather than
+        prose because a payload can name SEVERAL scopes, and a sentence that guessed one would be a
+        claim the payload did not make.
+      */}
+      {incomplete !== undefined && (
+        <>
+          <p className="dimension__error" role="alert" data-testid="lint-dimension-incomplete">
+            {ingestText("lintIncompleteTiers")}
+          </p>
+          {incomplete.missing.length > 0 && (
+            <ul
+              className="dimension__message lint-dimensions__incomplete"
+              aria-label={ingestText("lintIncompleteScopesLabel")}
+              data-testid="lint-dimension-incomplete-scopes"
+            >
+              {incomplete.missing.map((datum) => (
+                <li key={`${datum.scope}:${datum.field}`} data-scope={datum.scope}>
+                  {ingestText("lintIncompleteScopeRow")(datum.scope)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+
+      {reading.kind === "measured" && failure === undefined && incomplete === undefined && (
         <div className="lint-dimensions__boxes">
           {reading.dimensions.map((entry) => (
             <DimensionLintCard

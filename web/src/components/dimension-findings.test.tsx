@@ -1237,16 +1237,48 @@ function job(overrides: Partial<IngestJob> = {}): IngestJob {
   };
 }
 
+/**
+ * `untieredCount: 0` IS WHAT THESE FIXTURES MEAN, and leaving it out changed their subject.
+ *
+ * The producer ships the field at both levels and `0` says "measured, there are none". An ABSENT one
+ * is UNKNOWN - never `0` - so a payload without it answers `incomplete` and the per-dimension boxes
+ * are withheld (`IngestJobView`). These fixtures exist to draw boxes, buckets and lists, so they state
+ * the datum that decides it: without it they would be asserting "boxes are drawn" over a payload that
+ * cannot be checked. The job's own shape is typed, so this needs no cast.
+ */
 function lint(overrides: Partial<JobLintState> = {}): JobLintState {
-  return { verdict: "proceed", findingsByThreat: {}, findingCount: 0, blocked: false, ...overrides };
+  return {
+    verdict: "proceed",
+    findingsByThreat: {},
+    findingCount: 0,
+    untieredCount: 0,
+    blocked: false,
+    ...overrides,
+  };
+}
+
+/**
+ * A dimension that PUBLISHES its own `untieredCount`, and the ONE place that field is spelled.
+ *
+ * HERE THE CAST IS NECESSARY, and the type says why: `DimensionLintState` - what `byDimension` reports,
+ * the shape these fixtures build - declares `findingCount`, `findingsByThreat`, `blocked`,
+ * `skippedReason` and `measurement`, and NO `untieredCount`. The field exists one level down, on the
+ * box the reader paints (`DimensionLintBox`'s found-findings variant: `readonly untieredCount?:
+ * number`), which is what `readDimensionLint` reads off the raw record. So the fixture cannot reach it
+ * through the declared shape without an assertion, and asserting it ONCE here beats casting every
+ * fixture - `ingest-lint-view.test.tsx` spells the same helper for the same reason. Declaring
+ * `untieredCount` on `DimensionLintState` belongs to the `web/src/lib/ingest.ts` unit, not here.
+ */
+function dimTiers(state: DimensionLintState, untieredCount: number): DimensionLintState {
+  return { ...state, untieredCount } as DimensionLintState;
 }
 
 /** One dimension, as `byDimension` reports it. */
 function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
-  return { findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides };
+  return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0);
 }
 
 /** The dimension that found nothing: the shape the other box of a payload has. */
 function kg(): DimensionLintState {
-  return { findingCount: 0, findingsByThreat: {}, blocked: false };
+  return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false }, 0);
 }

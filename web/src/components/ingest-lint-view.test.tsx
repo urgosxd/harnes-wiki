@@ -52,6 +52,14 @@ function lint(overrides: Partial<JobLintState> = {}): JobLintState {
     verdict: "proceed",
     findingsByThreat: {},
     findingCount: 0,
+    /*
+      THE PRODUCER'S OWN FIELD, DECLARED AT ZERO, and not a decorative default: `untieredCount` absent
+      is UNKNOWN (never `0`), which answers `incomplete` and withholds the whole per-dimension picture.
+      Every case below that is about BOXES, buckets, measurements or the gate line therefore states the
+      datum the arithmetic needs, so it tests what it claims to test; the cases about the unknown
+      state omit it on purpose, and that is the whole point of them.
+    */
+    untieredCount: 0,
     blocked: false,
     ...overrides,
   };
@@ -72,6 +80,20 @@ function rawLint(value: unknown): JobLintState {
 /** The wire's `dimensions` array, widened for the same reason as `rawLint`. */
 function rawDimensions(value: unknown): readonly DimensionOutcome[] {
   return value as readonly DimensionOutcome[];
+}
+
+/**
+ * A dimension that PUBLISHES its own `untieredCount`, and the ONE place that field is spelled.
+ *
+ * The producer ships it per dimension and `readDimensionLint` reads it, but `DimensionLintState` does
+ * not DECLARE it yet: that line belongs to the `web/src/lib/ingest.ts` unit running beside this one,
+ * and that file is not this unit's edit surface. So the assertion lives here, once - like `rawLint`,
+ * which exists for the same reason at the payload's edge. It is load-bearing, not cosmetic: absent is
+ * UNKNOWN (never `0`), so a fixture that omitted it answers `incomplete` and withholds every box the
+ * cases in this file are about.
+ */
+function dimTiers(state: DimensionLintState, untieredCount: number): DimensionLintState {
+  return { ...state, untieredCount } as DimensionLintState;
 }
 
 function strip(): HTMLElement {
@@ -920,9 +942,16 @@ describe("IngestJobView: rendering a job asks the host nothing", () => {
  * box is drawn at all and both numbers are named.
  */
 describe("IngestJobView: each dimension's lint contribution, in its own block", () => {
-  /** One dimension's cut of the lint, as the producer publishes it. */
+  /**
+   * One dimension's cut of the lint, with the `untieredCount` the producer ships per dimension.
+   *
+   * The datum is DECLARED AT ZERO and that is not decoration: absent is UNKNOWN (never `0`), which
+   * answers `incomplete` and withholds the whole per-dimension picture. So every case here that is
+   * about boxes, buckets, measurements or the gate line states the datum the arithmetic needs and
+   * tests what it claims to; the cases about the unknown state omit it on purpose.
+   */
   function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
-    return { findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides };
+    return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0);
   }
 
   /** A `byDimension` value the wire type forbids, handed to the panel anyway. */
@@ -1454,7 +1483,12 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
           lint: lint({
             findingCount: 5,
             findingsByThreat: { HIGH: 5 },
-            byDimension: { wiki: dim({ findingCount: 5, findingsByThreat: { HIGH: 2 } }), kg: dim() },
+            // The dimension's OWN sum has to close, or the total leg answers first and this case
+            // would be testing that one instead of the bucket leg it is about.
+            byDimension: {
+              wiki: dimTiers(dim({ findingCount: 5, findingsByThreat: { HIGH: 2 } }), 3),
+              kg: dim(),
+            },
           }),
         })}
       />,
@@ -1745,6 +1779,151 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
 });
 
 // ---------------------------------------------------------------------------
+// The THIRD answer: the arithmetic could not be checked at all
+// ---------------------------------------------------------------------------
+
+/**
+ * A JOB WHOSE TIER ARITHMETIC CANNOT BE CHECKED IS NOT A CLEAN JOB.
+ *
+ * `lintReconciliation` answers three things now, and the third one - `incomplete` - is the one this
+ * surface used to swallow: with `untieredCount` absent from the payload the client cannot close
+ * `HIGH + MEDIUM + LOW + untieredCount`, so it knows NOTHING, and rendering that silence as the tidy
+ * per-dimension picture made an unchecked job pass for a measured one. `ok` means "no mismatch was
+ * found" and it is never a statement that the numbers are right, so the two must not look the same
+ * on screen.
+ *
+ * The sentence replaces the picture: no box, no `encontró N`, and one compact list naming the scopes
+ * whose datum is unknown - because the payload decides WHICH scopes those are, and a copy that
+ * guessed one of them would be a claim the payload did not make. A proven `mismatch` still wins: it is
+ * evidence, and evidence outranks a silence.
+ */
+describe("IngestJobView: an unchecked tier arithmetic is never drawn as a clean job", () => {
+  /**
+   * One dimension's cut of the lint, WITHOUT `untieredCount` - that omission IS the fixture here.
+   *
+   * The datum is what the whole state is about: a payload that publishes it is the case the other
+   * describes already cover, so a default here would erase the subject of these.
+   */
+  function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
+    return { findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides };
+  }
+
+  /** The sentence this state is, read from the module so the words live in ONE place. */
+  const INCOMPLETE = ingestText("lintIncompleteTiers");
+
+  function block(): HTMLElement {
+    return screen.getByTestId("lint-dimensions");
+  }
+
+  function boxes(): Element[] {
+    return [...block().querySelectorAll("[data-lint-box]")];
+  }
+
+  /**
+   * A payload whose TOTAL closes and whose tiers cannot be closed.
+   *
+   * The dimensions account for the job's four findings, so the authoritative leg passes; what the
+   * wire never publishes is `untieredCount`, at the job AND on the wiki, so both scopes are the ones
+   * `missing` has to name.
+   */
+  function uncheckedTiers(): JobLintState {
+    // Built as a literal, NOT through `lint()`: that helper declares `untieredCount: 0`, and the
+    // absence of the field is the subject here.
+    return {
+      verdict: "proceed",
+      findingsByThreat: { HIGH: 4 },
+      findingCount: 4,
+      blocked: false,
+      byDimension: { wiki: dim({ findingCount: 4, findingsByThreat: { HIGH: 4 } }) },
+    };
+  }
+
+  it("states the incomplete reading instead of the per-dimension picture", () => {
+    render(<IngestJobView job={job({ lint: uncheckedTiers() })} />);
+
+    const sentence = screen.getByTestId("lint-dimension-incomplete");
+    // The owner's sentence, verbatim: Spanish prose around the wire's own word `tier`.
+    expect(INCOMPLETE).toBe("información de tier incompleta para este trabajo");
+    expect(sentence.textContent).toBe(INCOMPLETE);
+    // A reader has to ACT on this, so it is not painted as a footnote.
+    expect(sentence.getAttribute("role")).toBe("alert");
+
+    // THE DEFECT: the tidy picture was drawn for a job nothing could check.
+    expect(boxes()).toHaveLength(0);
+    expect(block().textContent ?? "").not.toContain("encontró");
+    expect(screen.queryByTestId("lint-dimension-sentence-wiki")).toBeNull();
+    expect(screen.queryByTestId("lint-dimension-box-wiki")).toBeNull();
+    // And it is not a mismatch either: nothing in the payload contradicts itself.
+    expect(screen.queryByTestId("lint-dimension-mismatch")).toBeNull();
+  });
+
+  it("names every scope whose datum is unknown, and never picks one of them", () => {
+    render(<IngestJobView job={job({ lint: uncheckedTiers() })} />);
+
+    const scopes = screen.getByTestId("lint-dimension-incomplete-scopes");
+    const rows = [...scopes.querySelectorAll("li")].map((row) => row.textContent ?? "");
+    // Both scopes the payload left open, each with its own row: the job aggregate AND the wiki.
+    expect(rows).toEqual([
+      ingestText("lintIncompleteScopeRow")("job"),
+      ingestText("lintIncompleteScopeRow")("wiki"),
+    ]);
+    // The datum is what is unknown, never the scope, and the word is on screen.
+    expect(scopes.textContent ?? "").toContain("desconocido");
+    expect(scopes.getAttribute("aria-label")).toBe(ingestText("lintIncompleteScopesLabel"));
+    // ONE sentence plus this list: no box for the scopes it names, and no second sentence.
+    expect(boxes()).toHaveLength(0);
+    const paragraphs = [...block().querySelectorAll("p")]
+      .map((node) => (node.textContent ?? "").trim())
+      .filter((text) => text !== "");
+    expect(paragraphs).toContain(INCOMPLETE);
+    expect(paragraphs).toHaveLength(1);
+  });
+
+  it("says nothing about incompleteness when the arithmetic closes", () => {
+    const measured = render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            untieredCount: 0,
+            byDimension: { wiki: dimTiers(dim(), 0), kg: dimTiers(dim(), 0) },
+          }),
+        })}
+      />,
+    );
+
+    // `ok` is still `ok`: the boxes this surface always drew are untouched, and no new block appears.
+    expect(boxes()).toHaveLength(2);
+    expect(screen.queryByTestId("lint-dimension-incomplete")).toBeNull();
+    expect(screen.queryByTestId("lint-dimension-incomplete-scopes")).toBeNull();
+    measured.unmount();
+  });
+
+  it("still prefers a proven mismatch over a sum it could not check", () => {
+    // The total leg closes (4 = 4), `untieredCount` is absent at BOTH scopes, and the wiki's HIGH
+    // bucket says 3 while the job says 4. A contradiction is evidence; a silence is not.
+    render(
+      <IngestJobView
+        job={job({
+          lint: {
+            verdict: "proceed",
+            findingsByThreat: { HIGH: 4 },
+            findingCount: 4,
+            blocked: false,
+            byDimension: { wiki: dim({ findingCount: 4, findingsByThreat: { HIGH: 3 } }) },
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("lint-dimension-mismatch")).toBeDefined();
+    expect(screen.queryByTestId("lint-dimension-incomplete")).toBeNull();
+    expect(screen.queryByTestId("lint-dimension-incomplete-scopes")).toBeNull();
+    expect(boxes()).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The run record, and the floor it can carry
 // ---------------------------------------------------------------------------
 
@@ -1763,9 +1942,16 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
  * at job level, never per dimension, so it cannot vanish when the per-dimension breakdown is missing.
  */
 describe("IngestJobView: the job's declared runs, and the measurement under each box", () => {
-  /** One dimension's cut of the lint, as the producer publishes it. */
+  /**
+   * One dimension's cut of the lint, with the `untieredCount` the producer ships per dimension.
+   *
+   * The datum is DECLARED AT ZERO and that is not decoration: absent is UNKNOWN (never `0`), which
+   * answers `incomplete` and withholds the whole per-dimension picture. So every case here that is
+   * about boxes, buckets, measurements or the gate line states the datum the arithmetic needs and
+   * tests what it claims to; the cases about the unknown state omit it on purpose.
+   */
   function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
-    return { findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides };
+    return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0);
   }
 
   /** One invocation of the lint, exactly as `readLintRuns` hands it over. */
