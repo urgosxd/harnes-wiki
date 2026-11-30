@@ -691,12 +691,18 @@ export const INGEST_TEXTS = {
      * opposite — which is why whoever edits that line in the compiler has to change this
      * sentence with it.
      *
-     * WHERE IT IS DRAWN: once, at the level of the per-dimension SECTION, never inside a box. It
-     * is a property of the GATE and not of the wiki's box, and a box whose only sentence is an
-     * admonition about what its dimension does not do reads as a broken box.
+     * WHERE IT IS DRAWN: outside the per-dimension boxes, once, at the level of the section that
+     * carries the job's runs - a property of the decision and not of the wiki's box, and a box
+     * whose only sentence is an admonition about what its dimension does not do reads as a broken
+     * box.
+     *
+     * ONE CONCEPT, ONE WORD: this sentence used to say `compuerta` while the strip above it said
+     * `decisión`. Two words for one concept on one screen ask a reader to decide whether they are
+     * two things, so the sentence speaks of `la decisión de lint` too, with its claim intact - a
+     * wiki HIGH cannot reject a job.
      */
     wikiGateParticipation:
-      "El wiki no participa en la compuerta: un finding HIGH aquí no puede rechazar un trabajo.",
+      "El wiki no participa en la decisión de lint: un finding HIGH aquí no puede rechazar un trabajo.",
     /** The same coupling from the other side: a blocked wiki is a payload nothing explains. */
     wikiBlockedUnexpected:
       "Payload inesperado: este wiki informa blocked: true, pero el contrato de esta compilación dice que solo el KG puede bloquear un trabajo, así que nada aquí explica qué significa ese bloqueo.",

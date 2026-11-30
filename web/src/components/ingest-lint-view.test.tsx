@@ -265,6 +265,46 @@ describe("IngestJobView: the lint strip names the DECISION and what it is over",
     );
   });
 
+  it("speaks of ONE concept - `la decisión de lint` - in the strip AND in the wiki's line", () => {
+    /*
+      ONE CONCEPT, ONE WORD. The strip's title says `Decisión de lint` while the wiki's sentence used
+      to say `compuerta`, and two words for one concept on one screen ask a reader to decide whether
+      they are two things. Both sentences are READ FROM THE DOM here, not from the module only: the
+      test fails if either rendered sentence starts naming a different concept, and it fails if the
+      wiki line loses its actual claim - a wiki HIGH cannot reject a job - which is the half that has
+      to stay true while the word changes.
+    */
+    const dim = (overrides: Partial<DimensionLintState> = {}): DimensionLintState => ({
+      findingCount: 0,
+      findingsByThreat: {},
+      blocked: false,
+      ...overrides,
+    });
+
+    render(
+      <IngestJobView
+        job={job({ lint: lint({ findingCount: 0, byDimension: { wiki: dim(), kg: dim() } }) })}
+      />,
+    );
+
+    const scopeSentence = screen.getByTestId("lint-decision-scope").textContent ?? "";
+    const wikiSentence = screen.getByTestId("lint-dimension-gate-wiki").textContent ?? "";
+
+    for (const sentence of [scopeSentence, wikiSentence]) {
+      expect(sentence).toMatch(/decisión/i);
+      // Neither word of the retired concept survives in either sentence.
+      expect(sentence).not.toMatch(/compuerta/i);
+      expect(sentence).not.toMatch(/\bgate\b/i);
+    }
+    // The wiki's line names the concept by its full name, the same one the strip's title uses.
+    expect(ingestText("lintDecisionTitle")).toBe("Decisión de lint");
+    expect(wikiSentence).toContain("decisión de lint");
+
+    // The claim, intact on both sides: only the KG is eligible to block, so the wiki cannot reject.
+    expect(wikiSentence).toContain("un finding HIGH aquí no puede rechazar un trabajo");
+    expect(scopeSentence).toMatch(/solo el KG/i);
+  });
+
   it("names no dimension and claims no per-dimension coverage, in any of the five states", () => {
     const states: Array<Partial<IngestJob>> = [
       { ingest: { status: "running", attempts: [] } },
@@ -308,10 +348,11 @@ describe("IngestJobView: the lint strip names the DECISION and what it is over",
       ["Compuerta", "de", "lint"].join(" "),
     ];
 
-    // Vitest runs with the package root as its cwd, so this is `web/src` however it is invoked.
-    // EVERY source file under `web/src`, read as raw text by the bundler itself: no filesystem
-    // access, no path relative to a working directory, and the same file set a build would compile.
-    const sources = import.meta.glob("../**/*.{ts,tsx,css}", {
+    // A ROOT-ABSOLUTE pattern, so every key is `/src/...` however this file is invoked: a pattern
+    // relative to this directory names the files beside it `./x` and the rest `../y`, which is
+    // exactly the inconsistency a guard about "did we reach this file" cannot afford. The bundler
+    // reads the files, so there is no filesystem access and no path from a working directory.
+    const sources = import.meta.glob("/src/**/*.{ts,tsx,css}", {
       query: "?raw",
       import: "default",
       eager: true,
@@ -325,12 +366,29 @@ describe("IngestJobView: the lint strip names the DECISION and what it is over",
     }
 
     /*
-      Guard the guard: a glob that matched nothing would pass this test forever. The number is
-      PLAUSIBLE rather than exact on purpose - a threshold pinned to today's file count turns a
-      heuristic into a tripwire that fails on any rename, split or removal, which is a test about the
-      repository's size and not about the retired wording.
+      Guard the guard - with a PROPERTY, not a count.
+
+      A sweep that matched nothing would pass this test forever. The earlier version of this guard
+      demanded "more than 20 files", which is a threshold with an expiry date: the day the tree
+      grows past it - or the day a rename or a split drops it below - the test goes red over the
+      GUARD instead of over a real change, and the reader learns to edit the number rather than to
+      read the failure.
+
+      So the guard asserts what the sweep actually needs: that it REACHED the files this rename must
+      cover. A sweep that failed to reach `spaced-parts.tsx` fails here, and so does one that
+      reached an empty set - neither of those is a statement about the repository's size.
     */
-    expect(Object.keys(sources).length).toBeGreaterThan(20);
+    const scanned = Object.keys(sources).map((file) => file.replace(/^\/src\//, ""));
+    const required = [
+      "components/spaced-parts.tsx",
+      "components/IngestJobView.tsx",
+      "components/lint-runs.tsx",
+      "lib/ingest-texts.ts",
+      "styles.css",
+    ];
+    for (const path of required) {
+      expect(scanned).toContain(path);
+    }
     expect(offenders).toEqual([]);
   });
 
