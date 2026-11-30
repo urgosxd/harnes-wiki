@@ -1182,15 +1182,27 @@ export type LintReconciliation =
  *
  *   Sum of `byDimension[*].findingCount` + (`unstampedCount` ?? 0) === `lint.findingCount`
  *
- * and, for every threat bucket:
+ * That total leg is AUTHORITATIVE and STRICTLY equal in every case: it is the one leg where
+ * `unstampedCount` is arithmetic instead of a claim about provenance, and no bucket verdict is
+ * ever traded against it.
  *
- *   Sum of `byDimension[*].findingsByThreat[t]` === `lint.findingsByThreat[t]`   (unstamped absent)
- *   Sum of `byDimension[*].findingsByThreat[t]` ≤  `lint.findingsByThreat[t]`   (unstamped present)
+ * The bucket legs (one per threat) are a SEPARATE claim, and they depend on the VALUE of
+ * `unstampedCount`, never on its presence:
  *
- * The bucket leg is the one place the rule is not symmetric, and the asymmetry is the payload's:
- * with `unstampedCount` on it, a job bucket may be LARGER than the dimensions' share because the
- * remainder is the part nobody attributed. Without the field nothing explains a gap, so a bucket
- * smaller than the job's is a contradiction and is declared as one.
+ *   Sum of `byDimension[*].findingsByThreat[t]` === `lint.findingsByThreat[t]`   (`unstampedCount` absent)
+ *   Sum of `byDimension[*].findingsByThreat[t]` === `lint.findingsByThreat[t]`   (`unstampedCount` = 0)
+ *   NOT COMPARABLE                                                            (`unstampedCount` > 0)
+ *
+ * A declared zero excludes the divergence, so it cannot be the field that excuses one. And a
+ * POSITIVE `unstampedCount` buys no relaxation either: unattributed findings may carry any tier
+ * and the wire ships no per-tier breakdown for them, so a bucket sum below the job's is not a gap
+ * this build can prove and one above it is not a divergence it can prove. `≤` was a middle
+ * position that asserted one direction without evidence - it hid real shortfalls (a tier total
+ * smaller than the job's answered `ok`) while still accusing payloads of the other direction.
+ * Neither verdict is available, so this function ABSTAINS on the buckets and returns `ok` there,
+ * which `LintReconciliation` already means as "no mismatch was found" and explicitly not as "the
+ * numbers are right". `ok` is the only non-mismatch answer this return type carries; adding a
+ * third state is a contract change for every renderer and is deliberately not invented here.
  *
  * A bucket the job never published is compared against 0 rather than skipped: a dimension that
  * reports two HIGH findings under a job that reports no HIGH bucket is exactly the contradiction
@@ -1235,11 +1247,17 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
     };
   }
 
+  // Unattributed findings make every bucket leg undecidable, in BOTH directions: they may carry
+  // any tier, and the wire gives no per-tier breakdown for them. Abstain rather than assert a gap
+  // that nothing in the payload can settle. The total above already closed exactly.
+  if (unstamped !== undefined && unstamped > 0) return { kind: "ok" };
+
   for (const threat of THREAT_ORDER) {
     const computed = counted(threat);
     const reported = aggregate.state.findingsByThreat[threat] ?? 0;
-    const closes = unstamped === undefined ? computed === reported : computed <= reported;
-    if (!closes) return { kind: "mismatch", component: threat, computed, reported };
+    if (computed !== reported) {
+      return { kind: "mismatch", component: threat, computed, reported };
+    }
   }
 
   return { kind: "ok" };

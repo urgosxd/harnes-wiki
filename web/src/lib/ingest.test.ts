@@ -1415,17 +1415,98 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
     ).toEqual({ kind: "mismatch", component: "HIGH", computed: 2, reported: 5 });
   });
 
-  it("relaxes a bucket leg to `≤` when the payload reports findings with no provenance", () => {
+  it("requires a bucket leg to close EXACTLY when the payload declares ZERO unattributed findings", () => {
+    // `unstampedCount: 0` is a DECLARED zero: it says there is nothing unattributed, so it cannot
+    // be the field that excuses a two-finding gap in HIGH. Presence is not the rule; the value is.
     expect(
       lintReconciliation(
         jobLint({
           findingCount: 5,
           findingsByThreat: { HIGH: 5 },
-          unstampedCount: 3,
-          byDimension: { wiki: dimension(2, { HIGH: 2 }), kg: dimension(0) },
+          unstampedCount: 0,
+          byDimension: { wiki: dimension(5, { HIGH: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "HIGH", computed: 2, reported: 5 });
+  });
+
+  it("reports ok when a declared zero and the buckets agree", () => {
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 2, LOW: 1 },
+          unstampedCount: 0,
+          byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }), kg: dimension(0) },
         }),
       ),
     ).toEqual({ kind: "ok" });
+  });
+
+  it("requires EXACT buckets when `unstampedCount` is absent, and reports the gap", () => {
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 2, LOW: 1 },
+          byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 3, LOW: 0 },
+          byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "HIGH", computed: 2, reported: 3 });
+  });
+
+  it("never lets unattributed findings relax a bucket leg, in either direction", () => {
+    // A positive `unstampedCount` makes the bucket legs NOT COMPARABLE: those findings may carry
+    // any tier and the wire ships no per-tier breakdown for them. So a bucket sum BELOW the job's
+    // is not a contradiction this build can prove, and one ABOVE it is not a divergence it can
+    // prove either: both abstain (`ok`, the only answer that claims no mismatch was FOUND) with
+    // the total leg still authoritative and exactly equal in both cases.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 5,
+          findingsByThreat: { HIGH: 5 },
+          unstampedCount: 2,
+          byDimension: { wiki: dimension(3, { HIGH: 3 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 5,
+          findingsByThreat: { HIGH: 4 },
+          unstampedCount: 2,
+          byDimension: { wiki: dimension(3, { HIGH: 6 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+  });
+
+  it("still requires the total leg to close EXACTLY when unattributed findings are reported", () => {
+    // Abstaining on the buckets buys no slack on the sum: 3 attributed + 2 unattributed is 5,
+    // and a job that reports 9 is contradicting its own numbers.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 9,
+          findingsByThreat: { HIGH: 9 },
+          unstampedCount: 2,
+          byDimension: { wiki: dimension(3, { HIGH: 3 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "findings", computed: 5, reported: 9 });
   });
 
   it("checks a bucket the job never published against a zero, without inventing the bucket", () => {

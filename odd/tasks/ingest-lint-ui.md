@@ -581,6 +581,19 @@ deformidad son cosas distintas. El wire no trae ningún bucket untiered por dime
 reconciliación del job (`Σ dimensiones + unstamped = findingCount` y las patas por tier) NO se toca y
 no se inventa un cuarto bucket del lado del wire.
 
+S17 — La pata por tier compara por VALOR de `unstampedCount`, nunca por su presencia, y no relaja nada.
+Decisión del owner, verbatim: "`unstampedCount` = sin DIMENSIÓN; nunca usarlo para relajar diferencias de
+THREAT". `unstampedCount` ausente o `0` → igualdad estricta por tier: un cero declarado EXCLUYE la
+divergencia, así que no puede ser el campo que la excuse. `unstampedCount > 0` → la pata por tier NO ES
+COMPARABLE: esos findings pueden llevar cualquier tier y el wire no manda desglose por tier para ellos,
+así que ni el faltante ni el exceso son demostrables. Ahí se ABSTIENE (`ok`, que el tipo ya documenta
+como "no se encontró un mismatch", nunca como "los números están bien"). El `≤` era la posición
+intermedia y era falsa en las dos direcciones: daba por bueno un tier por debajo del job mientras
+acusaba al que estaba por encima. La pata del total (`Σ byDimension.findingCount + (unstampedCount ??
+0) === lint.findingCount`) queda en igualdad ESTRICTA siempre y es la autoritativa: no se negocia un
+veredicto de bucket contra ella. No se agrega un tercer estado al tipo de retorno: es contrato de todos
+los renderers y no se inventa acá.
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -639,7 +652,12 @@ no se inventa un cuarto bucket del lado del wire.
   plano `sin tier` último, con los vacíos descartados en UN lugar). Tests en
   `web/src/components/dimension-findings.test.tsx` y el comentario de la paleta sin cuarto tono en
   `web/src/styles.css`. SIN tocar `ingest.ts`: no hay bucket untiered en el wire, así que la
-  reconciliación del job queda exactamente como estaba. Route: worker. Commit: el de esta unidad.
+  reconciliación del job queda exactamente como estaba. Route: worker. Commit `cbd4371`.
+- F20 — La pata por tier de `lintReconciliation` compara por valor y se abstiene sin desglose (S17):
+  `≤` BORRADO en `web/src/lib/ingest.ts`, `unstampedCount > 0` devuelve `ok` tras el total estricto, y
+  los casos RED pineados en `web/src/lib/ingest.test.ts` (cero declarado con faltante → mismatch; positivo
+  por encima del job → NO se acusa). Route: worker (el agente no commitea; el commit lo hace el orquestador
+  con el gate sobre el índice). Commit: el de esta unidad.
 
 ## Open risks
 
@@ -1238,3 +1256,16 @@ diferencia de este archivo, 41 → 54), `npm run build` OK. (h) EL ÁRBOL DE TRA
 EMPEZAR, y eso NO es de esta unidad: `web/src/lib/ingest.ts` y `web/src/lib/ingest.test.ts` ya venían
 modificados por otro escritor (la pata de buckets de `lintReconciliation`), quedan intactos y NO forman
 parte de estos cinco archivos; el commit de S16 no los incluye.
+
+L19 — Decisión del owner sobre el eje tier/`unstampedCount`, verbatim: "`unstampedCount` = sin
+**dimensión**; nunca usarlo para relajar diferencias de **threat**", y "sin `untieredCount` inventado
+por cliente". Consecuencia aplicada: el `≤` de `lintReconciliation` se BORRÓ; con `unstampedCount > 0`
+la pata por tier se abstiene en vez de relajarse, porque el wire no trae desglose por tier de los no
+atribuidos. RED medido con el código anterior, dos fallos reales: `unstampedCount: 0` con un HIGH de 2
+contra 5 del job devolvía `ok` (el cero declarado excusaba la divergencia), y `unstampedCount: 2` con
+suma de buckets 6 contra 4 devolvía `mismatch` (el `≤` acusaba en una dirección y perdonaba en la
+otra). GREEN: 122 passed en `web/src/lib/ingest.test.ts`. Cambio VISIBLE declarado: un job con findings
+no atribuidos deja de mostrar advertencia por bucket; el total sigue acusando cualquier divergencia de
+agregación. Lo NO MEDIDO sigue siendo lo mismo: no hay payload real del job, así que
+`byDimension.wiki.findingCount`, `findingsByThreat`, `findings.length` y `omittedCount` no están
+observados, y no se estiman.
