@@ -1674,6 +1674,38 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
     ).toEqual({ kind: "incomplete", missing: [{ scope: "job", field: "untieredCount" }] });
   });
 
+  it("reports a mismatch when the JOB's buckets already EXCEED its count and `untieredCount` is absent", () => {
+    // The opposite direction from the case above, and it is PROVABLE without the missing datum:
+    // `untieredCount >= 0`, so `buckets + untieredCount >= buckets`, and the identity
+    // `buckets + untieredCount === findingCount` therefore requires `buckets <= findingCount`.
+    // HIGH 3 + LOW 2 = 5 against a job total of 3 contradicts itself whatever the absent value is.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 3, LOW: 2 },
+          byDimension: { wiki: dimension(3, { HIGH: 3, LOW: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "findings", computed: 5, reported: 3 });
+  });
+
+  it("reports a mismatch when a DIMENSION's buckets exceed its own count and its `untieredCount` is absent", () => {
+    // The per-dimension analogue of the rule above: 7 tiered findings under a dimension that
+    // reports 5 cannot be repaired by an untiered addend, because that addend cannot be negative.
+    // The total leg closes (5 = 5) and the job's own buckets do not over-count (5 = 5), so the
+    // failing leg is the dimension's and `scope` names it.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 5,
+          findingsByThreat: { HIGH: 5 },
+          byDimension: { wiki: dimension(5, { HIGH: 5, LOW: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "findings", scope: "wiki", computed: 7, reported: 5 });
+  });
+
   it("checks a dimension's own sum when it publishes `untieredCount`, present zero included", () => {
     // HIGH 1 + untiered 2 = 3.
     expect(

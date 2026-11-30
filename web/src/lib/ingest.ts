@@ -615,7 +615,9 @@ export interface JobLintState {
    * the producer's aggregate, not a total this build is entitled to compute: adding the dimensions
    * up would answer a number the wire never published, and it would make the aggregate's own
    * invariant unfalsifiable - a check that reads a value it computed itself can only agree with
-   * itself. So an absent value here is `incomplete` in `lintReconciliation`, never a summed one.
+   * itself. So an absent value here never becomes a summed one: `lintReconciliation` answers
+   * `incomplete` when the buckets fall short of the total, and `mismatch` when they already exceed
+   * it, because no non-negative addend could close an over-count.
    */
   readonly untieredCount?: number;
   /** Whether the lint stopped the run. A verdict about the run, NEVER a proxy for "it ran". */
@@ -1242,7 +1244,10 @@ export interface LintMissingDatum {
  * checkable because a datum is ABSENT (`untieredCount` at the job aggregate, or on a dimension).
  * It is deliberately not `ok`, because `ok` would report an unchecked sum as a checked one, and
  * deliberately not `mismatch`, because nothing in the payload contradicts itself - the number that
- * would have decided it was never published. `missing` names what is absent.
+ * would have decided it was never published. `missing` names what is absent. A datum being absent
+ * does NOT excuse every direction, though: where the present numbers alone already contradict the
+ * total (buckets above `findingCount`, which no non-negative `untieredCount` could close), the
+ * answer is `mismatch`, because that contradiction is provable without the missing value.
  *
  * `mismatch` carries BOTH numbers, because a warning that says only "inconsistent" leaves a reader
  * with nothing to report to whoever produced the payload: `computed` is what the client added up,
@@ -1275,11 +1280,17 @@ export type LintReconciliation =
  * ever traded against it.
  *
  * The aggregate and dimension legs are the producer's own identity, and they are checked ONLY WHEN
- * `untieredCount` IS KNOWN. Because untiered findings are findings, the tiered buckets ALONE never
+ * `untieredCount` IS KNOWN, and one of the two directions is checked even when it is NOT.
+ * Because untiered findings are findings, the tiered buckets ALONE never
  * close a total: `HIGH + MEDIUM + LOW + untieredCount` is the whole count, so this sums the buckets
  * that are PRESENT and adds the published `untieredCount`. A bucket the payload did not report is
  * skipped rather than read as a zero. An ABSENT `untieredCount` is UNKNOWN - never `0`, and never
- * `findingCount - buckets` either - so that leg answers `incomplete` instead of guessing.
+ * `findingCount - buckets` either - so an UNDER-count (buckets below the total) answers `incomplete`
+ * instead of guessing. An OVER-count (buckets above the total) is still PROVABLE with the addend
+ * absent, because `untieredCount >= 0` makes `buckets` a lower bound of `buckets + untieredCount`:
+ * the identity cannot hold while the buckets alone already exceed `findingCount`, whatever the
+ * missing value is, so that direction answers `mismatch`. Both legs - the aggregate and every
+ * dimension - are checked on that same pair of directions.
  *
  * THE AGGREGATE IS NEVER RECOMPOSED FROM THE DIMENSIONS. Each dimension publishes its own untiered
  * count and the job publishes the aggregate; summing the first to obtain the second would answer a
@@ -1373,6 +1384,23 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
   */
   const missing: LintMissingDatum[] = [];
   if (jobState.untieredCount === undefined) {
+    /*
+      ABSENT IS UNKNOWN, BUT AN OVER-COUNT IS STILL PROVABLE. `untieredCount >= 0`, so
+      `buckets <= buckets + untieredCount`, and the identity `buckets + untieredCount ===
+      findingCount` can therefore only hold while `buckets <= findingCount`. Buckets that already
+      sum to MORE contradict the job whatever the missing value is, so this leg answers `mismatch`
+      instead of `incomplete`. The opposite direction stays `incomplete`: a gap BELOW the total
+      could be exactly the untiered findings, and this build does not fill it in.
+    */
+    const tieredOnly = sumBuckets(jobState.findingsByThreat);
+    if (tieredOnly > jobState.findingCount) {
+      return {
+        kind: "mismatch",
+        component: "findings",
+        computed: tieredOnly,
+        reported: jobState.findingCount,
+      };
+    }
     missing.push({ scope: "job", field: "untieredCount" });
   } else {
     const computed = sumBuckets(jobState.findingsByThreat) + jobState.untieredCount;
@@ -1394,16 +1422,28 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
   /*
     EACH DIMENSION'S OWN SUM, on the same rule as the aggregate: checkable only when THAT
     dimension published its `untieredCount`, never repaired with the job's value and never with a
-    zero. A dimension that reported no findings needs no addend (0 + 0 closes by construction) and
-    its box carries no counts at all.
+    zero - EXCEPT for the one direction that needs no addend at all. A dimension that reported no
+    findings needs no addend (0 + 0 closes by construction) and its box carries no counts at all.
   */
   for (const entry of entries) {
     if (entry.box.kind !== "found-findings") continue;
+    const tieredOnly = sumBuckets(entry.box.findingsByThreat);
     if (entry.box.untieredCount === undefined) {
+      // The same provable direction as the job's leg: an absent addend can only ADD to the buckets,
+      // so buckets that already exceed this dimension's own count are a contradiction now.
+      if (tieredOnly > entry.box.findingCount) {
+        return {
+          kind: "mismatch",
+          component: "findings",
+          scope: entry.name,
+          computed: tieredOnly,
+          reported: entry.box.findingCount,
+        };
+      }
       missing.push({ scope: entry.name, field: "untieredCount" });
       continue;
     }
-    const computed = sumBuckets(entry.box.findingsByThreat) + entry.box.untieredCount;
+    const computed = tieredOnly + entry.box.untieredCount;
     if (computed !== entry.box.findingCount) {
       return {
         kind: "mismatch",
