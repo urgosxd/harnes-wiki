@@ -1,7 +1,27 @@
 /**
  * @file src/components/dimension-findings.tsx
  * @description ONE dimension's findings, under its box: the producer's page, drawn in the
- * producer's order, with its own declaration of what it left out.
+ * producer's order, with its own declaration of what it left out - and only once the user asks
+ * for it.
+ *
+ * ## The list is REQUESTED, never poured
+ *
+ * A real job carries 889 findings in the wiki, of which the producer's page carries the 200 it caps
+ * at; the KG carries 200. Dumping that under every box by default is another way of showing
+ * nothing: the panel becomes a wall of rows nobody asked for, and the counts above it stop being
+ * the thing a reader looks at.
+ *
+ * So ONE control per dimension opens the list, and it starts COLLAPSED: on mount not a single row,
+ * group or truncation line is in the DOM. Its label carries the dimension's TOTAL (`ver findings
+ * (889)`), because that is the number that decides whether opening it is worth it. A second click
+ * puts the list away, out of the DOM rather than behind a `display: none`.
+ *
+ * IT IS LOCAL STATE, AND ONLY THAT: the page is already in the payload this component received, so
+ * opening it asks nobody for anything. Mount and either click issue zero requests.
+ *
+ * AND A REFUSAL HAS NO DOOR. The refusals below are sentences, not lists, so no control is drawn
+ * beside them: a button that opens a sentence saying there is nothing to open is worse than the
+ * sentence, because it promises a page and delivers a dead end.
  *
  * ## What the wire carries, and what this file therefore does
  *
@@ -63,7 +83,7 @@
  * `health` is not a field of anything here, and nothing on this surface reads it.
  */
 
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { THREAT_ORDER, type DimensionName, type Threat } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import { SpacedParts } from "./spaced-parts.tsx";
@@ -147,6 +167,9 @@ export function DimensionFindings({
   findingCount,
   page,
 }: DimensionFindingsProps): ReactElement | null {
+  // COLLAPSED, and only this component's business: the page is already here, so the control is
+  // not a fetch, a route or a parent's flag.
+  const [open, setOpen] = useState(false);
   const reading = readFindings(findingCount, page);
 
   // A measured zero: the box above already says it ran and found nothing.
@@ -179,59 +202,89 @@ export function DimensionFindings({
   return (
     <div className="lint-findings" data-testid={`${DIMENSION_FINDINGS_TESTID}-${dimension}`}>
       {/*
-        THE DECLARATION COMES FIRST, before the rows it qualifies. A reader who meets the list
-        first and the "incomplete" line after has already counted it as the whole one; declared
-        first, the sentence frames every row below it. It reads `omittedCount`, which is the ONLY
-        field that can produce it: a page the producer called truncated while omitting nothing is
-        inconsistent and never reaches this branch, so this line can never say `mostrando 3 de 3`.
-      */}
-      {reading.declaresGap && (
-        <p className="dimension__hint lint-findings__truncation" data-testid={testId("truncation")}>
-          {ingestText("dimensionFindingsTruncated")(reading.shown, reading.total)}
-        </p>
-      )}
+        THE ONE CONTROL. A real `button`, so Enter and Space open it for free, wearing
+        `aria-expanded` so the state is announced and not just drawn. Its label carries the total
+        the box above published - the page's own count is inside, declared, never in the label.
 
-      {/*
-        HIGH, then MEDIUM, then LOW, through the ONE threat order this build declares. The filter
-        removes nothing but empty groups, so it cannot reorder: a stylesheet can hide a row but
-        cannot move one, and the DOM order is what a screen reader reads and a copy-paste carries.
+        The id it points at is derived from the dimension, which makes it stable across re-renders
+        and unique between the two boxes; a generated id per mount would not survive a re-render.
       */}
-      {THREAT_ORDER.map((threat) => {
-        const rows = reading.findings.filter((finding) => finding.threat === threat);
-        if (rows.length === 0) return null;
-        return (
-          <div
-            className="lint-findings__group"
-            key={threat}
-            data-testid={testId(`group-${threat}`)}
-            data-threat-count={String(rows.length)}
-          >
-            {/*
-              The tier word and the number of rows under it, in the format the strip and the boxes
-              already use (`threatRow`). `data-threat` + `.lint-tier` is the SAME colour hook those
-              rows wear - findings are on the threat axis - and it sits on the heading only, so the
-              rows themselves stay body text.
-            */}
-            <h4
-              className="lint-tier lint-findings__heading"
-              data-testid={testId(`heading-${threat}`)}
-              data-threat={threat}
+      <button
+        type="button"
+        className="button button--small lint-findings__toggle"
+        data-testid={testId(`${dimension}-toggle`)}
+        aria-expanded={open}
+        aria-controls={listId(dimension)}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {ingestText("dimensionFindingsToggle")(reading.total)}
+      </button>
+
+      {/* Closed is ABSENT, not hidden: no rows, no groups, no truncation line in the DOM. */}
+      {open && (
+        <div className="lint-findings__list" id={listId(dimension)}>
+          {/*
+            THE DECLARATION COMES FIRST, before the rows it qualifies. A reader who meets the list
+            first and the "incomplete" line after has already counted it as the whole one; declared
+            first, the sentence frames every row below it. It reads `omittedCount`, which is the
+            ONLY field that can produce it: a page the producer called truncated while omitting
+            nothing is inconsistent and never reaches this branch, so this line can never say
+            `mostrando 3 de 3`.
+          */}
+          {reading.declaresGap && (
+            <p
+              className="dimension__hint lint-findings__truncation"
+              data-testid={testId("truncation")}
             >
-              {ingestText("threatRow")(threat, rows.length)}
-            </h4>
-            <ul className="lint-findings__rows">
-              {rows.map((finding, index) => (
-                <FindingRow
-                  // The producer's order is the list's identity here: two entries can share a rule
-                  // and a message and still be two findings, so the position is part of the key.
-                  key={`${threat}:${index}:${finding.rule}`}
-                  finding={finding}
-                />
-              ))}
-            </ul>
-          </div>
-        );
-      })}
+              {ingestText("dimensionFindingsTruncated")(reading.shown, reading.total)}
+            </p>
+          )}
+
+          {/*
+            HIGH, then MEDIUM, then LOW, through the ONE threat order this build declares. The
+            filter removes nothing but empty groups, so it cannot reorder: a stylesheet can hide a
+            row but cannot move one, and the DOM order is what a screen reader reads and a
+            copy-paste carries.
+          */}
+          {THREAT_ORDER.map((threat) => {
+            const rows = reading.findings.filter((finding) => finding.threat === threat);
+            if (rows.length === 0) return null;
+            return (
+              <div
+                className="lint-findings__group"
+                key={threat}
+                data-testid={testId(`group-${threat}`)}
+                data-threat-count={String(rows.length)}
+              >
+                {/*
+                  The tier word and the number of rows under it, in the format the strip and the
+                  boxes already use (`threatRow`). `data-threat` + `.lint-tier` is the SAME colour
+                  hook those rows wear - findings are on the threat axis - and it sits on the
+                  heading only, so the rows themselves stay body text.
+                */}
+                <h4
+                  className="lint-tier lint-findings__heading"
+                  data-testid={testId(`heading-${threat}`)}
+                  data-threat={threat}
+                >
+                  {ingestText("threatRow")(threat, rows.length)}
+                </h4>
+                <ul className="lint-findings__rows">
+                  {rows.map((finding, index) => (
+                    <FindingRow
+                      // The producer's order is the list's identity here: two entries can share a
+                      // rule and a message and still be two findings, so the position is part of
+                      // the key.
+                      key={`${threat}:${index}:${finding.rule}`}
+                      finding={finding}
+                    />
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -284,6 +337,17 @@ function locationOf(finding: ListedFinding): string | undefined {
 /** The section's own test ids, so the prefix is written once. */
 function testId(suffix: string): string {
   return `${DIMENSION_FINDINGS_TESTID}-${suffix}`;
+}
+
+/**
+ * The id of one dimension's list region, derived and stable.
+ *
+ * `aria-controls` needs a target, and the target has to be the SAME string on every render of the
+ * same box - which the dimension name already is. Unique between the two boxes because it carries
+ * the dimension, the same way their section ids do.
+ */
+function listId(dimension: DimensionName): string {
+  return `${DIMENSION_FINDINGS_TESTID}-${dimension}-list`;
 }
 
 /**

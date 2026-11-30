@@ -674,12 +674,24 @@ export const INGEST_TEXTS = {
     // -----------------------------------------------------------------------
 
     /*
-      FOUR SENTENCES, AND EACH ONE IS A DIFFERENT FACT ABOUT THE LIST ITSELF.
+      FIVE SENTENCES, AND EACH ONE IS A DIFFERENT FACT ABOUT THE LIST ITSELF.
 
       The list is the producer's page: it caps it (200 per dimension), it DECLARES what it left
       out, and this client caps nothing. So these sentences never count anything of their own -
       they repeat the declaration, and they name the numbers that made a reader ask.
     */
+    /**
+     * THE ONE CONTROL that opens a dimension's findings, collapsed by default.
+     *
+     * It is a label, not a sentence: the count it carries is the dimension's TOTAL (`889` on a real
+     * job), because that is what decides whether the reader wants to open it. The page's own 200
+     * lives inside, declared by the truncation line - putting the shown count here would advertise
+     * a page and hide the fact that it is a fifth of the list.
+     *
+     * No verb agreement to get wrong: the number sits in parentheses, the way a count beside a
+     * control reads, and `ver` is what the person is about to do.
+     */
+    dimensionFindingsToggle: (count: number) => `ver findings (${count})`,
     /**
      * The truncation line, drawn when the page DECLARES omissions (`omittedCount > 0`).
      *

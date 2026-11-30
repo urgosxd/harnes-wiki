@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { DIMENSION_FINDINGS_TESTID, DimensionFindings } from "./dimension-findings.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { ingestText } from "../lib/ingest-texts.ts";
@@ -23,6 +23,8 @@ import type {
  *   - a list whose length does not add up to the dimension's own count, drawn anyway;
  *   - an unreadable entry read as "no findings";
  *   - a dimension that reported findings and shipped no list, painted as an empty, clean one;
+ *   - a dimension's list POURED on mount instead of requested (889 findings are not a page);
+ *   - a REFUSAL given a door, so the user can open a sentence that says nothing to open;
  *   - a location invented, or `undefined` printed where the payload named no file;
  *   - a wire value translated, or a `severity` this box does not speak drawn on the threat axis.
  *
@@ -85,6 +87,25 @@ function drawn(name: "wiki" | "kg" = "wiki"): HTMLElement {
   return root;
 }
 
+/**
+ * The control that opens one dimension's findings, or `null` when the section drew none.
+ *
+ * The list is REQUESTED, never poured, so every positive case below opens it first. And a refusal
+ * has NO door at all - which is why the refusal cases assert this is null: a button that opens a
+ * sentence saying there is nothing to open is worse than the sentence.
+ */
+function toggleOf(name: "wiki" | "kg" = "wiki"): HTMLElement | null {
+  return document.querySelector(`[data-testid="${ID}-${name}-toggle"]`);
+}
+
+/** Opens a dimension's list and returns its section, failing loudly when there is no control. */
+function open(name: "wiki" | "kg" = "wiki"): HTMLElement {
+  const button = toggleOf(name);
+  if (button === null) throw new Error(`the ${name} findings toggle was not rendered`);
+  fireEvent.click(button);
+  return drawn(name);
+}
+
 describe("DimensionFindings: the producer's order survives being grouped", () => {
   it("groups HIGH, MEDIUM, LOW and never re-sorts inside a group", () => {
     /*
@@ -110,7 +131,7 @@ describe("DimensionFindings: the producer's order survives being grouped", () =>
       />,
     );
 
-    const root = drawn();
+    const root = open();
 
     // The groups, in DOM order. `data-threat` is the palette hook and the group's own word, and it
     // sits on the HEADING: the rows below it stay body text.
@@ -140,6 +161,7 @@ describe("DimensionFindings: the producer's order survives being grouped", () =>
       />,
     );
 
+    open();
     const heading = screen.getByTestId(`${ID}-heading-MEDIUM`);
     // `data-threat` + `.lint-tier` is the SAME hook the strip and the boxes already wear: findings
     // live on the threat axis, so they reuse it instead of adding a third palette.
@@ -171,7 +193,7 @@ describe("DimensionFindings: the producer's order survives being grouped", () =>
       />,
     );
 
-    const root = drawn();
+    const root = open();
     expect(headings(root).map((heading) => heading.getAttribute("data-threat"))).toEqual([
       "HIGH",
       "MEDIUM",
@@ -212,6 +234,7 @@ describe("DimensionFindings: a capped page declares itself", () => {
       />,
     );
 
+    open();
     // `toBe` on the composed sentence, not a substring: the whole line is pinned.
     expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(
       ingestText("dimensionFindingsTruncated")(3, 40),
@@ -236,6 +259,7 @@ describe("DimensionFindings: a capped page declares itself", () => {
       />,
     );
 
+    open();
     expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(
       ingestText("dimensionFindingsTruncated")(200, 250),
     );
@@ -304,6 +328,7 @@ describe("DimensionFindings: a capped page declares itself", () => {
       />,
     );
 
+    open();
     expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
     expect(rows(drawn())).toHaveLength(2);
   });
@@ -381,7 +406,7 @@ describe("DimensionFindings: a list that does not add up is not drawn", () => {
       />,
     );
 
-    const root = drawn();
+    const root = open();
     expect(rows(root)).toHaveLength(3);
     expect(screen.queryByTestId(`${ID}-mismatch`)).toBeNull();
   });
@@ -515,7 +540,7 @@ describe("DimensionFindings: a dimension that reported findings and shipped no l
     expect(screen.getByTestId(`${ID}-absent`).textContent).toBe(
       ingestText("dimensionFindingsNotInPayload")(2),
     );
-    expect(rows(drawn("kg")).map((row) => row.getAttribute("data-rule"))).toEqual(["kg-only"]);
+    expect(rows(open("kg")).map((row) => row.getAttribute("data-rule"))).toEqual(["kg-only"]);
   });
 
   it("draws nothing at all for a dimension that found nothing", () => {
@@ -549,7 +574,7 @@ describe("DimensionFindings: the location is composed, never invented", () => {
       />,
     );
 
-    const row = rows(drawn())[0] as HTMLElement;
+    const row = rows(open())[0] as HTMLElement;
     expect(row.querySelector(`[data-testid="${ID}-location"]`)?.textContent).toBe("web/docs/a.md");
     // A placeholder would be a location nobody published; `undefined` would be the payload leaking.
     expect(row.textContent).not.toMatch(/undefined/);
@@ -567,7 +592,7 @@ describe("DimensionFindings: the location is composed, never invented", () => {
       />,
     );
 
-    expect(rows(drawn())[0]?.querySelector(`[data-testid="${ID}-location"]`)?.textContent).toBe(
+    expect(rows(open())[0]?.querySelector(`[data-testid="${ID}-location"]`)?.textContent).toBe(
       "web/docs/a.md:12",
     );
   });
@@ -583,7 +608,7 @@ describe("DimensionFindings: the location is composed, never invented", () => {
       />,
     );
 
-    const root = drawn();
+    const root = open();
     expect(root.querySelector(`[data-testid="${ID}-location"]`)).toBeNull();
     expect(rows(root)[0]?.textContent).not.toMatch(/undefined/);
     // The line alone is NOT a location: a number with no file names nothing.
@@ -620,7 +645,7 @@ describe("DimensionFindings: wire values reach the screen verbatim", () => {
       />,
     );
 
-    const row = rows(drawn())[0] as HTMLElement;
+    const row = rows(open())[0] as HTMLElement;
     expect(row.textContent).toBe(
       "broken-citation Links to a page that does not exist web/docs/a.md:12",
     );
@@ -654,7 +679,7 @@ describe("DimensionFindings: wire values reach the screen verbatim", () => {
       />,
     );
 
-    expect(rows(drawn()).map((row) => row.getAttribute("data-rule"))).toEqual(["a", "b"]);
+    expect(rows(open()).map((row) => row.getAttribute("data-rule"))).toEqual(["a", "b"]);
     expect(anyGroups()).toHaveLength(2);
     expect(screen.queryByTestId(`${ID}-unreadable`)).toBeNull();
   });
@@ -693,7 +718,7 @@ describe("DimensionFindings: what the surface says about the cap, and what it no
     expect(replaced).toContain("file");
     expect(replaced).toContain("line");
     // The list itself is on screen, so the sentence and the rows agree.
-    expect(rows(drawn("wiki"))).toHaveLength(1);
+    expect(rows(open("wiki"))).toHaveLength(1);
   });
 
   it("still links nowhere from the note", () => {
@@ -706,6 +731,117 @@ describe("DimensionFindings: what the surface says about the cap, and what it no
     );
 
     expect(screen.getByTestId("lint-strip").querySelector("a")).toBeNull();
+  });
+});
+
+describe("DimensionFindings: the list is requested, never poured", () => {
+  /**
+   * THE SHAPE A REAL JOB HAS: 889 findings in the wiki, of which the producer's page carries the
+   * 200 it caps at and declares the other 689 omitted. That is exactly why dumping the list by
+   * default is another way of showing nothing: the box would push a page of rows nobody asked for
+   * into the middle of the panel.
+   */
+  const CAP = 200;
+  const TOTAL = 889;
+  const REAL_FINDINGS = Array.from({ length: CAP }, (_, index) =>
+    finding({ rule: `rule-${index}`, threat: index % 2 === 0 ? "HIGH" : "LOW" }),
+  );
+  function realPage(): DimensionFindingsPage {
+    return page({ findings: REAL_FINDINGS, truncated: true, omittedCount: TOTAL - CAP });
+  }
+
+  it("draws no list node on mount and draws the whole reading on the first click", () => {
+    render(<DimensionFindings dimension="wiki" findingCount={TOTAL} page={realPage()} />);
+
+    // MOUNT: the section is there, so the dimension is not silent - and the LIST is not.
+    drawn();
+    expect(anyRows()).toHaveLength(0);
+    expect(anyGroups()).toHaveLength(0);
+    expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
+
+    // THE ONE CONTROL, and the count it carries is the dimension's TOTAL, never the page's 200.
+    const button = screen.getByTestId(`${ID}-wiki-toggle`);
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.getAttribute("type")).toBe("button");
+    // A real disclosure: announced collapsed, and pointed at the region it will draw.
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(button.textContent).toBe("ver findings (889)");
+    expect(button.textContent).toBe(ingestText("dimensionFindingsToggle")(TOTAL));
+    expect(button.textContent).not.toContain("200");
+
+    // FIRST CLICK: exactly the page the producer published, with its own declaration above it.
+    fireEvent.click(button);
+    const root = drawn();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(rows(root)).toHaveLength(CAP);
+    expect(groups(root)).toHaveLength(2);
+    expect(screen.getByTestId(`${ID}-truncation`).textContent).toBe(
+      "El productor declara esta lista incompleta: mostrando 200 de 889 findings.",
+    );
+    // The invariant, on screen: 200 shown + 689 omitted is the 889 the label accounted for.
+    expect(rows(root)).toHaveLength(CAP);
+    expect(CAP + 689).toBe(TOTAL);
+    expect(rows(root)[0]?.getAttribute("data-rule")).toBe("rule-0");
+    expect(rows(root)[CAP - 1]?.getAttribute("data-rule")).toBe(`rule-${CAP - 1}`);
+
+    // SECOND CLICK: it leaves the DOM, not just the viewport.
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(anyRows()).toHaveLength(0);
+    expect(anyGroups()).toHaveLength(0);
+    expect(screen.queryByTestId(`${ID}-truncation`)).toBeNull();
+  });
+
+  it("gives a refusal NO door: the existing declaration, and no toggle to open", () => {
+    /*
+      A REFUSAL THAT CAN BE OPENED IS WORSE THAN THE REFUSAL. The three refusals already say what
+      is wrong and that nothing below is drawn; a control beside them would promise a list that
+      does not exist and turn a declaration into a dead end. So each renders its own sentence and
+      NOT ONE button.
+    */
+    const refusals: Array<[says: string, reported: number, raw: unknown]> = [
+      [
+        "mismatch",
+        5,
+        page({ findings: [finding({ rule: "a" }), finding({ rule: "b" })], omittedCount: 0 }),
+      ],
+      [
+        "unreadable",
+        2,
+        { findings: [finding({ rule: "a" }), null], truncated: false, omittedCount: 0 },
+      ],
+      ["absent", 3, undefined],
+    ];
+
+    for (const [says, reported, raw] of refusals) {
+      const view = render(
+        <DimensionFindings dimension="wiki" findingCount={reported} page={raw} />,
+      );
+      // The declaration that was already there, unchanged.
+      expect(screen.getByTestId(`${ID}-${says}`)).not.toBeNull();
+      // And no door anywhere: not beside it, not in the document.
+      expect(toggleOf("wiki")).toBeNull();
+      expect(view.container.querySelector("button")).toBeNull();
+      expect(anyRows()).toHaveLength(0);
+      view.unmount();
+    }
+  });
+
+  it("issues no request on mount, and none on either click", () => {
+    // Local state only: opening a list the payload already carries asks nobody for anything, so a
+    // toggle that refetched would be a second source of the same page - and a slow one.
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      render(<DimensionFindings dimension="wiki" findingCount={TOTAL} page={realPage()} />);
+      const button = screen.getByTestId(`${ID}-wiki-toggle`);
+      fireEvent.click(button);
+      expect(rows(drawn())).toHaveLength(CAP);
+      fireEvent.click(button);
+      expect(anyRows()).toHaveLength(0);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
 

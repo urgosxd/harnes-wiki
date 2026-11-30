@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { DIMENSION_FINDINGS_TESTID } from "./dimension-findings.tsx";
 import {
@@ -1703,6 +1703,16 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
       `[data-testid="${DIMENSION_FINDINGS_TESTID}-wiki"]`,
     );
     expect(mounted).not.toBeNull();
+    // THE LIST IS REQUESTED, NOT POURED: on mount the box carries the control that opens it and
+    // not one row, and the page reaches it without being retyped at the call site.
+    expect(
+      mounted?.querySelectorAll(`[data-testid="${DIMENSION_FINDINGS_TESTID}-row"]`),
+    ).toHaveLength(0);
+    const toggle = box("wiki").querySelector(
+      `[data-testid="${DIMENSION_FINDINGS_TESTID}-wiki-toggle"]`,
+    );
+    expect(toggle?.textContent).toBe(ingestText("dimensionFindingsToggle")(3));
+    fireEvent.click(toggle as HTMLElement);
     expect(
       mounted?.querySelectorAll(`[data-testid="${DIMENSION_FINDINGS_TESTID}-row"]`),
     ).toHaveLength(1);
@@ -2482,6 +2492,8 @@ describe("IngestJobView: the job's declared runs, and the measurement under each
     );
     // And the list is not re-read, re-cut or re-reconciled over its own count.
     expect(screen.getByTestId("lint-dimension-findings-kg")).toBeDefined();
+    // The floor changed nothing about the door either: the list is opened by the user, as always.
+    fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
     expect(screen.getByTestId("lint-dimension-findings-row").textContent).toBe(
       "broken-citation citation target missing page.md:4",
     );
