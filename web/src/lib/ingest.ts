@@ -420,13 +420,29 @@ export type DimensionSkipReason = "not-in-route" | "disabled" | "declined" | "no
 export type DimensionLintSkipReason = "disabled" | "declined" | "not-attempted";
 
 /**
- * How a dimension's counts were MEASURED, as `byDimension[name].measurement` reports it.
+ * How a dimension's counts were MEASURED: the RECORD the producer publishes, with its three statuses.
  *
- * TWO values, and the field's ABSENCE is the third state: a job produced before the field existed.
- * `${undefined}` is not a default to be filled in - an old job is UNKNOWN, and this reader never
- * invents `complete` for a payload that does not say it.
+ * THE WIRE SHAPE IS AN OBJECT, and this type is a transcription of it, not a design of ours. It used
+ * to be the string `"complete" | "not-measured"` beside a sibling `measurementReason`, which was an
+ * encoding this build invented and the producer never sent: the real payload is
+ * `{"status":"not-measured","reason":"lint-timeout","detail":"…"}`, so a reader that expected a
+ * string answered "unreadable" for a legal payload and dropped the whole per-dimension breakdown.
+ *
+ * `${undefined}` is the fourth state and it is NOT one of the three statuses: the field is absent,
+ * which is a job produced before the producer published it. It is never filled in - an old job is
+ * UNKNOWN, and this reader does not invent `complete` for a payload that does not say it.
+ *
+ * `detail` is CARRIED and NEVER DRAWN. It is free text the producer attached to its reason, with no
+ * reviewed wording of ours, so it travels with the reading and never becomes a token on the screen.
  */
-export type DimensionMeasurementState = "complete" | "not-measured";
+export type DimensionMeasurementRecord =
+  | { readonly status: "complete" }
+  | { readonly status: "not-run" }
+  | {
+      readonly status: "not-measured";
+      readonly reason: string;
+      readonly detail?: string;
+    };
 
 /**
  * Why the counts are a FLOOR instead of a value: the lint did not finish its sweep.
@@ -438,16 +454,28 @@ export type DimensionMeasurementState = "complete" | "not-measured";
 export type DimensionMeasurementReason = "lint-failed" | "lint-timeout";
 
 /**
- * A dimension's measurement, NORMALISED out of the wire's flat pair of fields.
+ * A dimension's measurement, NORMALISED out of the producer's record into ONE tagged shape.
  *
- * THREE STATES AND NO DEFAULT: `undefined` means the payload does not say (unknown), `complete`
- * means the counts are values, and `not-measured` means the run was cut so the counts are a FLOOR.
- * The floor is the state this type exists for: `HIGH 2` from a run that was cut is NOT the number
- * two, it is "at least two", and a surface that draws it bare is lying with a published number.
+ * FOUR ANSWERS AND NO DEFAULT: `undefined` means the payload does not say (unknown), `complete`
+ * means the counts are values, `not-measured` means the run was cut so the counts are a FLOOR, and
+ * `not-run` means the measurement itself never ran. The floor is the state this type exists for:
+ * `HIGH 2` from a run that was cut is NOT the number two, it is "at least two", and a surface that
+ * draws it bare is lying with a published number.
+ *
+ * `not-run` is NOT a floor and NOT a value: nothing was counted at all, so a minimum would claim
+ * more than the payload did and a bare count would claim a measurement nobody made. `reason` is
+ * absent there for the same reason - a cut is explained, a non-run is not a cut.
+ *
+ * `detail` rides along on a floor and is never drawn: see `DimensionMeasurementRecord`.
  */
 export type DimensionMeasurement =
   | { readonly kind: "complete" }
-  | { readonly kind: "not-measured"; readonly reason: string | undefined };
+  | { readonly kind: "not-run" }
+  | {
+      readonly kind: "not-measured";
+      readonly reason: string | undefined;
+      readonly detail?: string;
+    };
 
 /**
  * One dimension's contribution to the job's lint, as `lint.byDimension[name]` reports it.
@@ -474,18 +502,17 @@ export interface DimensionLintState {
   /** Present when it did not run, and then it decides the state whatever the counts say. */
   readonly skippedReason?: DimensionLintSkipReason;
   /**
-   * How this dimension's counts were measured, when the producer says.
+   * How this dimension's counts were measured, when the producer says: the record, in its own shape.
+   *
+   * ONE FIELD, ONE OWNER. There is no sibling `measurementReason`: the reason lives inside the
+   * record that publishes it, because two fields describing one fact are two owners of it - and the
+   * sibling version of this pair was ours, never the wire's.
    *
    * OPTIONAL, and the absence is a state, not a default: a job older than this field is UNKNOWN,
    * and filling in `complete` here would upgrade "nobody told me" into "it measured everything" - the
    * family of lies (absent / empty / zero / floor) this surface keeps apart.
    */
-  readonly measurement?: DimensionMeasurementState;
-  /**
-   * Why the counts are a floor, when `measurement` is `not-measured`. Never drawn as its own token:
-   * the renderer maps it into prose.
-   */
-  readonly measurementReason?: string;
+  readonly measurement?: DimensionMeasurementRecord;
 }
 
 /**
@@ -958,49 +985,78 @@ function readDimensionLintEntry(
   };
 }
 
-/** What one entry's measurement fields read as. THREE answers, and the third is the absence. */
+/** What one entry's `measurement` reads as. THREE answers, and the third is the absence. */
 type MeasurementReading =
   | { readonly kind: "absent" }
   | { readonly kind: "unreadable" }
   | { readonly kind: "read"; readonly measurement: DimensionMeasurement };
 
 /**
- * `measurement` and `measurementReason`, read as ONE fact instead of two independent fields.
+ * The producer's `measurement` RECORD, normalised into the internal tagged union.
  *
- * The pairs that are allowed are exactly the ones the contract describes, and the pairs that
- * contradict themselves are unreadable rather than interpreted:
+ * ONE READER, ONE FIELD. The record is `{status}` plus, for a cut run, `reason` and an optional
+ * `detail`; there is no sibling field to cross-check against, because the sibling encoding was this
+ * build's invention and it is deleted rather than kept as a second accepted arm. Two encodings for
+ * one field are two owners, and the wrong one wins the day the producer changes something.
  *
- *  - absent state + absent reason  -> UNKNOWN. Not `complete`, and nothing is filled in;
- *  - `complete` + absent reason    -> the counts are values;
- *  - `not-measured` + absent reason -> still a FLOOR. The payload stated the cut and not why, and
- *    dropping the floor to a mere "unknown" would turn a minimum into a value;
- *  - `not-measured` + reason       -> the floor, with the reason carried (unknown vocabularies
- *    included: the renderer spells an untranslated one raw rather than deleting it);
- *  - a reason with no state, `complete` WITH a reason for being cut, or a state this build does not
- *    know -> unreadable. Each is a payload nobody wrote, and choosing a reading would be inventing
- *    the policy that produced it.
+ * The pairs that are read, and the pairs that CONTRADICT themselves and are therefore unreadable
+ * instead of interpreted:
+ *
+ *  - no `measurement` key                         -> UNKNOWN: nothing is filled in;
+ *  - `{status:"complete"}`                        -> the counts are values;
+ *  - `{status:"not-run"}`                         -> the measurement never ran: neither floor nor value;
+ *  - `{status:"not-measured", reason}`            -> the FLOOR, with the reason carried (unknown
+ *    vocabularies included: the renderer spells an untranslated one raw rather than deleting it);
+ *  - `{status:"not-measured"}` with no reason     -> still a FLOOR. The payload stated the cut and not
+ *    why, and dropping the floor to a mere "unknown" would turn a minimum into a value;
+ *  - `{status:"not-measured", reason, detail}`    -> the floor, `detail` CARRIED and never drawn;
+ *  - an unknown `status`, a status-less object, a bare string, a `reason` beside `complete` or
+ *    `not-run`, a blank or non-string `reason`, a non-string `detail` -> unreadable. Each is a
+ *    payload nobody wrote, and choosing a reading would be inventing the policy that produced it.
  */
 function readMeasurement(record: Record<string, unknown>): MeasurementReading {
-  const { measurement, measurementReason } = record;
+  const raw = record.measurement;
 
-  if (measurement === undefined) {
-    return measurementReason === undefined ? { kind: "absent" } : { kind: "unreadable" };
+  if (raw === undefined) return { kind: "absent" };
+  // The retired string encoding lands here, and it is a CONTRADICTION: `measurement` is a record.
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { kind: "unreadable" };
   }
-  if (measurement === "complete") {
-    return measurementReason === undefined
+
+  const { status, reason, detail } = raw as Record<string, unknown>;
+
+  if (status === "complete") {
+    return reason === undefined
       ? { kind: "read", measurement: { kind: "complete" } }
       : { kind: "unreadable" };
   }
-  if (measurement !== "not-measured") return { kind: "unreadable" };
-  if (measurementReason === undefined) {
-    return { kind: "read", measurement: { kind: "not-measured", reason: undefined } };
+
+  if (status === "not-run") {
+    // A reason explains a CUT, and `not-run` is not one: a reason here is the contradiction.
+    return reason === undefined
+      ? { kind: "read", measurement: { kind: "not-run" } }
+      : { kind: "unreadable" };
   }
-  if (typeof measurementReason !== "string" || measurementReason.trim() === "") {
-    return { kind: "unreadable" };
+
+  if (status !== "not-measured") return { kind: "unreadable" };
+
+  /*
+    `detail` is free text the producer attached to its reason, so it is carried verbatim and never
+    validated for meaning - only for being text. It is never drawn: see `DimensionMeasurement`.
+  */
+  if (detail !== undefined && typeof detail !== "string") return { kind: "unreadable" };
+  const carried = detail === undefined ? {} : { detail };
+
+  if (reason === undefined) {
+    return {
+      kind: "read",
+      measurement: { kind: "not-measured", reason: undefined, ...carried },
+    };
   }
+  if (typeof reason !== "string" || reason.trim() === "") return { kind: "unreadable" };
   return {
     kind: "read",
-    measurement: { kind: "not-measured", reason: measurementReason.trim() },
+    measurement: { kind: "not-measured", reason: reason.trim(), ...carried },
   };
 }
 

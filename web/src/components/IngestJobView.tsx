@@ -19,7 +19,6 @@ import {
   type DimensionLintSkipReason,
   type DimensionMeasurement,
   type DimensionMeasurementReason,
-  type DimensionMeasurementState,
   type DimensionName,
   type DimensionOutcomeRecord,
   type DimensionSkipReason,
@@ -1123,9 +1122,10 @@ function DimensionLintCard({
 
   /*
     A FLOOR IS NOT A VALUE, and this is the state the whole measurement treatment hangs off: the
-    payload either said the run was cut (`not-measured`, so every number below is a MINIMUM), said it
-    measured (`complete`), or said nothing at all (`unknown`). It marks the tiers and it states itself
-    in a sentence; it changes NO count, no state and no reconciliation.
+    producer's record either said the run was cut (`not-measured`, so every number below is a
+    MINIMUM), said it measured (`complete`), said the measurement never ran (`not-run`), or was
+    absent (`unknown`). Only the floor marks the tiers; each state states itself in a sentence; the
+    measurement changes NO count, no state and no reconciliation.
 
     ONE derivation, in ONE expression: the attribute, the tier marks and the box's own total all
     read THIS value, so a second opinion about how the counts were measured cannot appear anywhere
@@ -1250,15 +1250,18 @@ function DimensionLintCard({
 }
 
 /**
- * HOW A DIMENSION'S COUNTS WERE MEASURED: complete, a FLOOR, or unknown.
+ * HOW A DIMENSION'S COUNTS WERE MEASURED: complete, a FLOOR, not run, or unknown.
  *
- * THREE STATES, THREE NODES, and none of them may render another's text:
+ * FOUR STATES, FOUR NODES, and none of them may render another's text:
  *
  *   - `undefined` - the payload does not say. An old job looks exactly like this, so it says it does
  *     NOT KNOW and makes no claim in either direction. It is NOT `complete`, and it gets no mark;
  *   - `complete` - it measured, and the counts are values;
  *   - `not-measured` - the run was cut, so the counts are a FLOOR, and the sentence says why in
- *     prose. The English enum token never reaches the screen: it is mapped to Spanish here.
+ *     prose. The English enum token never reaches the screen: it is mapped to Spanish here;
+ *   - `not-run` - the measurement never ran: neither a value nor a floor, so it gets a sentence of
+ *     its own and no mark on the numbers. The producer's `detail`, when it sends one, is carried by
+ *     the reader and never drawn here: it is free text with no reviewed wording of ours.
  *
  * The nodes carry distinct test ids AND the `data-lint-measurement` hook the box carries, so
  * "absent is not a floor" is measurable rather than a promise - the two states can never share a
@@ -1294,6 +1297,20 @@ function MeasurementLine({
         data-lint-measurement="complete"
       >
         {ingestText("measurementComplete")}
+      </p>
+    );
+  }
+
+  if (measurement.kind === "not-run") {
+    // The measurement itself never ran. Its own node, so no reader can mistake it for a floor - and
+    // it carries no `≥` mark anywhere, because nothing was cut short (see the box above).
+    return (
+      <p
+        className="dimension__hint"
+        data-testid={`${prefix}-not-run-${dimension}`}
+        data-lint-measurement="not-run"
+      >
+        {ingestText("measurementNotRun")}
       </p>
     );
   }
@@ -1426,12 +1443,14 @@ const DIMENSION_LINT_REASON: Record<DimensionLintSkipReason, string> = {
 /**
  * HOW A DIMENSION'S COUNTS WERE MEASURED, INCLUDING the absence.
  *
- * `DimensionMeasurementState` is the wire's pair; `unknown` is the ABSENT field, which is a state and
- * not a missing value: an old job says nothing about how its counts were taken. It is a member of this
- * union rather than `undefined` so every `switch` over it can be exhaustive, and a fourth state added
- * to the wire becomes a compile error where the sentences are chosen instead of a silent fallback.
+ * `DimensionMeasurement["kind"]` is the reader's normalised union - `complete`, `not-measured` (a
+ * floor) and `not-run` - so this type follows the ONE reader instead of re-spelling the wire; and
+ * `unknown` is the ABSENT field, which is a state and not a missing value: an old job says nothing
+ * about how its counts were taken. It is a member of this union rather than `undefined` so every
+ * `switch` over it can be exhaustive, and a new status in the producer's record becomes a compile
+ * error where the sentences are chosen instead of a silent fallback.
  */
-type MeasurementState = DimensionMeasurementState | "unknown";
+type MeasurementState = DimensionMeasurement["kind"] | "unknown";
 
 /**
  * The sentence for one box, and the ONLY place a state becomes words.
@@ -1473,9 +1492,10 @@ function dimensionLintSentence(box: DimensionLintBox, measurement: MeasurementSt
 /**
  * The total for a box that RAN and reported NO findings, by how those counts were measured.
  *
- * THREE forms, because the zero is the number a floor and an unknown measurement can support least:
- * `complete` asserts the measured nothing, a floor names its zero as the minimum counted and refuses
- * to conclude, and unknown reports the zero the payload carries without calling it a measurement.
+ * FOUR forms, because the zero is the number the floor, the non-run and the unknown measurement can
+ * support least: `complete` asserts the measured nothing, a floor names its zero as the minimum
+ * counted and refuses to conclude, `not-run` refuses to conclude at all (nothing was counted), and
+ * unknown reports the zero the payload carries without calling it a measurement.
  */
 function nothingFoundSentence(measurement: MeasurementState): string {
   switch (measurement) {
@@ -1483,6 +1503,8 @@ function nothingFoundSentence(measurement: MeasurementState): string {
       return ingestText("lintDimensionFoundNothing");
     case "not-measured":
       return ingestText("lintDimensionFoundNothingFloor");
+    case "not-run":
+      return ingestText("lintDimensionReportsNothingNotRun");
     case "unknown":
       return ingestText("lintDimensionReportsNothing");
   }
@@ -1492,7 +1514,8 @@ function nothingFoundSentence(measurement: MeasurementState): string {
  * The total for a box with findings, by how those counts were measured.
  *
  * The COUNT is never dropped - the reader came for it - so each form qualifies the same number:
- * `complete` states it as found, a floor as `al menos`, and unknown as reported by the job.
+ * `complete` states it as found, a floor as `al menos`, unknown as reported by the job, and
+ * `not-run` as reported by the job with the measurement's absence stated in the same sentence.
  */
 function foundSentence(count: number, measurement: MeasurementState): string {
   switch (measurement) {
@@ -1500,6 +1523,8 @@ function foundSentence(count: number, measurement: MeasurementState): string {
       return ingestText("lintDimensionFound")(count);
     case "not-measured":
       return ingestText("lintDimensionFoundFloor")(count);
+    case "not-run":
+      return ingestText("lintDimensionReportsNotRun")(count);
     case "unknown":
       return ingestText("lintDimensionReports")(count);
   }

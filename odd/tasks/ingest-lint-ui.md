@@ -454,6 +454,28 @@ respeta la misma distinción: con `complete` afirma lo que el lint **encontró**
 `not-measured` lo enuncia como mínimo, y con `measurement` **ausente** afirma solo lo que el trabajo
 **informa** —nunca lo que el lint encontró, y nunca un cero medido—.
 
+S15.1 — **LA CODIFICACIÓN (registrada en L17; esta spec fijaba los estados y NO la forma, que es
+exactamente por donde entró la divergencia).** `measurement` es un REGISTRO del productor, no un
+string y no un par de campos hermanos:
+
+```ts
+type DimensionMeasurementRecord =
+  | { status: "complete" }
+  | { status: "not-run" }
+  | { status: "not-measured"; reason: string; detail?: string };
+```
+
+Cuatro hechos dibujables y ninguno se rellena: la clave **ausente** es `unknown` (un job anterior al
+campo), y los tres `status` son `complete`, `not-measured` (PISO) y `not-run`. **`not-run` es un
+estado propio**: tiene su oración (`Medición no ejecutada: …`, L17), NO lleva marca de piso sobre los
+números —no se cortó nada— y no afirma completitud; su TOTAL tampoco concluye limpieza. **`detail`
+se TRANSPORTA y NO se dibuja**: es texto libre del productor, sin redacción revisada de este lado, así
+que viaja con la lectura y nunca se vuelve un token en pantalla. **NO existe `measurementReason`
+hermano**: la razón vive adentro del registro que la publica, y el par string + hermano fue una
+codificación nuestra, borrada (L17). Las contradicciones se DECLARAN, no se eligen: un `status`
+desconocido, un objeto sin `status`, un string suelto, `reason` al lado de `complete` o de `not-run`,
+una `reason` vacía o no-string y un `detail` no-string leen `unreadable`.
+
 ## Addendum — lo que corrió es del JOB, y la decisión tiene una sola palabra
 
 Tres decisiones del owner tomadas al revisar el bloque anterior. Ninguna cambia números, ni el wire,
@@ -583,6 +605,12 @@ propia oración de alcance (`lintRunsScope`): ese recuento NO es el total de la 
 - F17 — Un concepto, una palabra (S11, A9): `wikiGateParticipation` dice `la decisión de lint` con su
   afirmación intacta, el test que lee las DOS oraciones desde el DOM, y el barrido de
   `compuerta`/`gate` en `web/src` con cada aparición clasificada. Route: inline. Commit `ac7a954`.
+- F18 — La CODIFICACIÓN de `measurement` y el estado `not-run` (S15, S15.1): el registro del productor
+  como tipo (`DimensionMeasurementRecord`), UN lector normalizando los tres `status` a la unión
+  interna, `not-run` con oración propia y sin marca de piso, `detail` transportado y no dibujado, el
+  string inventado y su hermano `measurementReason` BORRADOS con sus fixtures movidas a la forma real,
+  y las contradicciones declaradas `unreadable`. Route: inline (P0 con diagnóstico confirmado).
+  Commit: el de esta unidad.
 
 ## Open risks
 
@@ -1084,3 +1112,56 @@ EL ROJO DEL SERVER NO SE REPRODUJO EN EL WORKSPACE: `cd server && npm test` dos 
 reports the real message`). El árbol `server/` está intacto respecto de `0da918e` (`git status
 --short server/` vacío), así que el fallo que el verificador vio en SU scratch fue de su copia y no de
 esta entrega; no se tocó ni un archivo del server.
+
+L17 — P0 DE FORMA: EL LECTOR LEÍA UNA CODIFICACIÓN QUE INVENTAMOS (S15, S15.1, F18). (a) EL SÍNTOMA,
+en pantalla: `El lint por dimensión de este payload no se pudo leer` (`IngestJobView.tsx:1021-1023`)
+sobre payloads legales. (b) EL PAYLOAD REAL, el que el productor publica: el wiki con
+`{"status":"not-measured","reason":"lint-timeout","detail":"…"}` y `findingCount: 889`, el kg con
+`{"status":"complete"}` y `findingCount: 200`. (c) EL PUNTO DE RECHAZO, exacto: `readMeasurement`
+modelaba `measurement` como el STRING `"complete" | "not-measured"` más un hermano `measurementReason`
+—una codificación nuestra, que nunca existió en el wire—, así que respondía `unreadable` para el
+registro real; `readDimensionLintEntry` dropeaba la entrada, `readDimensionLint` respondía `unreadable`
+y el bloque declaraba el lint por dimensión ilegible. La invariante de reconciliación NO saltó, y está
+bien: devuelve `ok` cuando la lectura es ilegible, porque esto es un RECHAZO DE FORMA y no un hallazgo
+de integridad. Dos defectos distintos con el mismo síntoma se habrían confundido sin esa distinción.
+(d) LA REGLA, en las palabras del owner y como regla de esta casa: **"a reader is tested against the
+producer's published shape, not against the shape we imagined."** La spec nombraba los tres estados y
+nunca fijó la FORMA: por ahí entró la divergencia, y S15.1 la fija ahora. (e) LO QUE SE HIZO:
+`DimensionMeasurementRecord` transcribe el registro del productor (tres `status`), UN lector
+(`readMeasurement`) lo normaliza a la unión interna, la codificación string y su hermano
+`measurementReason` se BORRARON —no quedan como segunda rama aceptada: dos codificaciones de un campo
+son dos dueños—, `not-run` es estado propio con oración propia y SIN marca de piso, `detail` se
+transporta y no se dibuja, y las contradicciones se declaran `unreadable` en vez de elegirse (un
+`status` desconocido, un objeto sin `status`, un string suelto, `reason` al lado de `complete` o de
+`not-run`, una `reason` vacía o no-string, un `detail` no-string). (f) LOS NUEVE FIXTURES DE
+`ingest.test.ts` QUE FIJABAN LA INVENCIÓN se movieron a la forma real y el resto se reemplazó por los
+casos del registro (los tres `status`, el `detail` transportado, las contradicciones); el fixture
+equivalente de `dimension-findings.test.tsx:770` —autorizado por el owner como "esa línea y nada
+más", porque es el MISMO defecto— pasó a `measurement: { status: "complete" }` con su sujeto intacto
+(el singular dentro de una frase exacta). (g) RED/GREEN observados, en el árbol de trabajo:
+`npx vitest run src/lib/ingest.test.ts src/components/ingest-lint-view.test.tsx` → antes del arreglo
+**26 failed | 191 passed (217)**, entre ellas el caso del payload real (wiki 889 / kg 200) que ahora es
+la regresión que habría atrapado el P0; después, **217 passed (217)**. Suite completa: **659 passed en
+27 archivos**, `tsc --noEmit` limpio y `npm run build` OK. (h) GATES SOBRE EL ÍNDICE DEL COMMIT (`git checkout-index -a --prefix="$(mktemp -d)"`, con
+`node_modules` enlazado; el árbol staged ES el árbol del commit):
+
+- **WEB: VERDE EN TODAS LAS CORRIDAS**, en el árbol de trabajo y en cada exportación del índice:
+  `tsc --noEmit` limpio, **659 tests en 27 archivos**, `npm run build` OK.
+- **SERVER** (`cd server && npm test`; 567 tests en todas las corridas). El ledger completo, con el
+  test que falló en cada una:
+  - **workspace ×3**: 564 pass / 3 fail (`a turn streams frames and the conversation keeps the reply`
+    #177, `reusing an idempotency key does not start a second turn` #179, `every streamed delta
+    reaches the hook and matches the final text` #411); 567 / 0; 567 / 0.
+  - **índice, árbol T1** (antes de esta entrada de L17) ×3: 562 / 1 (#411); 563 / 0 (skipped 4);
+    560 / 3 (#191 `each user keeps their own history when running at the same time`, #196 `MCP
+    connections are per tenant and do not grow with turns`, #411).
+  - **índice, árbol T2** (el del commit, salvo esta tabla) ×4: 562 / 1 (#410 `a conversation recalls
+    its first turn after the session is rebuilt`); 560 / 3 (#191, #196, #411); 561 / 2 (#191, #196);
+    y **la corrida que decidió el caso: 562 / 1 / skipped 4 (#411)**.
+- **EL ROJO ES DEL ENTORNO, NO DEL COMMIT**, y esta es la prueba, no la excusa: `git status --short
+  server/` está VACÍO (no se tocó ni un archivo del server), el mismo rojo aparece en el árbol de
+  trabajo y en la copia del índice, y el CONJUNTO de tests que falla CAMBIA entre corridas —cuatro
+  nombres distintos en nueve corridas— y todos llaman al endpoint de modelo. Un gate verde mide dos
+  cosas a la vez, el commit y el entorno; acá el entorno no está sano. **Decisión del owner
+  (2026-01-01): se documenta el ledger y se sigue; no se apagan tests.** Distinguir "este commit está
+  roto" de "este entorno está roto" es la misma vara que ya se aplica a la copia scratch.

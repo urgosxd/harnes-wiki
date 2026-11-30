@@ -1031,6 +1031,12 @@ describe("readDimensionLint: a dimension's MEASUREMENT is complete, a floor, or 
    * `unknown` IS THE ABSENT FIELD, and it is the state an old job arrives in. Nothing here may
    * upgrade it: a default of `complete` would turn "nobody told me how this was measured" into
    * "it measured everything", and `not-measured` is the opposite fact - the run was CUT.
+   *
+   * THE WIRE SHAPE IS AN OBJECT, and that is the lesson of this block: `measurement` is `{status}`
+   * plus, for the cut state, a `reason` and an optional `detail`. It is NOT the string this reader
+   * used to expect, and it never was - the string encoding was OURS, and every test below that
+   * pinned it was pinning an invention. So these fixtures use the producer's published shape, and a
+   * bare string is one of the CONTRADICTIONS.
    */
   const withMeasurement = (entry: Record<string, unknown>) => ({
     verdict: "proceed",
@@ -1055,26 +1061,119 @@ describe("readDimensionLint: a dimension's MEASUREMENT is complete, a floor, or 
     expect(wiki !== undefined && "measurement" in wiki).toBe(false);
   });
 
+  it("reads the payload the producer actually sends: wiki cut with 889, kg complete with 200", () => {
+    /*
+      THE REGRESSION THAT WOULD HAVE CAUGHT THE P0. These are the wire's real values - the wiki lint
+      cut by timeout, 889 findings and a free-text detail; the kg lint complete, 200 findings - and
+      the reader used to answer `unreadable` for exactly this payload, because it looked for a
+      string where the producer sends a record. A shape rejection is not an integrity finding: the
+      entry was dropped, the breakdown was declared unreadable, and the counts never reached a box.
+    */
+    const reading = readDimensionLint({
+      verdict: "proceed",
+      findingCount: 1089,
+      findingsByThreat: { HIGH: 1089 },
+      blocked: false,
+      byDimension: {
+        wiki: {
+          findingCount: 889,
+          findingsByThreat: { HIGH: 889 },
+          blocked: false,
+          measurement: {
+            status: "not-measured",
+            reason: "lint-timeout",
+            detail: "corpus sweep stopped after 60000 ms",
+          },
+        },
+        kg: {
+          findingCount: 200,
+          findingsByThreat: { HIGH: 200 },
+          blocked: false,
+          measurement: { status: "complete" },
+        },
+      },
+    });
+
+    expect(reading.kind).toBe("measured");
+    const dimensions = reading.kind === "measured" ? reading.dimensions : [];
+    expect(dimensions.map((entry) => [entry.name, entry.measurement])).toEqual([
+      [
+        "wiki",
+        {
+          kind: "not-measured",
+          reason: "lint-timeout",
+          detail: "corpus sweep stopped after 60000 ms",
+        },
+      ],
+      ["kg", { kind: "complete" }],
+    ]);
+    // The counts themselves are untouched: the measurement qualifies them, it never re-counts.
+    expect(dimensions.map((entry) => entry.box)).toEqual([
+      { kind: "found-findings", findingCount: 889, findingsByThreat: { HIGH: 889 } },
+      { kind: "found-findings", findingCount: 200, findingsByThreat: { HIGH: 200 } },
+    ]);
+  });
+
   it("reads `complete` as a measurement of values", () => {
-    const reading = readDimensionLint(withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: "complete" } }));
+    const reading = readDimensionLint(
+      withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: { status: "complete" } } }),
+    );
     const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
     expect(wiki?.measurement).toEqual({ kind: "complete" });
+  });
+
+  it("reads `not-run` as its OWN state, neither a floor nor a value", () => {
+    const reading = readDimensionLint(
+      withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: { status: "not-run" } } }),
+    );
+    const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
+    expect(wiki?.measurement).toEqual({ kind: "not-run" });
   });
 
   it("reads `not-measured` with its reason as a FLOOR, reason and all", () => {
     for (const reason of ["lint-failed", "lint-timeout"] as const) {
       const reading = readDimensionLint(
-        withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: "not-measured", measurementReason: reason } }),
+        withMeasurement({
+          wiki: { findingCount: 2, blocked: false, measurement: { status: "not-measured", reason } },
+        }),
       );
       const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
       expect(wiki?.measurement).toEqual({ kind: "not-measured", reason });
     }
   });
 
+  it("carries the optional `detail` verbatim, because it is a wire value nobody here draws", () => {
+    /*
+      CARRIED, NOT DRAWN. `detail` is free text the producer attached to its reason, so it travels
+      with the reading and is never rendered as its own token: a free-text wire value has no reviewed
+      wording, and printing it would put unreviewed prose in the panel. This is the CARRIED half, so
+      an edit that trims or drops it fails here.
+    */
+    const reading = readDimensionLint(
+      withMeasurement({
+        wiki: {
+          findingCount: 2,
+          blocked: false,
+          measurement: {
+            status: "not-measured",
+            reason: "lint-timeout",
+            detail: "timed out after 60s, 3 rules left",
+          },
+        },
+      }),
+    );
+    const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
+    expect(wiki?.measurement).toEqual({
+      kind: "not-measured",
+      reason: "lint-timeout",
+      detail: "timed out after 60s, 3 rules left",
+    });
+  });
+
   it("keeps a floor whose reason this build does not know, instead of deleting the reason", () => {
     const reading = readDimensionLint(
       withMeasurement({
-        wiki: { findingCount: 2, blocked: false, measurement: "not-measured", measurementReason: "lint-cancelled" },
+        wiki: { findingCount: 2, blocked: false, measurement: { status: "not-measured", reason: "lint-cancelled" } },
       }),
     );
     const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
@@ -1083,7 +1182,7 @@ describe("readDimensionLint: a dimension's MEASUREMENT is complete, a floor, or 
 
   it("keeps a floor that states no reason as a floor, never as unknown", () => {
     const reading = readDimensionLint(
-      withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: "not-measured" } }),
+      withMeasurement({ wiki: { findingCount: 2, blocked: false, measurement: { status: "not-measured" } } }),
     );
     const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
     expect(wiki?.measurement).toEqual({ kind: "not-measured", reason: undefined });
@@ -1092,7 +1191,12 @@ describe("readDimensionLint: a dimension's MEASUREMENT is complete, a floor, or 
   it("carries the measurement on a NOT-RUN entry too, because both paths must state it", () => {
     const reading = readDimensionLint(
       withMeasurement({
-        wiki: { findingCount: 0, blocked: false, skippedReason: "declined", measurement: "not-measured", measurementReason: "lint-failed" },
+        wiki: {
+          findingCount: 0,
+          blocked: false,
+          skippedReason: "declined",
+          measurement: { status: "not-measured", reason: "lint-failed" },
+        },
       }),
     );
     const wiki = reading.kind === "measured" ? reading.dimensions[0] : undefined;
@@ -1101,11 +1205,16 @@ describe("readDimensionLint: a dimension's MEASUREMENT is complete, a floor, or 
   });
 
   const CONTRADICTIONS: Array<[string, Record<string, unknown>]> = [
-    ["a reason with no measurement", { measurementReason: "lint-failed" }],
-    ["`complete` beside a reason for being cut", { measurement: "complete", measurementReason: "lint-timeout" }],
-    ["a measurement value this build does not know", { measurement: "partial" }],
-    ["a blank reason", { measurement: "not-measured", measurementReason: "  " }],
-    ["a non-string reason", { measurement: "not-measured", measurementReason: 7 }],
+    // The encoding this build invented, and deleted: one field, one owner, no second accepted arm.
+    ["the retired STRING encoding", { measurement: "complete" }],
+    ["a `status` this build does not know", { measurement: { status: "partial" } }],
+    ["`complete` beside a reason for being cut", { measurement: { status: "complete", reason: "lint-timeout" } }],
+    ["`not-run` beside a reason for being cut", { measurement: { status: "not-run", reason: "lint-failed" } }],
+    ["a measurement with no `status`", { measurement: { reason: "lint-failed" } }],
+    ["a measurement that is an array", { measurement: [] }],
+    ["a blank reason", { measurement: { status: "not-measured", reason: "  " } }],
+    ["a non-string reason", { measurement: { status: "not-measured", reason: 7 } }],
+    ["a non-string detail", { measurement: { status: "not-measured", reason: "lint-failed", detail: 7 } }],
   ];
 
   for (const [label, entry] of CONTRADICTIONS) {

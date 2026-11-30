@@ -758,7 +758,7 @@ describe("ingest texts: a count of one has its own shape", () => {
             findingCount: 1,
             findingsByThreat: { HIGH: 1 },
             /*
-              `measurement: "complete"` IS PART OF THE FIXTURE, not decoration. This test's subject is
+              `measurement: { status: "complete" }` IS PART OF THE FIXTURE, not decoration. This test's subject is
               the SINGULAR inside an EXACT sentence (`1 finding`, never `1 findings`), and an exact
               sentence is only what a measured count may claim: with `measurement` absent the box
               reports the count instead of asserting it, and the morphology would move to a sentence
@@ -767,7 +767,11 @@ describe("ingest texts: a count of one has its own shape", () => {
               would hide which state each remaining case is actually in.
             */
             byDimension: {
-              wiki: dim({ findingCount: 1, findingsByThreat: { HIGH: 1 }, measurement: "complete" }),
+              wiki: dim({
+                findingCount: 1,
+                findingsByThreat: { HIGH: 1 },
+                measurement: { status: "complete" },
+              }),
               kg: kg(),
             },
             findingsByDimension: { wiki: page({ findings: [finding()] }) },

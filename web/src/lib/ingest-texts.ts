@@ -440,6 +440,26 @@ export const INGEST_TEXTS = {
      * measurement in the same sentence: this form draws no conclusion in either direction, and it never
      * uses the conclusive `no encontró nada` it would be inventing.
      */
+    /**
+     * THE SAME TOTAL WHEN `not-run`: a reported count that nothing measured.
+     *
+     * It joins `informa` (the job reports, it did not find) with the reason the number is not a
+     * measurement at all: the lint never ran for this dimension. It is not a floor - nothing was cut
+     * short, so `al menos` would overstate it - and it is not `no encontró nada`, which is what only
+     * a measured zero may say.
+     */
+    lintDimensionReportsNotRun: (count: number) =>
+      `El trabajo informa ${findingCountWord(count)}, pero el lint no corrió para esta dimensión, ` +
+      "así que ese número no es una medición.",
+    /**
+     * `not-run` AT ZERO, the form that would otherwise read as cleanliness.
+     *
+     * The zero is what the payload reports and nothing measured it, so concluding that there is
+     * nothing would be the claim this state cannot make in either direction.
+     */
+    lintDimensionReportsNothingNotRun:
+      "El trabajo informa 0 findings, pero el lint no corrió para esta dimensión, así que no se " +
+      "puede concluir que no haya nada.",
     lintDimensionReportsNothing:
       "El trabajo informa 0 findings, y no se sabe si el recuento está completo, así que no se " +
       "puede afirmar que el lint haya medido un cero.",
@@ -583,13 +603,29 @@ export const INGEST_TEXTS = {
       THE FOURTH MEMBER OF THE FAMILY: absent / empty / zero / FLOOR.
 
       A count can be an exact measurement, a FLOOR (the run was cut, so the numbers are a minimum),
-      or UNKNOWN (the payload does not say how it was measured). The floor is the new one, and it is
-      the dangerous one: `HIGH 2 · LOW 40` with nothing beside it reads as exact, and a reader acts
-      on it. So a floor gets a visible mark on every count AND its own sentence, and unknown gets a
-      different sentence - because "no sé qué pasó en ese job" and "me cortaron" are not one fact.
+      NOTHING MEASURED (the measurement never ran), or UNKNOWN (the payload does not say how it was
+      measured). The floor is the dangerous one: `HIGH 2 · LOW 40` with nothing beside it reads as
+      exact, and a reader acts on it. So a floor gets a visible mark on every count AND its own
+      sentence, and the other two get sentences of their own - because "no sé qué pasó en ese job",
+      "me cortaron" and "no se midió" are three different facts, not one.
+
+      THE WIRE SHAPE IS A RECORD, three statuses: `complete`, `not-measured` (with `reason`, and an
+      optional free-text `detail` this build CARRIES and never draws) and `not-run`. There is no
+      sibling reason field: it lived here once, was ours and not the producer's, and is deleted.
     */
     /** `complete`: it measured, and the counts are values. */
     measurementComplete: "Medición completa: la dimensión informó todos sus findings.",
+    /**
+     * `not-run`: the measurement never ran, so the counts are neither a value nor a floor.
+     *
+     * A sentence of its own, and it says the one thing that must not be confusable with the other
+     * two: nothing was measured here. It does not say `piso` (nothing was cut) and it does not say
+     * the dimension found nothing (nobody counted), which is why it cannot borrow either wording.
+     */
+    measurementNotRun:
+      "Medición no ejecutada: el lint no llegó a correr para esta dimensión, así que estos números " +
+      "no son una medición.",
+    /** A floor with no published reason is spelled out from above; its `detail` is never drawn. */
     /** Absent: this payload does not say how the dimension was measured. NOT a floor, NOT a value. */
     measurementUnknown:
       "El payload de este trabajo no informa cómo se midió esta dimensión, así que no se sabe si " +
