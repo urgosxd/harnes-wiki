@@ -415,6 +415,36 @@ saber por qué están así.
   Copia solo-plural es un bug en el primer número que lee una persona. `chunks` y `requests` siguen en
   inglés, confirmado por el owner.
 
+S13 — La franja del lint es la DECISIÓN sobre los findings de ese job, no una compuerta al lado del
+lint. Título exacto: `Decisión de lint`, en una clave NUEVA (`lintDecisionTitle`) y con la vieja
+(`lintScopeLabel`) borrada: sin clave huérfana y sin el literal viejo en ningún componente. Su línea
+de alcance (`lintDecisionScope`) dice las dos cosas que el lector necesita, en español y con el
+vocabulario sin traducir: la decisión se toma sobre los findings de ESTE trabajo, y **solo el KG es
+elegible para bloquear** — lo que tiene que coincidir con la oración del wiki, que dice lo mismo desde
+el otro lado. Pedido del owner, verbatim: "Rename it, as a NEW key in the texts module with the old
+key removed (no orphan, no literal left in a component)" y "Title: **`Decisión de lint`**".
+
+S14 — El REGISTRO DE CORRIDA (`lint.lintRuns`) es aditivo y llega con la forma que el productor
+publicó: **0 a 3 corridas por job** —el clasificador de amenazas sobre un documento, el lint de KG
+dentro de la transacción y el lint de corpus del wiki después del compile—, cada una con
+`dimension`, `scope` (`page-local` | `corpus` | `threat-classifier`), `rulesRun`, `startedAt`,
+`endedAt`, `durationMs`, `findings`, `outcome` (`completed` | `skipped-budget` | `failed`) y
+`reason?`. **Una corrida NO lleva veredicto ni flag de bloqueo**: eso lo decide el job. La costura por
+dimensión acepta una LISTA y dibuja alcance, tiempo y cantidad de reglas con UNA sola forma para wiki
+y para kg; sin registro no dibuja NADA —ni contenedor, ni placeholder, ni `data-testid`—; y
+`skipped-budget` / `failed` no se dibujan como una corrida completada con cero: cada desenlace tiene su
+oración y un `failed` muestra su `reason`.
+
+S15 — `byDimension[d].measurement` tiene TRES estados: **ausente = desconocido** (un job anterior al
+campo; nunca se rellena con `complete`), `complete`, y **`not-measured` + razón** (`lint-failed` |
+`lint-timeout`). En `not-measured` los conteos son un **PISO**, no un valor: llevan una marca visible
+sobre los números y una oración propia de la forma `Medición incompleta: estos números son un piso,
+porque …`, con la razón en prosa —el token en inglés no llega a la pantalla—. Ausente y
+`not-measured` son hechos distintos y no comparten oración, marca ni nodo. El TOTAL de la caja
+respeta la misma distinción: con `complete` afirma lo que el lint **encontró**, con
+`not-measured` lo enuncia como mínimo, y con `measurement` **ausente** afirma solo lo que el trabajo
+**informa** —nunca lo que el lint encontró, y nunca un cero medido—.
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -429,6 +459,26 @@ saber por qué están así.
 - F9 — Proxy del lint de corpus en `server/src/api/lint-routes.ts` y `IngestClient.lintCorpus`: el wrapper `{ranAt, summary}` con el resumen verbatim (`health` ignorado a sabiendas), el mapeo de rechazos copiado de la convención de ingest y la regla de NO caché, con el test de dos corridas y cuerpos distintos. Route: worker. Commit `6cc03f1`.
 - F10 — El panel del lint de corpus (S6 en lo que sigue vigente) en `web/src/components/corpus-lint-panel.tsx`, con la copia en `ingest-texts.ts`, la paleta por severidad en `styles.css` y el cliente de `POST /lint/corpus` en `api.ts`: trigger explícito, `ranAt` absoluto y edad recalculada, reemplazo en vez de acumulación, agrupación y topes 10/3 enunciados solo cuando muerden, `data-severity` en vez de `data-threat`, ausente≠vacío≠cero y `health` nunca dibujado. Incluye el arreglo de sesión (E): `useIngest` expone su cliente y el panel lo exige. Route: worker. Commit `6cc65b8`.
 - F11 — La lista de findings por dimensión: tipos `JobLintFinding`, `DimensionFindingsPage` y `findingsByDimension` en `web/src/lib/ingest.ts`, la sección real en `web/src/components/dimension-findings.tsx` y su montaje en cada caja de `IngestJobView.tsx`, más la paleta en `styles.css`, la copia en `ingest-texts.ts` y los tests. Agrupación por `threat` con `THREAT_ORDER` y orden del productor preservado adentro, ubicación compuesta de `file`+`line`, línea de truncación declarada, la invariante `findings.length + omittedCount === findingCount` que se niega a dibujar y nombra los dos números, la entrada ilegible que deja ilegible la lista, la lista que no viene en el payload, la frase de `lintPerRuleDetail` reemplazada y el singular de todo conteo que pueda valer 1. Route: worker. Commit `ab03141`.
+
+- F12 — Renombrar la franja a la DECISIÓN (S13): `lintDecisionTitle` / `lintDecisionScope` en
+  `web/src/lib/ingest-texts.ts` con `lintScopeLabel` borrada, el título y la línea de alcance en
+  `web/src/components/IngestJobView.tsx`, la actualización de los tests que leían la clave vieja, y el
+  test que barre TODO `web/src` en busca del literal retirado. Incluye el único cambio autorizado
+  fuera de las superficies de la unidad: la línea de comentario de
+  `web/src/components/spaced-parts.tsx` que citaba el título viejo como ejemplo de soldadura. Route:
+  worker. Commit `59616b4`.
+- F13 — La costura del REGISTRO DE CORRIDA (S14): `LintRun` / `LintRunsReading` / `readLintRuns` en
+  `web/src/lib/ingest.ts`, `web/src/components/dimension-run-header.tsx` con una LISTA por dimensión,
+  el montaje en cada caja y la declaración de un registro ilegible. Sin veredicto y sin flag de
+  bloqueo en la corrida; `skipped-budget` y `failed` con oración propia, y `failed` con su `reason`.
+  Route: worker. Commit `8d91fc9`, junto con F14: las dos unidades montan en la MISMA caja, el mismo
+  describe de tests y el mismo bloque de copia, así que se commitearon como una sola costura (ver
+  L13(d), que registra los gates de cada árbol).
+- F14 — Los TRES estados de `measurement` y la regla del PISO (S15): `DimensionMeasurement` y el
+  lector en `web/src/lib/ingest.ts`, la marca `≥` sobre los tiers con `data-threat-floor`, la oración
+  de piso con su razón en prosa y las oraciones de `complete` y de desconocido, con el test que
+  compara las dos cadenas renderizadas. La regla del PISO en el TOTAL de la caja es la unidad
+  siguiente, `7d6e709`. Route: worker. Commit `8d91fc9`.
 
 ## Open risks
 
@@ -674,3 +724,183 @@ length of +0 but got 3` y `… but got 1`); después, 38/38 verdes. (f) GATES ob
 `cd web && npx tsc --noEmit && npx vitest run && npm run build` → tsc limpio, **571 tests** en 26
 archivos verdes, build de producción OK; `cd server && npm test` → **567 tests, 0 fail**. Ningún
 archivo del server se tocó.
+
+L10 (owner, verbatim, dos mensajes; el segundo trae la forma REAL del wire): (1) "Rename it, as a NEW
+key in the texts module with the old key removed (no orphan, no literal left in a component)" /
+"Title: **`Decisión de lint`**" / "Its scope line must state two things plainly: it decides over this
+job's findings, and only KG is eligible to block". (2) "`lintRuns` is not provisional anymore — build
+the seam against this exact shape. Additive, and **0 to 3 runs per job — not one**... Fields:
+`dimension`, `scope` (`page-local` | `corpus` | `threat-classifier`), `rulesRun`, `startedAt`,
+`endedAt`, `durationMs`, `findings`, `outcome` (`completed` | `skipped-budget` | `failed`), `reason?`."
+/ "A run carries NO verdict and NO blocking flag." / "`byDimension[d].measurement`: absent = UNKNOWN,
+`complete`, and `not-measured` + reason (`lint-failed` | `lint-timeout`) — and in this state the
+counts are a **FLOOR, not a value**." / "You need a visible mark on the numbers AND a sentence of its
+own, of the form *medición incompleta: estos números son un piso*". El owner aprobó además dos
+extensiones de superficie, con su razón: `web/src/lib/ingest.ts` + `web/src/lib/ingest.test.ts` —"the
+canonical reader stays canonical" y "duplicating the `byDimension` traversal inside a component to
+avoid touching the file that owns it would give us two readers that drift"— y
+`web/src/components/spaced-parts.tsx`, "change the one example string in the doc comment and **nothing
+else in that file**".
+
+L10 — EVIDENCIA de S13, S14 y S15 (base `ebb9ed7`, sin commit: todo queda en el árbol de trabajo).
+(a) EL RENOMBRE. `lintScopeLabel` se borró y entraron `lintDecisionTitle` (`Decisión de lint`) y
+`lintDecisionScope`; la franja dibuja el título, la línea de alcance y la usan como `aria-label`. Los
+cuatro tests que leían la clave vieja se actualizaron (`ingest-lint-view.test.tsx` ×3,
+`ingest-jobs.test.tsx` ×1) y el de alcance ahora compara las DOS oraciones —la de la franja y la del
+wiki— para que una reformulación que las haga discrepar no pase. El barrido del literal retirado se
+observó en ROJO con exactamente un ofensor (`components/spaced-parts.tsx`) y se cerró con el único
+cambio autorizado en ese archivo; hoy barre `web/src/**/*.{ts,tsx,css}` con `import.meta.glob`
+—sin `node:fs`, que este tsconfig no tipa— y con un guard que exige más de 50 archivos para que un
+glob vacío no lo deje pasar para siempre. (b) EL REGISTRO DE CORRIDA. `readLintRuns` es guard-first y
+sus tres respuestas son `absent` / `unreadable` / `runs`; conserva un `scope` o un `outcome` que no
+conoce en vez de borrar la corrida, y NO publica veredicto ni bloqueo aunque el payload los traiga
+(hay un test que le pasa `verdict` y `blocked` y afirma que no sobreviven). `DimensionRunHeader` acepta
+una lista y dibuja alcance, inicio, fin/duración, reglas y desenlace, con una sola forma para wiki y
+kg (un test compara el markup de las dos dimensiones y las declara iguales salvo el id). La costura es
+INERTE sin registro: `innerHTML === ""` con `runs` ausente y con `runs: []`. (c) LA FAMILIA Y EL PISO.
+`readDimensionLint` gana `measurement` SOLO cuando el payload lo trae; el piso se dibuja con `≥` sobre
+cada tier y con `data-threat-floor`, y su oración mapea `lint-failed` / `lint-timeout` a prosa. (d)
+RED/GREEN observados: antes de implementar, los cinco tests de caja fallaban (sin nodos ni marcas) y
+el del header no compilaba por ausencia del módulo; después, verdes. Dos mutantes medidos y
+REVERTIDOS, no argumentados: una costura que rellena el vacío con `corpus` / `0 ms` / `0 reglas`
+rompe el test de "inventa NADA" (`expected [ <div …>, …(1) ] to have a length of +0 but got 2`), y un
+piso que imprime la oración de `complete` rompe el test de comparación
+(`expected 'Medición completa: …' not to be 'Medición completa: …'`). (e) EL DIFERENCIAL que el owner
+pidió: el `readDimensionLint` del commit base `ebb9ed7` contra el de este cambio, sobre nueve payloads
+reales (sin `byDimension`, `{}`, medido, con `skippedReason`, con `unstampedCount: 0`, con una
+dimensión desconocida, con basura, con `lintRuns`): `JSON.stringify` IGUAL en los nueve, y cuando el
+payload trae `measurement` la única diferencia es esa propiedad. El arnés fue un archivo de scratch
+dentro del árbol, borrado antes de terminar. (f) GATES observados: `cd web && npx tsc --noEmit` limpio
+y `npx vitest run` → **622 tests en 27 archivos** verdes, `npm run build` OK; `cd server && npm test`
+→ **567 tests, 0 fail**. (g) LA PROPIEDAD DE SOLDADURA CUBRE EL HEADER: el fixture de `welds nothing
+on a fully populated job` ahora lleva una corrida declarada, y con un mutante que cambió
+`SpacedParts` por dos `span` hermanos en la fila de alcance la propiedad falló (`Receive` con la
+frontera soldada); revertido. Nada más de `spaced-parts.tsx` se tocó: su test (7 casos) sigue
+intacto. (g) EL LÍMITE: `lint.lintRuns` es la ubicación asumida —hermana de `byDimension` y
+`findingsByDimension` dentro de `lint`—, y si el productor la publica a nivel del job el arreglo es el
+lector y un call site, no la forma dibujada.
+
+L11 — CIERRE DEL HALLAZGO DEL VERIFICADOR INDEPENDIENTE (base `ebb9ed7`, sin commit: todo queda en el
+árbol de trabajo). (a) EL DEFECTO: el piso no llegaba al TOTAL de la caja. Bajo `measurement:
+not-measured` cada fila de tier ya llevaba `≥` y la oración de piso ya precedía a los conteos, pero
+la oración propia de la caja seguía diciendo `Se ejecutó y encontró 42 findings.` —la forma de
+`complete`, o sea un valor exacto debajo de una línea que declara el recuento cortado— y, en el caso
+degenerado, `Se ejecutó y no encontró nada.`, que afirma un CERO medido al lado de una oración que
+dice que el recuento se cortó antes de terminar. La regla es absoluta —un piso no se dibuja nunca
+como si fuera exacto— y el caso degenerado era la violación más clara, porque el cero es el único
+número que un piso no puede sostener de ninguna manera. (b) EL ARREGLO, DOS CLAVES NUEVAS Y NINGÚN
+CAMBIO DE ESTADO: `lintDimensionFoundFloor(count)` → `Se ejecutó y encontró al menos N findings.`
+(el conteo NO se pierde: se lo nombra como mínimo, y `al menos` no se lee como valor ni salteando las
+marcas de arriba) y `lintDimensionFoundNothingFloor` → `Se ejecutó, pero el recuento quedó cortado
+antes de terminar: 0 findings es solo el mínimo contado, así que no se puede descartar que el lint
+haya encontrado más.` (nombra el cero como mínimo, no concluye en ninguna dirección y no dice `nada`).
+`dimensionLintSentence(box, floor)` recibe el único booleano que ya gobernaba toda la familia, así que
+el piso tiene UN dueño y no una segunda derivación. `complete` y el measurement AUSENTE quedan byte a
+byte como estaban: el piso es el único estado que cambió. (c) RED OBSERVADO antes de implementar
+(`npx vitest run src/components/ingest-lint-view.test.tsx` → `3 failed | 95 passed`, con los tres
+nombres y sus mensajes): `does not let a floor read as an exact total…` →
+`expected 'Se ejecutó y encontró 42 findings.' not to be 'Se ejecutó y encontró 42 findings.'`;
+`refuses to assert a zero when the FLOOR is zero…` → `expected 'Se ejecutó y no encontró nada.' not
+to contain 'Se ejecutó y no encontró nada.'`; y `keeps the three states pairwise DIFFERENT…` →
+`expected 2 to be 3` (solo dos totales distintos entre los tres estados). Después del cambio, los dos
+archivos enfocados: `2 passed`, `98 passed`. (d) LOS PINES DE REGRESIÓN que el verificador pidió, y
+que ya eran verdes (son pines, no RED): piso de cero con `ingestText("threatRowFloor")(tier, 0)` y
+`data-threat-floor` en los TRES tiers; `not-measured` sin razón → `measurementFloorUnstated` con
+`data-lint-measurement="floor"`; y en `dimension-run-header.test.tsx` un `outcome` y un `scope`
+desconocidos recorridos DESDE EL PAYLOAD CRUDO (`readLintRuns` → `DimensionRunHeader`), porque el
+lector es la costura que puede comerse el token: `aborted` → `runOutcomeUnknown("aborted")`, nunca
+`runOutcomeCompleted` y con `data-run-outcome="aborted"`; `stack-wide` crudo en pantalla, distinto de
+los tres alcances conocidos, con `data-run-scope="stack-wide"`. (e) UNA ASERCIÓN PREVIA SE MOVIÓ CON
+LA REGLA, y no se debilitó: `keeps the findings list and the counts untouched by a floor` afirmaba
+`lintDimensionFound(1)` sobre un payload con piso; ahora afirma la forma de piso, que el conteo siga
+diciendo `1 finding`, la marca `≥1` en el tier y —lo que ese test existe para fijar— que la lista de
+findings no se re-lee, no se re-corta y no se re-reconcilia. (f) GATES observados: `cd web && npx tsc
+--noEmit` limpio, `npx vitest run` → **630 tests en 27 archivos**, y `npm run build` OK; `cd server &&
+npm test` → **567 tests, 0 fail**. Ningún archivo del server se tocó y nada se commiteó.
+
+L12 — EL MISMO DEFECTO EN LA OTRA AUSENCIA: el total bajo `measurement` AUSENTE (base `ebb9ed7` con
+L11 en el árbol de trabajo, sin commit). (a) EL DEFECTO: `measurement` ausente es DESCONOCIDO —el
+payload no dice si el recuento está completo ni si es un piso— y sin embargo la oración total de esa
+caja era la de `complete`, byte a byte: `Se ejecutó y encontró 42 findings.` es una afirmación de
+exactitud sentada justo debajo de `no se sabe si el recuento está completo ni si es un piso`. Bajo
+incertidumbre solo se puede afirmar lo que el payload INFORMA, nunca lo que el lint ENCONTRÓ. (b) EL
+ARREGLO, DOS CLAVES NUEVAS Y NINGÚN CAMBIO DE ESTADO: `lintDimensionReports(count)` → `El trabajo
+informa N findings, y no se sabe si el recuento está completo.` (el número queda visible: es lo que el
+payload trae) y `lintDimensionReportsNothing` → `El trabajo informa 0 findings, y no se sabe si el
+recuento está completo, así que no se puede afirmar que el lint haya medido un cero.` (declara el cero
+y rechaza llamarlo medición; no concluye limpieza y no dice `encontró nada`). `dimensionLintSentence`
+recibe ahora UN estado derivado (`MeasurementState = complete | not-measured | unknown`, con `unknown`
+como miembro y no como `undefined` para que el `switch` sea exhaustivo) en lugar del booleano `floor`,
+así que la derivación sigue teniendo un solo dueño y los tiers leen el mismo valor. `complete`
+conserva su redacción byte a byte y `not-measured` conserva sus dos formas de piso. (c) RED OBSERVADO
+antes de implementar (`npx vitest run src/components/ingest-lint-view.test.tsx` → `9 failed | 77
+passed`): `does not let an UNKNOWN measurement read as an exact find…` → `expected 'Se ejecutó y
+encontró 42 findings.' not to be 'Se ejecutó y encontró 42 findings.'`; `refuses to conclude cleanliness
+when the measurement is UNKNOWN…` → `expected 'Se ejecutó y no encontró nada.' not to be 'Se ejecutó y
+no encontró nada.'`; `yields SIX pairwise different totals…` → `expected 4 to be 6` (los dos
+desconocidos eran las formas exactas); y `pins all SIX total sentences to literals…` → `expected 'Se
+ejecutó y encontró 42 findings.' to be 'El trabajo informa 42 findings, y no …'`. GREEN: el archivo
+enfocado queda verde salvo la aserción fuera de superficie que se nombra en (e). (d) ASERCIONES QUE SE
+MOVIERON, y por qué es CAMBIO DE REGLA y no debilitamiento: cinco en `ingest-lint-view.test.tsx`
+afirmaban la forma de `complete` sobre cajas SIN `measurement` (`renders five pairwise DIFFERENT
+sentences…` textos 2 y 3; `reads a zero count with no reason…`, renombrado a `…its own state, not as a
+skip, and claims no measurement for it`; `reports a dimension's total and the buckets…`; `draws a zero
+box with the three tiers stated as zeros…`; `keeps blocked out of the state decision…`), y `leaves the
+complete and ABSENT totals byte for byte…` pasó a `pins all SIX total sentences to literals…`, que
+fija las SEIS oraciones completas —exacta, piso y desconocida, con y sin conteo— porque la propiedad
+ahora es que ninguna se mueva a la afirmación de otra. La propiedad retirada (ausente comparte la
+oración de `complete`) ES el defecto, así que no se perdió cobertura: se agregó la de que las seis son
+distintas dos a dos y que las dos desconocidas no son ninguna de las cuatro de conteo. (e) LA ÚNICA ASERCIÓN FUERA DE SUPERFICIE, RESUELTA CON PERMISO DEL OWNER (opción 1, un solo
+archivo): `web/src/components/dimension-findings.test.tsx` afirmaba en `renders a dimension that found
+one finding in the singular` `lint-dimension-sentence-wiki === "Se ejecutó y encontró 1 finding."`
+sobre un `dim({findingCount: 1})` SIN `measurement`, que es la conducta que esta regla corrige. El
+arreglo fue **el fixture y solo el fixture**: `measurement: "complete"` se agregó a ESE caso, y la
+aserción literal quedó intacta, porque el sujeto de ese test es la MORFOLOGÍA del singular dentro de
+una oración exacta y convertirla en `lintDimensionReports(1)` le habría dado dos sujetos y habría
+dejar la morfología sin dueño. El token crudo que el fixture publica es el de wire, `"complete"`
+(`DimensionLintState.measurement`), y `readMeasurement` lo normaliza a `{ kind: "complete" }`
+(`if (measurement === "complete") return { kind: "read", measurement: { kind: "complete" } }`), así
+que el estado declarado es exactamente el que el lector acepta. El estado se agregó EN EL CASO y no
+en los fixtures compartidos `dim()` / `kg()`, para que la regla nueva no quede diluida en un fixture
+común. Ninguna otra aserción de ese archivo se tocó. (f) GATES observados: `cd web && npx tsc --noEmit`
+limpio, `npx vitest run` → **633 tests en 27 archivos, 0 fallos** (`ingest-lint-view.test.tsx` 86,
+`dimension-findings.test.tsx` 38), y `npm run build` OK; `cd server && npm test` → **567 tests, 0
+fail**. Nada se commiteó: la verificación de esta regla corre antes del commit y la ejecuta el owner.
+
+L13 — LOS DOS AVISOS ("el DOM declara lo que el render no muestra") y los TRES COMMITS de S13–S15, en
+`main`, cada uno con su árbol verde. (a) UN SOLO DUEÑO DE LA MEDICIÓN. `DimensionLintCard` deletreaba
+`entry.measurement?.kind ?? "unknown"` DOS veces: la derivación que alimentan la oración y las marcas,
+y un segundo deletreo en `data-lint-measurement`. Mismo valor hoy, dos dueños mañana. Ahora hay UNA
+expresión (`const measurementState: MeasurementState = entry.measurement?.kind ?? "unknown"`) y el
+atributo la lee. La aserción que impide la vuelta es `derives the measurement in ONE expression, so the
+attribute cannot disagree with the box`: barre `IngestJobView.tsx` por el bundler (`import.meta.glob`
+con `?raw`, sin `node:fs`) y exige EXACTAMENTE una aparición de `entry.measurement?.kind`, con guard de
+que el glob trajo el archivo. Su forma observable la fija el test hermano `states in the attribute
+exactly the measurement it draws, for all three states`, que compara el atributo con el nodo que la
+caja dibuja para `complete`, `not-measured` y el campo ausente. ROJO observado antes del arreglo:
+`expected 2 to be 1`. (b) UN ATRIBUTO NO PUEDE DECLARAR UNA MEDICIÓN QUE LA CAJA NO DIBUJA. Una caja
+`not-run` cuyo payload SÍ traía `measurement: not-measured` llevaba `data-lint-measurement="not-measured"`
+sin dibujar NADA de medición: hoy ninguna regla de CSS se le cuelga, que es exactamente por lo que se
+lo creería después. El atributo se emite ahora solo cuando la caja enuncia conteos (`tiers !== undefined`,
+la MISMA condición que dibuja `MeasurementLine`), así que `not-run` y `no-entry` no llevan atributo
+alguno, y la caja que sí enuncia conteos lo conserva (el test lo afirma en las dos direcciones). ROJO
+observado: `expected 'not-measured' to be null`. (c) UN CAMBIO FUERA DE LOS DOS AVISOS, con su razón: el
+guard del barrido de S13 exigía `> 50` archivos bajo `web/src`, y el árbol del commit del renombre tiene
+49 (el header de corrida todavía no existe), así que ese commit era ROJO por el guard y no por el
+renombre. El umbral pasa a `> 20` con la razón escrita al lado: la propiedad es que el glob no venga
+vacío, no el tamaño del repositorio del día, y un umbral pegado al conteo de hoy convierte un heurístico
+en un tripwire que falla en cualquier renombre, división o borrado. (d) LOS COMMITS y sus gates
+OBSERVADOS en ese árbol, no después: `59616b4` — `feat(web): call the job-level lint what it is, the
+decision over the findings` (F12/S13; 5 archivos, +154/−41) → tsc limpio, **573 tests en 26 archivos**,
+build OK, server **567 pass / 0 fail**; `8d91fc9` — `feat(web): carry the lint run record and the three
+measurement states` (F13+F14 con los dos avisos; 8 archivos, +1675/−5) → tsc limpio, **628 tests en 27
+archivos**, build OK, server **567 pass / 0 fail**; `7d6e709` — `fix(web): never present an unmeasured
+count as an exact one` (la regla del piso en el total, las seis oraciones fijadas por literal; 4
+archivos, +378/−13) → tsc limpio, **636 tests en 27 archivos**, build OK, server **567 pass / 0 fail**.
+(e) LA SEPARACIÓN, y lo que se movió por ella: F13 y F14 comparten la caja, el describe de tests y el
+bloque de copia, y se commitearon juntas por eso —no porque un árbol intermedio fuera ROJO—, mientras
+que la regla del TOTAL sí se separó: `dimensionLintSentence` vuelve a recibir un solo `box` en el
+árbol de `8d91fc9` y el estado entra recién en `7d6e709`. El helper `total()` se movió al grupo de tests
+del total, que es el único que lo usa, para que el commit del medio no dejara un helper sin sujeto. Nada
+se reescribió: sin `amend`, sin `rebase`, sin `stash`, y el árbol de trabajo queda limpio con el
+historial tal como se observó.
