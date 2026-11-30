@@ -399,6 +399,50 @@ export const INGEST_TEXTS = {
     /** It RAN and found nothing: a measurement, and it is stated as one. */
     lintDimensionFoundNothing: "Se ejecutó y no encontró nada.",
     lintDimensionFound: (count: number) => `Se ejecutó y encontró ${findingCountWord(count)}.`,
+    /**
+     * THE SAME TOTAL WHEN THE COUNT IS A FLOOR, with the number kept and its standing stated.
+     *
+     * The exact total is inside the floor's blast radius: `Se ejecutó y encontró 42 findings.` under a
+     * cut run is the `complete` sentence, and one of it and the `≥` above it has to be a lie. Deleting
+     * the number would be worse - the reader came for it - so the count stays and the FLOOR goes into
+     * the words: `al menos` is not exact even for a reader who skips every mark above it.
+     */
+    lintDimensionFoundFloor: (count: number) =>
+      `Se ejecutó y encontró al menos ${findingCountWord(count)}.`,
+    /**
+     * A FLOOR OF ZERO, which is `0 or more` and therefore no assertion at all.
+     *
+     * This is the clearest form of the lie the floor exists to stop: `Se ejecutó y no encontró nada.`
+     * claims a measured nothing directly below a sentence that declares the recount was cut before it
+     * finished. So this form names the zero as what it is - the minimum counted - and refuses to
+     * conclude in either direction. It says nothing conclusive, and it never says `nada`.
+     */
+    lintDimensionFoundNothingFloor:
+      "Se ejecutó, pero el recuento quedó cortado antes de terminar: 0 findings es solo el mínimo " +
+      "contado, así que no se puede descartar que el lint haya encontrado más.",
+    /**
+     * THE SAME TOTAL WHEN THE MEASUREMENT IS UNKNOWN, and the claim it may NOT make.
+     *
+     * `measurement` absent is not `complete`: the payload does not say whether the count is complete or a
+     * floor, so a sentence stating what the lint FOUND asserts an exactness nobody measured - and that is
+     * exactly what this box used to draw, the `complete` form byte for byte, under `no se sabe si el
+     * recuento está completo ni si es un piso`. So unknown changes the VERB and only the verb: the job
+     * informs. The number stays, because the reader came for it and it is what the payload reports; what
+     * changes is who is making the claim.
+     */
+    lintDimensionReports: (count: number) =>
+      `El trabajo informa ${findingCountWord(count)}, y no se sabe si el recuento está completo.`,
+    /**
+     * UNKNOWN AT ZERO, which is the form that would otherwise read as cleanliness.
+     *
+     * `El trabajo informa 0 findings` is what the payload says; `no encontró nada` is what only a
+     * MEASURED zero may say, and unknown is not one. So the zero is stated here AND refused as a
+     * measurement in the same sentence: this form draws no conclusion in either direction, and it never
+     * uses the conclusive `no encontró nada` it would be inventing.
+     */
+    lintDimensionReportsNothing:
+      "El trabajo informa 0 findings, y no se sabe si el recuento está completo, así que no se " +
+      "puede afirmar que el lint haya medido un cero.",
     /** A dimension with no entry while others have one: declared, never painted as a state. */
     lintDimensionNoEntry:
       "No hay entrada para esta dimensión, aunque el payload informa otras.",

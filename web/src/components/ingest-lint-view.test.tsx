@@ -895,6 +895,15 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
   );
   const FOUND_NOTHING = ingestText("lintDimensionFoundNothing");
   const FOUND_THREE = ingestText("lintDimensionFound")(3);
+  /**
+   * WHAT AN UNKNOWN MEASUREMENT MAY SAY, and why this family grew a third counting form.
+   *
+   * `measurement` ABSENT means the payload does not say whether these counts are complete or a floor.
+   * So the box may claim only what the job REPORTS - never what the lint FOUND, and never a measured
+   * zero. Every fixture below that omits `measurement` reads through these two.
+   */
+  const REPORTED_NOTHING = ingestText("lintDimensionReportsNothing");
+  const reported = (count: number) => ingestText("lintDimensionReports")(count);
   const NO_ENTRY = ingestText("lintDimensionNoEntry");
   const WIKI_GATE = ingestText("wikiGateParticipation");
   /**
@@ -1085,8 +1094,8 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     expect(new Set(texts).size).toBe(5);
     expect(texts[0]).toBe(NOTHING_MEASURED);
     expect(texts[1]).toBe(NOT_RUN_DISABLED);
-    expect(texts[2]).toBe(FOUND_NOTHING);
-    expect(texts[3]).toBe(FOUND_THREE);
+    expect(texts[2]).toBe(REPORTED_NOTHING);
+    expect(texts[3]).toBe(reported(3));
     expect(texts[4]).toBe(NO_ENTRY);
   });
 
@@ -1165,12 +1174,16 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     expect(new Set(sentences).size).toBe(3);
   });
 
-  it("reads a zero count with no reason as a measurement, not as a skip", () => {
+  it("reads a zero count with no reason as its own state, not as a skip, and claims no measurement for it", () => {
+    // The STATE is unchanged and it is not a skip: the box still reports `found-nothing` and still
+    // draws its three zero tiers. What the sentence may not do is call that zero a MEASUREMENT: with
+    // `measurement` absent nothing says the count is complete, so it reports the zero instead.
     render(
       <IngestJobView job={job({ lint: lint({ findingCount: 0, byDimension: { wiki: dim(), kg: dim() } }) })} />,
     );
 
-    expect(sentence("wiki")).toBe(FOUND_NOTHING);
+    expect(sentence("wiki")).toBe(REPORTED_NOTHING);
+    expect(sentence("wiki")).not.toBe(FOUND_NOTHING);
     expect(sentence("wiki")).not.toBe(NOT_RUN_DISABLED);
     expect(box("wiki").getAttribute("data-lint-box")).toBe("found-nothing");
   });
@@ -1194,7 +1207,7 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
 
     // The reconciliation closes, so the boxes are drawn at all.
     expect(boxes()).toHaveLength(2);
-    expect(sentence("wiki")).toBe(FOUND_THREE);
+    expect(sentence("wiki")).toBe(reported(3));
     expect(screen.getByTestId("lint-dimension-threat-wiki-HIGH").textContent).toContain("2");
     expect(screen.getByTestId("lint-dimension-threat-wiki-LOW").textContent).toContain("1");
     // A tier this box did not report renders nothing, never a `0`: only HIGH and LOW were
@@ -1498,8 +1511,9 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
       expect(tier.getAttribute("data-threat-count")).toBe("0");
       expect(tier.getAttribute("data-threat")).toBeNull();
     }
-    // The sentence still states the fact in words, and the row states it in numbers.
-    expect(sentence("wiki")).toBe(FOUND_NOTHING);
+    // The sentence still states the fact in words - as what the payload REPORTS, because this box
+    // carries no `measurement` - and the row states it in numbers.
+    expect(sentence("wiki")).toBe(REPORTED_NOTHING);
   });
 
   it("declares a blocked wiki as an UNEXPECTED payload instead of drawing the gate line", () => {
@@ -1535,7 +1549,7 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
       />,
     );
 
-    expect(sentence("wiki")).toBe(FOUND_NOTHING);
+    expect(sentence("wiki")).toBe(REPORTED_NOTHING);
     expect(box("wiki").getAttribute("data-lint-box")).toBe("found-nothing");
     // The contribution is reported beside the state, never instead of it.
     expect(screen.getByTestId("lint-dimension-blocked-wiki").textContent).toBe(
@@ -2031,6 +2045,253 @@ describe("IngestJobView: a dimension's declared runs, and the measurement under 
   function total(dimension: "wiki" | "kg"): string {
     return screen.getByTestId(`lint-dimension-sentence-${dimension}`).textContent ?? "";
   }
+
+  it("keeps the findings list and the counts untouched by a floor", () => {
+    // The floor ADDS a mark and a sentence. It does not re-count, re-list or re-reconcile anything.
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 1,
+            findingsByThreat: { HIGH: 1 },
+            byDimension: {
+              kg: dim({
+                findingCount: 1,
+                findingsByThreat: { HIGH: 1 },
+                measurement: "not-measured",
+                measurementReason: "lint-failed",
+              }),
+              wiki: dim(),
+            },
+            findingsByDimension: {
+              kg: {
+                findings: [
+                  {
+                    rule: "broken-citation",
+                    severity: "error",
+                    threat: "HIGH",
+                    message: "citation target missing",
+                    file: "page.md",
+                    line: 4,
+                  },
+                ],
+                truncated: false,
+                omittedCount: 0,
+              },
+            },
+          }),
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("lint-dimension-sentence-kg").textContent).toBe(
+      ingestText("lintDimensionFoundFloor")(1),
+    );
+    // The COUNT is untouched: the floor qualifies the number and never re-counts it.
+    expect(screen.getByTestId("lint-dimension-sentence-kg").textContent).toContain("1 finding");
+    expect(screen.getByTestId("lint-dimension-threat-kg-HIGH").textContent).toBe(
+      ingestText("threatRowFloor")("HIGH", 1),
+    );
+    // And the list is not re-read, re-cut or re-reconciled over its own count.
+    expect(screen.getByTestId("lint-dimension-findings-kg")).toBeDefined();
+    expect(screen.getByTestId("lint-dimension-findings-row").textContent).toBe(
+      "broken-citation citation target missing page.md:4",
+    );
+  });
+
+  // -------------------------------------------------------------------------
+  // The box's OWN total is inside the floor's blast radius
+  // -------------------------------------------------------------------------
+
+  /*
+    THE DEFECT THIS BLOCK CLOSES. The tier rows carried `≥` and the floor sentence arrived before the
+    counts, and the box's own total went on declaring an EXACT measurement underneath them - the
+    `complete` sentence under a cut run. The degenerate case was the clearest one: `Se ejecutó y no
+    encontró nada.` asserts a measured zero directly below a line that says the recount was cut before
+    it finished. A floor must never be drawn as if it were exact, and these tests compare rendered
+    strings instead of searching for substrings, because a copy edit is exactly what they exist for.
+  */
+
+  it("does not let a floor read as an exact total: the count stays, stated as a MINIMUM", () => {
+    const { unmount } = render(<IngestJobView job={job({ lint: kgFound(42, "complete") })} />);
+    const exact = total("kg");
+    unmount();
+
+    render(<IngestJobView job={job({ lint: kgFound(42, "not-measured") })} />);
+    const floored = total("kg");
+
+    // The exact form is the one the defect drew under a cut run, and it is the comparison baseline.
+    expect(exact).toBe("Se ejecutó y encontró 42 findings.");
+    expect(floored).not.toBe(exact);
+    expect(floored).not.toBe(ingestText("lintDimensionFound")(42));
+    // The number survives: losing it would be worse than qualifying it.
+    expect(floored).toContain("42");
+    expect(floored).toContain("findings");
+    // And the sentence floors ITSELF, in words a reader cannot mistake for a value.
+    expect(floored).toMatch(/\bal menos\b|≥/);
+  });
+
+  it("refuses to assert a zero when the FLOOR is zero: a floor of 0 is `0 or more`", () => {
+    render(<IngestJobView job={job({ lint: kgFound(0, "not-measured") })} />);
+    const flooredZero = total("kg");
+
+    // The sentence the panel used to draw here claims the lint looked and found nothing, right below
+    // a line that declares the recount was cut. It is the assertion this test removes.
+    expect(flooredZero).not.toContain(ingestText("lintDimensionFoundNothing"));
+    expect(flooredZero).not.toMatch(/no encontró nada/i);
+    expect(flooredZero).not.toBe("");
+    // Floored in WORDING as well as in the mark above it.
+    expect(flooredZero).toMatch(/\bal menos\b|≥|mínimo/);
+    // It also says the count was cut, so a reader knows why nothing conclusive is claimed.
+    expect(flooredZero).toMatch(/cort|incomplet/i);
+  });
+
+  // -------------------------------------------------------------------------
+  // An ABSENT measurement is UNKNOWN, and unknown may claim only what is REPORTED
+  // -------------------------------------------------------------------------
+
+  /*
+    THE SAME DEFECT ON THE OTHER ABSENCE. `measurement` absent means the payload does not say whether
+    the count is complete or a floor, so the box cannot claim what the lint FOUND - only what the job
+    REPORTS. Yet the sentence it used to draw here was `complete`'s, byte for byte: an exactness claim
+    sitting directly under `no se sabe si el recuento está completo ni si es un piso`. Unknown changes
+    the VERB, and it changes nothing else: the number stays visible, because the reader came for it
+    and it is what the payload reports.
+  */
+
+  it("does not let an UNKNOWN measurement read as an exact find: the number is REPORTED, not found", () => {
+    const { unmount } = render(<IngestJobView job={job({ lint: kgFound(42, "complete") })} />);
+    const exact = total("kg");
+    unmount();
+
+    render(<IngestJobView job={job({ lint: kgFound(42, "absent") })} />);
+    const unknown = total("kg");
+
+    // The exact sentence is the one this state used to share with `complete`, and it is the baseline.
+    expect(exact).toBe("Se ejecutó y encontró 42 findings.");
+    expect(unknown).not.toBe(exact);
+    // No exact-find claim in any form: not the shared sentence, and not a reworded twin of it.
+    expect(unknown).not.toContain(ingestText("lintDimensionFound")(42));
+    expect(unknown).not.toMatch(/se ejecutó y encontró/i);
+    // The number survives, and the sentence says who is speaking: the job REPORTS it.
+    expect(unknown).toContain("42 findings");
+    expect(unknown).toMatch(/\binforma\b/);
+    // And the count's standing is stated, so the reader is not left to assume it was measured.
+    expect(unknown).toMatch(/no se sabe/i);
+  });
+
+  it("refuses to conclude cleanliness when the measurement is UNKNOWN and the report is zero", () => {
+    render(<IngestJobView job={job({ lint: kgFound(0, "absent") })} />);
+    const unknownZero = total("kg");
+
+    // `0` here is what the payload reports, NOT a measured nothing: concluding cleanliness from it
+    // would be the `complete` claim this state cannot make.
+    expect(unknownZero).not.toBe(ingestText("lintDimensionFoundNothing"));
+    expect(unknownZero).not.toMatch(/no encontró nada/i);
+    expect(unknownZero).not.toBe("");
+    // The zero is stated, and it is refused as a measurement in words.
+    expect(unknownZero).toContain("0 findings");
+    expect(unknownZero).toMatch(/no se sabe/i);
+    expect(unknownZero).toMatch(/no se puede afirmar/i);
+  });
+
+  it("yields SIX pairwise different totals: four counting states, and unknown distinct from all", () => {
+    /*
+      ONE SENTENCE PER FACT. A shared string is how two different states start reading as one, and
+      the two unknown forms are in this comparison on purpose: they are the ones that used to BE the
+      exact forms, so they are the ones a copy edit can most easily put back.
+    */
+    function readTotal(state: JobLintState): string {
+      const { unmount } = render(<IngestJobView job={job({ lint: state })} />);
+      const said = total("kg");
+      unmount();
+      return said;
+    }
+
+    const completeCount = readTotal(kgFound(42, "complete"));
+    const completeZero = readTotal(kgFound(0, "complete"));
+    const floorCount = readTotal(kgFound(42, "not-measured"));
+    const floorZero = readTotal(kgFound(0, "not-measured"));
+    const unknownCount = readTotal(kgFound(42, "absent"));
+    const unknownZero = readTotal(kgFound(0, "absent"));
+
+    const all = [completeCount, completeZero, floorCount, floorZero, unknownCount, unknownZero];
+    expect(all.every((said) => said.trim() !== "")).toBe(true);
+    expect(new Set(all).size).toBe(6);
+
+    // The four COUNTING states stay four different sentences.
+    expect(new Set([completeCount, completeZero, floorCount, floorZero]).size).toBe(4);
+    // And neither unknown form borrows one of them.
+    for (const unknown of [unknownCount, unknownZero]) {
+      for (const counting of [completeCount, completeZero, floorCount, floorZero]) {
+        expect(unknown).not.toBe(counting);
+      }
+    }
+  });
+
+  it("keeps the three states pairwise DIFFERENT: three measurement sentences, three totals", () => {
+    /** Render one payload, read the two lines this test compares, and unmount before the next one. */
+    function read(state: JobLintState): { measurement: string; total: string } {
+      const { unmount } = render(<IngestJobView job={job({ lint: state })} />);
+      const measurement =
+        screen.queryByTestId("lint-dimension-measurement-complete-kg")?.textContent ??
+        screen.queryByTestId("lint-dimension-measurement-unknown-kg")?.textContent ??
+        screen.getByTestId("lint-dimension-measurement-floor-kg").textContent ??
+        "";
+      const sentence = total("kg");
+      unmount();
+      return { measurement, total: sentence };
+    }
+
+    const complete = read(kgFound(42, "complete"));
+    const unknown = read(kgFound(42, "absent"));
+    const floorCount = read(kgFound(42, "not-measured"));
+    const floorZero = read(kgFound(0, "not-measured"));
+
+    // The measurement family stays three sentences: complete, unknown, floor.
+    expect(
+      new Set([complete.measurement, unknown.measurement, floorCount.measurement]).size,
+    ).toBe(3);
+    // The TOTALS stay three distinct sentences as well: exact, floored with a count, floored at zero.
+    expect(new Set([complete.total, floorCount.total, floorZero.total]).size).toBe(3);
+  });
+
+  it("pins all SIX total sentences to literals, so a copy edit cannot move one into another's claim", () => {
+    /*
+      LITERALS, on purpose. Every other assertion in this suite compares against the texts module,
+      because the module owns the words. These compare against the CURRENT RENDERED TEXT, because
+      the point is that a copy edit cannot silently move a sentence from one claim to another: the
+      two exact forms must keep asserting a find, the two floor forms must keep saying `al menos` /
+      `quedó cortado`, and the two unknown forms must keep saying `informa` and never a find.
+    */
+    const EXACT_FOUND_42 = "Se ejecutó y encontró 42 findings.";
+    const EXACT_NOTHING = "Se ejecutó y no encontró nada.";
+    const FLOOR_FOUND_42 = "Se ejecutó y encontró al menos 42 findings.";
+    const FLOOR_NOTHING =
+      "Se ejecutó, pero el recuento quedó cortado antes de terminar: 0 findings es solo el mínimo " +
+      "contado, así que no se puede descartar que el lint haya encontrado más.";
+    const REPORTED_FOUND_42 =
+      "El trabajo informa 42 findings, y no se sabe si el recuento está completo.";
+    const REPORTED_NOTHING =
+      "El trabajo informa 0 findings, y no se sabe si el recuento está completo, así que no se " +
+      "puede afirmar que el lint haya medido un cero.";
+
+    /** Render one payload fresh, read its total, and clean up before the next one mounts. */
+    function readTotal(state: JobLintState): string {
+      const { unmount } = render(<IngestJobView job={job({ lint: state })} />);
+      const said = total("kg");
+      unmount();
+      return said;
+    }
+
+    expect(readTotal(kgFound(42, "complete"))).toBe(EXACT_FOUND_42);
+    expect(readTotal(kgFound(0, "complete"))).toBe(EXACT_NOTHING);
+    expect(readTotal(kgFound(0, "complete"))).toBe(ingestText("lintDimensionFoundNothing"));
+    expect(readTotal(kgFound(42, "not-measured"))).toBe(FLOOR_FOUND_42);
+    expect(readTotal(kgFound(0, "not-measured"))).toBe(FLOOR_NOTHING);
+    expect(readTotal(kgFound(42, "absent"))).toBe(REPORTED_FOUND_42);
+    expect(readTotal(kgFound(0, "absent"))).toBe(REPORTED_NOTHING);
+  });
 
   it("keeps the FLOOR of zero marked on every tier, not only in the prose", () => {
     /*

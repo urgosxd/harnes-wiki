@@ -1201,7 +1201,7 @@ function DimensionLintCard({
       )}
 
       <p className="dimension__message" data-testid={`lint-dimension-sentence-${name}`}>
-        {dimensionLintSentence(box)}
+        {dimensionLintSentence(box, measurementState)}
       </p>
 
       {tiers !== undefined && (
@@ -1452,8 +1452,21 @@ type MeasurementState = DimensionMeasurementState | "unknown";
  * reason over its vocabulary would hide the one thing the payload was trying to explain. Every
  * sentence, including the "No se ejecutó:" prefix, is the texts module's, so no two states can be
  * collapsed by an edit in this file.
+ *
+ * ## A FLOOR REACHES THE TOTAL TOO, AND SO DOES AN UNKNOWN MEASUREMENT
+ *
+ * `Se ejecutó y encontró 42 findings.` under a cut run asserted a value, and `Se ejecutó y no encontró
+ * nada.` asserted a measured ZERO right below a line that says the recount was cut - the worst of the
+ * two, because the zero is the one number a floor cannot support at all. So both counting states have
+ * a floored form, the count stays visible in the first, and the second names its zero as a minimum and
+ * concludes nothing.
+ *
+ * AN ABSENT measurement is the same defect on the other absence: nothing says the counts are complete,
+ * so stating what the lint FOUND is an exactness claim nobody measured. That is why it does not borrow
+ * `complete`'s words either, and why its sentences say only what the job REPORTS - never a find, and
+ * never a measured zero. `complete` keeps the exact forms unchanged.
  */
-function dimensionLintSentence(box: DimensionLintBox): string {
+function dimensionLintSentence(box: DimensionLintBox, measurement: MeasurementState): string {
   switch (box.kind) {
     case "not-run": {
       const reason = DIMENSION_LINT_REASON[box.reason as DimensionLintSkipReason];
@@ -1461,11 +1474,46 @@ function dimensionLintSentence(box: DimensionLintBox): string {
       return ingestText("lintDimensionDidNotRun")(text);
     }
     case "found-nothing":
-      return ingestText("lintDimensionFoundNothing");
+      return nothingFoundSentence(measurement);
     case "found-findings":
-      return ingestText("lintDimensionFound")(box.findingCount);
+      return foundSentence(box.findingCount, measurement);
     case "no-entry":
       return ingestText("lintDimensionNoEntry");
+  }
+}
+
+/**
+ * The total for a box that RAN and reported NO findings, by how those counts were measured.
+ *
+ * THREE forms, because the zero is the number a floor and an unknown measurement can support least:
+ * `complete` asserts the measured nothing, a floor names its zero as the minimum counted and refuses
+ * to conclude, and unknown reports the zero the payload carries without calling it a measurement.
+ */
+function nothingFoundSentence(measurement: MeasurementState): string {
+  switch (measurement) {
+    case "complete":
+      return ingestText("lintDimensionFoundNothing");
+    case "not-measured":
+      return ingestText("lintDimensionFoundNothingFloor");
+    case "unknown":
+      return ingestText("lintDimensionReportsNothing");
+  }
+}
+
+/**
+ * The total for a box with findings, by how those counts were measured.
+ *
+ * The COUNT is never dropped - the reader came for it - so each form qualifies the same number:
+ * `complete` states it as found, a floor as `al menos`, and unknown as reported by the job.
+ */
+function foundSentence(count: number, measurement: MeasurementState): string {
+  switch (measurement) {
+    case "complete":
+      return ingestText("lintDimensionFound")(count);
+    case "not-measured":
+      return ingestText("lintDimensionFoundFloor")(count);
+    case "unknown":
+      return ingestText("lintDimensionReports")(count);
   }
 }
 
