@@ -292,17 +292,34 @@ export const INGEST_TEXTS = {
     stageWaiting: "esperando",
 
     // -----------------------------------------------------------------------
-    // The lint strip: one aggregate verdict per job, after the compile
+    // The lint strip: the DECISION over one job's findings, after the compile
     // -----------------------------------------------------------------------
 
     /**
-     * What the strip is a result OF.
+     * The strip's title, and the concept it names.
      *
-     * `job.lint` is ONE aggregate key on the job, and a heading that says only "Lint" leaves the
-     * reader to decide the scope — "informó 77 findings" fills that gap with a per-dimension
-     * claim nothing here can support. So the label says job-level and names no dimension.
+     * IT IS NOT A SECOND SYSTEM. The old label read like a gate standing beside the lint instead of
+     * the verdict the lint reaches over the findings this job reported. So the title names the
+     * DECISION, and the sentence below it says what that decision is over: this job's findings.
+     *
+     * Two keys and not one: a title is read as the section's name and its `aria-label`, while the
+     * scope line is a sentence a reader has to be able to quote. Merging them would put the scope
+     * back inside the heading, which is where the previous wording hid it.
      */
-    lintScopeLabel: "Compuerta de lint — resultado a nivel del trabajo",
+    lintDecisionTitle: "Decisión de lint",
+    /**
+     * WHAT THE DECISION IS OVER, stated plainly, and the half of it a reader would otherwise have
+     * to infer from a box further down.
+     *
+     * Two facts, and the second one exists because it is the OPPOSITE of the wiki's: only the KG is
+     * eligible to block a run, so a HIGH finding in the wiki can never reject a job. That is the
+     * same declared coupling `wikiGateParticipation` states from the wiki's side, and the two
+     * sentences have to agree - the wiki's line is the one a reader meets at the box, and this one
+     * must not contradict it by implying that any dimension can block.
+     */
+    lintDecisionScope:
+      "Esta decisión se toma sobre los findings de este trabajo, y solo el KG es elegible para " +
+      "bloquear: cualquier otra dimensión no puede rechazar el trabajo.",
     /** The five state badges, and each one is a distinct word on purpose. */
     lintBadgePending: "pendiente",
     lintBadgeNotRun: "no ejecutado",

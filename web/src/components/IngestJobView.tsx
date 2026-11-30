@@ -717,16 +717,21 @@ function StageStepper({
 type LintView = JobLintPresence;
 
 /**
- * What this strip is a result OF, read from the texts module.
+ * What the strip IS: the decision over this job's findings, and what that decision can do.
  *
- * `job.lint` is one aggregate key on the job. Until the gate's own aggregation is known, a
- * heading that says only "Lint" leaves the reader to decide the scope, and a sentence about a
- * job total fills that gap with a per-dimension claim this build cannot support. The label is
- * the whole fix: it says job-level and it names no dimension. The words live under
- * `lintScopeLabel`, and this constant exists only so the accessible name and the visible
- * heading cannot read two different keys.
+ * TWO constants and not one, because the strip says two different things: the TITLE names the
+ * concept (`Decisión de lint`) and is the section's accessible name, while the SCOPE LINE states
+ * what the decision is over and which dimension is allowed to block. The words live under
+ * `lintDecisionTitle` and `lintDecisionScope`, and this pair exists only so the accessible name and
+ * the visible heading cannot read two different keys.
+ *
+ * IT IS NOT A GATE BESIDE THE LINT. The old label described the strip as a "lint gate - job-level
+ * result", which read like a second system reporting on the first. The decision IS the lint's
+ * output: it is taken over the findings this job reported, and the only dimension eligible to block
+ * is the KG - the same declared coupling `wikiGateParticipation` states from the wiki's side.
  */
-const LINT_SCOPE_LABEL = ingestText("lintScopeLabel");
+const LINT_DECISION_TITLE = ingestText("lintDecisionTitle");
+const LINT_DECISION_SCOPE = ingestText("lintDecisionScope");
 
 /** The badge word for each state, one key each: five states, five distinct words. */
 const LINT_STRIP: Record<LintView, { label: string; testid: string; tone: string }> = {
@@ -794,25 +799,33 @@ function LintStrip({ job }: { job: IngestJob }) {
   return (
     <section
       className={`lint-strip lint-strip--${display}`}
-      aria-label={LINT_SCOPE_LABEL}
+      aria-label={LINT_DECISION_TITLE}
       data-testid="lint-strip"
       data-lint-state={display}
       style={{ gridColumn: "1 / -1" }}
     >
       <SpacedParts as="h3" className="dimension__title">
         {/*
-          THE SCOPE IS THE LABEL, because the sentences below it cannot carry it alone. "Lint
-          ran and reported 77 findings" reads as the lint of ONE dimension, and nobody here yet
-          knows what the job's gate aggregates - so the strip states what it is a result OF and
-          promises no coverage. It names no dimension: `wiki` and `kg` have no lint on the wire.
+          THE TITLE NAMES THE DECISION, and it is also the section's accessible name: one wording,
+          two channels. A title that read "Lint" alone would leave the reader to decide what this
+          is a verdict ABOUT.
         */}
-        <span className="dimension__title-label" data-testid="lint-scope-label">
-          {LINT_SCOPE_LABEL}
+        <span className="dimension__title-label" data-testid="lint-decision-title">
+          {LINT_DECISION_TITLE}
         </span>
         <span className={`badge badge--${shape.tone}`} data-lint-badge={display}>
           {shape.label}
         </span>
       </SpacedParts>
+      {/*
+        THE SCOPE, IN ITS OWN SENTENCE, before the state it qualifies: the decision is over THIS
+        job's findings, and only the KG is eligible to block. Stated once, above the verdict, so
+        no reader has to infer either half from a box further down - and so this line and the
+        wiki's own "a HIGH finding here cannot reject a job" cannot be read as disagreeing.
+      */}
+      <p className="dimension__hint" data-testid="lint-decision-scope">
+        {LINT_DECISION_SCOPE}
+      </p>
       <p
         className={display === "unreadable" ? "dimension__error" : "dimension__message"}
         data-testid={shape.testid}

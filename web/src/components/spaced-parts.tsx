@@ -7,7 +7,8 @@ import { Children, Fragment, cloneElement, isValidElement, type ReactElement, ty
  * value as adjacent siblings with nothing between them, so the row looked right and read wrong:
  * `textContent` - which is what a copy-paste carries and what a screen reader announces - came
  * out `Ingestsucceeded`, `Stageno current stage`, `#1in flight`,
- * `ing_01J8Z4Q7X3https://example.com/article`, `Lint gate — job-level resultfindings`.
+ * `ing_01J8Z4Q7X3https://example.com/article`, and the lint strip's title welded to its badge
+ * (`Decisión de lintfindings`).
  *
  * `SpacedParts` renders its children with a real space TEXT NODE between each pair, which is
  * exactly what a flex container does not lay out (a whitespace-only run generates no flex item)

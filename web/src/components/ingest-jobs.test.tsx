@@ -574,9 +574,10 @@ describe("IngestJobView: the states that get mistaken for failure", () => {
  * Seven places rendered a label and a value as adjacent siblings separated only by a flex `gap`.
  * A `gap` is spacing and not text, so the row looked right and `textContent` read
  * `Ingestsucceeded`, `Stageno current stage`, `#1in flight`,
- * `ing_01J8Z4Q7X3https://example.com/article`, `Lint gate — job-level resultfindings`. The fix is
- * one shared component (`SpacedParts`) that puts a real space TEXT NODE between its parts, used at
- * every site.
+ * `ing_01J8Z4Q7X3https://example.com/article`, and the lint strip's title welded to its badge. The
+ * fix is one shared component (`SpacedParts`) that puts a real space TEXT NODE between its parts,
+ * used at every site. The example quotes the strip's title as it is TODAY: a literal in a comment
+ * outlives a rename, and a stale one teaches a reader a wording the surface no longer uses.
  *
  * This walks the rendered DOM instead of asserting the seven strings: any two INLINE-level text
  * runs that meet with no character between them are a welded word, wherever they are and whoever
@@ -757,7 +758,7 @@ describe("IngestJobView: no label is welded to its value", () => {
       "kg skipped",
     ]);
     expect(text(screen.getByTestId("lint-strip").querySelector(".dimension__title"))).toBe(
-      `${ingestText("lintScopeLabel")} ${ingestText("lintBadgeReported")}`,
+      `${ingestText("lintDecisionTitle")} ${ingestText("lintBadgeReported")}`,
     );
   });
 

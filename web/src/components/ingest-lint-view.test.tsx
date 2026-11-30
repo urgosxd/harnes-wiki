@@ -204,19 +204,20 @@ describe("IngestJobView: the lint strip reports what the wire carries and nothin
   });
 });
 
-describe("IngestJobView: the lint strip states its SCOPE, without promising coverage", () => {
+describe("IngestJobView: the lint strip names the DECISION and what it is over", () => {
   /**
-   * The exact scope label the owner decided on, read from the module.
+   * The exact title and scope line the owner decided on, read from the module.
    *
-   * Pinned through `ingestText`, so the label is asserted character for character WITHOUT a
-   * second copy of it here: a reworded module moves the expectation with it.
+   * Pinned through `ingestText`, so both are asserted character for character WITHOUT a second
+   * copy of them here: a reworded module moves the expectations with it.
    */
-  const SCOPE_LABEL = ingestText("lintScopeLabel");
+  const DECISION_TITLE = ingestText("lintDecisionTitle");
+  const DECISION_SCOPE = ingestText("lintDecisionScope");
 
-  it("labels the strip as a job-level result, in those exact words", () => {
-    // 77 findings with two dimensions in the payload: today's wording ("Lint ran and reported
-    // 77 findings") reads as the lint of ONE dimension, which is a coverage claim nobody has
-    // made yet. The label is what scopes it, so the label is what is pinned.
+  it("titles the strip `Decisión de lint`, in those exact words", () => {
+    // The strip is NOT a second system: it is the decision the lint reaches over this job's
+    // findings. The old title described a "gate" beside the lint, so the title is what is pinned -
+    // both on screen and as the section's accessible name.
     render(
       <IngestJobView
         job={job({
@@ -229,9 +230,38 @@ describe("IngestJobView: the lint strip states its SCOPE, without promising cove
       />,
     );
 
-    expect(screen.getByTestId("lint-scope-label").textContent).toBe(SCOPE_LABEL);
+    expect(DECISION_TITLE).toBe("Decisión de lint");
+    expect(screen.getByTestId("lint-decision-title").textContent).toBe(DECISION_TITLE);
     // The heading's accessible name is the visible heading, so no second wording can drift.
-    expect(strip().getAttribute("aria-label")).toBe(SCOPE_LABEL);
+    expect(strip().getAttribute("aria-label")).toBe(DECISION_TITLE);
+  });
+
+  it("says the decision is over THIS job's findings, and that only the KG can block", () => {
+    // The 77-findings case is the one where the scope can be misread: without this line the
+    // sentence below it reads as the lint of ONE dimension.
+    render(
+      <IngestJobView
+        job={job({ lint: lint({ findingCount: 77, findingsByThreat: { HIGH: 2 } }) })}
+      />,
+    );
+
+    const scope = screen.getByTestId("lint-decision-scope");
+    expect(scope.textContent).toBe(DECISION_SCOPE);
+    // Both halves, plainly: what it is over, and that the KG alone may block.
+    expect(DECISION_SCOPE).toContain("este trabajo");
+    expect(DECISION_SCOPE).toMatch(/solo el KG/i);
+    /*
+      AND IT AGREES WITH THE WIKI'S OWN LINE, which is the contradiction the owner asked to be
+      able to check: if only the KG is eligible to block, then a HIGH finding in the wiki cannot
+      reject a job. Both sentences come from this module, so a reword that made them disagree is
+      visible in the two strings this test reads.
+    */
+    expect(
+      DECISION_SCOPE.includes("cualquier otra dimensión no puede rechazar el trabajo"),
+    ).toBe(true);
+    expect(ingestText("wikiGateParticipation")).toContain(
+      "un finding HIGH aquí no puede rechazar un trabajo",
+    );
   });
 
   it("names no dimension and claims no per-dimension coverage, in any of the five states", () => {
@@ -245,11 +275,62 @@ describe("IngestJobView: the lint strip states its SCOPE, without promising cove
 
     for (const overrides of states) {
       const { unmount } = render(<IngestJobView job={job(overrides)} />);
-      const text = strip().textContent ?? "";
-      expect(text).not.toMatch(/\bwiki\b|\bkg\b/i);
-      expect(text).toContain(ingestText("lintScopeLabel"));
+      const stripNode = strip();
+      const text = stripNode.textContent ?? "";
+      /*
+        THE SCOPE LINE NAMES THE KG, and that is the ONE legitimate mention: it says which
+        dimension is eligible to block, which is the declared coupling this strip exists to state.
+        Everything else the strip says - title, badge, state sentence, tiers, verdict, the note
+        about the findings list - names no dimension and claims no per-dimension coverage.
+      */
+      const scope = screen.getByTestId("lint-decision-scope").textContent ?? "";
+      expect(text.includes(scope)).toBe(true);
+      expect(text.split(scope).join("")).not.toMatch(/\bwiki\b|\bkg\b/i);
+      expect(text).toContain(DECISION_TITLE);
       unmount();
     }
+  });
+
+  it("leaves no trace of the retired wording anywhere in `web/src`", () => {
+    /*
+      THE RENAME IS ONLY REAL IF THE OLD WORDS ARE GONE. A retired title that survives in a comment
+      or in an orphaned key teaches the next reader a wording this surface no longer uses, and the
+      old key would still be readable by a component that missed the migration.
+
+      The strings are ASSEMBLED from pieces on purpose: a test that spelled them out would find
+      itself in the scan and could never pass. Everything else under `web/src` is read - every
+      `.ts`, `.tsx` and `.css` file, comments included.
+    */
+    const retired = [
+      ["Lint", "gate", "—", "job-level", "result"].join(" "),
+      ["lint", "ScopeLabel"].join(""),
+      ["Compuerta", "de", "lint"].join(" "),
+    ];
+
+    // Vitest runs with the package root as its cwd, so this is `web/src` however it is invoked.
+    // EVERY source file under `web/src`, read as raw text by the bundler itself: no filesystem
+    // access, no path relative to a working directory, and the same file set a build would compile.
+    const sources = import.meta.glob("../**/*.{ts,tsx,css}", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }) as Record<string, string>;
+
+    const offenders: string[] = [];
+    for (const [file, text] of Object.entries(sources)) {
+      for (const phrase of retired) {
+        if (text.includes(phrase)) offenders.push(`${file} still says \`${phrase}\``);
+      }
+    }
+
+    /*
+      Guard the guard: a glob that matched nothing would pass this test forever. The number is
+      PLAUSIBLE rather than exact on purpose - a threshold pinned to today's file count turns a
+      heuristic into a tripwire that fails on any rename, split or removal, which is a test about the
+      repository's size and not about the retired wording.
+    */
+    expect(Object.keys(sources).length).toBeGreaterThan(20);
+    expect(offenders).toEqual([]);
   });
 
   it("is still exactly ONE strip for the whole job, never one per dimension", () => {
@@ -708,7 +789,7 @@ describe("IngestJobView: the blocks read in pipeline order", () => {
     const labels = [
       ingestText("ingestTitle"),
       ingestText("compileTitle"),
-      ingestText("lintScopeLabel"),
+      ingestText("lintDecisionTitle"),
     ];
     const blocks = [
       ...container.querySelectorAll(
