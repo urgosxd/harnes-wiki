@@ -26,7 +26,7 @@ S7 — Fail-visible: un lint que no parsea produce aviso visible, nunca panel va
 
 S8 — El lint por dimensión llega por el wire como campo OPCIONAL y ADITIVO: `lint.byDimension` (una entrada por dimensión con `findingCount`, `findingsByThreat`, `blocked` y `skippedReason` opcional) y `lint.unstampedCount`. Ausente, `{}` y `0` son tres hechos distintos y ninguno se dibuja como otro.
 
-S9 — La aritmética es del CLIENTE, en un solo lugar: `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === lint.findingCount`, y por bucket `=` mientras `unstampedCount` falta y `≤` cuando está. Si no cierra, NO se dibuja ninguna caja: se nombran el componente que falló y los dos números.
+S9 — La aritmética es del CLIENTE, en un solo lugar: `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === lint.findingCount`, en igualdad ESTRICTA siempre y autoritativa. Por bucket: `=` cuando `unstampedCount` falta o vale `0`, y NO COMPARABLE —el cliente se abstiene sin acusar ni absolver— cuando es positivo, porque el wire no manda desglose por tier de los no atribuidos (ver S17, que reemplaza el `≤` que decía esta línea). Si el total no cierra, NO se dibuja ninguna caja: se nombran el componente que falló y los dos números.
 
 S10 — Cada dimensión es una CONTRIBUCIÓN, no un segundo veredicto: cinco estados con oraciones distintas, sin badge de veredicto, y `blocked` no decide ninguno de los cinco. `byDimension: {}` con un total distinto de cero es UNA sola oración.
 
@@ -1269,3 +1269,15 @@ no atribuidos deja de mostrar advertencia por bucket; el total sigue acusando cu
 agregación. Lo NO MEDIDO sigue siendo lo mismo: no hay payload real del job, así que
 `byDimension.wiki.findingCount`, `findingsByThreat`, `findings.length` y `omittedCount` no están
 observados, y no se estiman.
+
+L20 — Verificación independiente de `cbd4371` y `5245cf5`: **clear**. Probado el orden real de grupos
+(`["HIGH: 1","MEDIUM: 1","sin tier (CRITICAL): 1","sin tier (WEIRD): 1","sin tier: 1"]`), la ausencia de
+cualquier `LOW:` en el DOM, cero botones en las cuatro formas malformadas, y el `≤` muerto por MUTACIÓN
+(reintroducido en una copia, el caso `unstampedCount: 0` con tier por debajo volvió a responder `ok` y el
+test falló; revertido). Gates por archivado de cada commit: `cbd4371` 683/27, `5245cf5` 687/27, `tsc`
+limpio y build OK en los dos. Dos defectos de documentación del orquestador, corregidos acá:
+(1) S9 seguía afirmando el `≤` que S17 derogó —S9 se reescribe arriba, y esta es la entrada verbatim del
+cambio de requisito—; (2) el cuerpo de `5245cf5` dice "683 passed" cuando su índice da 687 (5 casos
+agregados, 1 reemplazado en `ingest.test.ts`). **No se hace amend**: el hash `5245cf5` queda como está y
+la cifra correcta es la de esta línea. La lección es la misma que la del ledger del server: el número que
+un commit afirma sobre sí mismo también hay que medirlo, no heredarlo del árbol de trabajo.
