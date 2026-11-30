@@ -808,6 +808,18 @@ describe("readJobLint: garbage is unreadable, never clean", () => {
       "a threat bucket that is not a number",
       { verdict: "proceed", findingCount: 1, blocked: false, findingsByThreat: { HIGH: "2" } },
     ],
+    [
+      "an `untieredCount` that is a string",
+      { verdict: "proceed", findingCount: 1, blocked: false, untieredCount: "2" },
+    ],
+    [
+      "a negative `untieredCount`",
+      { verdict: "proceed", findingCount: 0, blocked: false, untieredCount: -1 },
+    ],
+    [
+      "an `untieredCount` that is null",
+      { verdict: "proceed", findingCount: 0, blocked: false, untieredCount: null },
+    ],
   ];
 
   for (const [label, raw] of GARBAGE) {
@@ -831,6 +843,27 @@ describe("readJobLint: garbage is unreadable, never clean", () => {
       blocked: false,
     };
     expect(readJobLint(readable)).toEqual({ kind: "reported", state: readable });
+  });
+
+  it("keeps the job's `untieredCount` when it is published, and writes none when it is absent", () => {
+    // `0` is a measurement of "none untiered", so the field survives with its zero.
+    expect(
+      readJobLint({ verdict: "proceed", findingCount: 2, blocked: false, untieredCount: 0 }),
+    ).toStrictEqual({
+      kind: "reported",
+      state: {
+        verdict: "proceed",
+        findingsByThreat: {},
+        findingCount: 2,
+        blocked: false,
+        untieredCount: 0,
+      },
+    });
+
+    // Absent is UNKNOWN, never a zero: the key is not written at all.
+    const absent = readJobLint({ verdict: "proceed", findingCount: 2, blocked: false });
+    const state = absent.kind === "reported" ? absent.state : undefined;
+    expect(state !== undefined && "untieredCount" in state).toBe(false);
   });
 });
 
@@ -1002,6 +1035,33 @@ describe("readDimensionLint: absent, empty, measured and unreadable are four fac
     expect(measured.kind === "measured" ? measured.unstampedCount : "wrong").toBe(0);
   });
 
+  it("carries a dimension's `untieredCount` when it is published, and invents none when it is absent", () => {
+    const measured = readDimensionLint(
+      withDimension({
+        wiki: { findingCount: 3, findingsByThreat: { HIGH: 1 }, blocked: false, untieredCount: 0 },
+        kg: { findingCount: 2, findingsByThreat: { HIGH: 2 }, blocked: false },
+      }),
+    );
+    const boxes = measured.kind === "measured" ? measured.dimensions.map((entry) => entry.box) : [];
+
+    // `0` present is a measurement, so the box carries the zero.
+    expect(boxes[0]).toStrictEqual({
+      kind: "found-findings",
+      findingCount: 3,
+      findingsByThreat: { HIGH: 1 },
+      untieredCount: 0,
+    });
+
+    // Absent is UNKNOWN: the key is not written, so nothing downstream can read a measured zero.
+    expect(boxes[1]).toStrictEqual({
+      kind: "found-findings",
+      findingCount: 2,
+      findingsByThreat: { HIGH: 2 },
+    });
+    const kgBox = boxes[1];
+    expect(kgBox !== undefined && "untieredCount" in kgBox).toBe(false);
+  });
+
   const GARBAGE: Array<[string, unknown]> = [
     ["a `byDimension` that is a string", withDimension("yes")],
     ["a `byDimension` that is an array", withDimension([])],
@@ -1015,6 +1075,20 @@ describe("readDimensionLint: absent, empty, measured and unreadable are four fac
     ["a dimension this build cannot name", withDimension({ pdf: { findingCount: 1, blocked: false } })],
     ["a negative `unstampedCount`", withDimension({}, -1)],
     ["a `unstampedCount` that is a string", withDimension({}, "3")],
+    [
+      "an entry whose `untieredCount` is a string",
+      withDimension({ wiki: { findingCount: 1, blocked: false, untieredCount: "2" } }),
+    ],
+    [
+      "an entry with a NEGATIVE `untieredCount`",
+      withDimension({ wiki: { findingCount: 1, blocked: false, untieredCount: -1 } }),
+    ],
+    [
+      "an entry with no findings that still reports untiered ones",
+      withDimension({
+        wiki: { findingCount: 0, findingsByThreat: {}, blocked: false, untieredCount: 2 },
+      }),
+    ],
   ];
 
   for (const [label, raw] of GARBAGE) {
@@ -1339,10 +1413,15 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
       },
     });
 
-  const dimension = (findingCount: number, findingsByThreat: Record<string, number> = {}) => ({
+  const dimension = (
+    findingCount: number,
+    findingsByThreat: Record<string, number> = {},
+    untieredCount?: number,
+  ) => ({
     findingCount,
     findingsByThreat,
     blocked: false,
+    ...(untieredCount === undefined ? {} : { untieredCount }),
   });
 
   it("reports ok when the build carries no per-dimension lint to check", () => {
@@ -1357,7 +1436,11 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
         jobLint({
           findingCount: 3,
           findingsByThreat: { HIGH: 2, LOW: 1 },
-          byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }), kg: dimension(0) },
+          untieredCount: 0,
+          byDimension: {
+            wiki: dimension(3, { HIGH: 2, LOW: 1 }, 0),
+            kg: dimension(0),
+          },
         }),
       ),
     ).toEqual({ kind: "ok" });
@@ -1437,7 +1520,11 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
           findingCount: 3,
           findingsByThreat: { HIGH: 2, LOW: 1 },
           unstampedCount: 0,
-          byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }), kg: dimension(0) },
+          untieredCount: 0,
+          byDimension: {
+            wiki: dimension(3, { HIGH: 2, LOW: 1 }, 0),
+            kg: dimension(0),
+          },
         }),
       ),
     ).toEqual({ kind: "ok" });
@@ -1449,7 +1536,11 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
         jobLint({
           findingCount: 3,
           findingsByThreat: { HIGH: 2, LOW: 1 },
-          byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }), kg: dimension(0) },
+          untieredCount: 0,
+          byDimension: {
+            wiki: dimension(3, { HIGH: 2, LOW: 1 }, 0),
+            kg: dimension(0),
+          },
         }),
       ),
     ).toEqual({ kind: "ok" });
@@ -1528,6 +1619,116 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
     expect(
       lintReconciliation(jobLint({ findingCount: 5, findingsByThreat: { HIGH: 5 }, byDimension: {} })),
     ).toEqual({ kind: "mismatch", component: "findings", computed: 0, reported: 5 });
+  });
+
+  it("checks the JOB's own sum from the wire's `untieredCount`, never by adding up the dimensions", () => {
+    // THE DISCRIMINATING CASE. The wire reports 5 untiered findings at the job level while its
+    // dimensions report 0 and 2. A client that recomposed the aggregate from them would add
+    // 6 + 2 + 2 = 10 and answer `ok`; the producer's own numbers say 6 + 2 + 5 = 13 against a
+    // total of 10, which is a contradiction the payload states itself.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 10,
+          findingsByThreat: { HIGH: 6, LOW: 2 },
+          untieredCount: 5,
+          byDimension: { wiki: dimension(8, { HIGH: 6, LOW: 2 }, 0), kg: dimension(2, {}, 2) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "findings", computed: 13, reported: 10 });
+  });
+
+  it("reports ok when the job's own sum closes, and a mismatch when it is off by one", () => {
+    const withUntiered = (untieredCount: number) =>
+      lintReconciliation(
+        jobLint({
+          findingCount: 10,
+          findingsByThreat: { HIGH: 6, LOW: 2 },
+          untieredCount,
+          byDimension: { wiki: dimension(8, { HIGH: 6, LOW: 2 }, 0), kg: dimension(2, {}, 2) },
+        }),
+      );
+
+    expect(withUntiered(2)).toEqual({ kind: "ok" });
+    expect(withUntiered(3)).toEqual({
+      kind: "mismatch",
+      component: "findings",
+      computed: 11,
+      reported: 10,
+    });
+  });
+
+  it("answers `incomplete` when the JOB's `untieredCount` is absent, never recomposing it", () => {
+    // Every other leg closes: 8 + 2 = 10, HIGH 6 = 6, LOW 2 = 2, and each dimension's own sum is
+    // complete. What is missing is the JOB's untiered count, and the dimensions' 0 + 2 is not a
+    // substitute: a client that added them up would answer `ok` about a check the payload never
+    // made possible.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 10,
+          findingsByThreat: { HIGH: 6, LOW: 2 },
+          byDimension: { wiki: dimension(8, { HIGH: 6, LOW: 2 }, 0), kg: dimension(2, {}, 2) },
+        }),
+      ),
+    ).toEqual({ kind: "incomplete", missing: [{ scope: "job", field: "untieredCount" }] });
+  });
+
+  it("checks a dimension's own sum when it publishes `untieredCount`, present zero included", () => {
+    // HIGH 1 + untiered 2 = 3.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 1 },
+          untieredCount: 2,
+          byDimension: { wiki: dimension(3, { HIGH: 1 }, 2), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+
+    // `untieredCount: 0` is a MEASUREMENT: it makes the dimension checkable, and it closes.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 3 },
+          untieredCount: 0,
+          byDimension: { wiki: dimension(3, { HIGH: 3 }, 0), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+  });
+
+  it("reports a mismatch when a dimension's buckets already fill its count and it still reports untiered findings", () => {
+    // HIGH 2 + LOW 1 = 3 = the dimension's own findingCount, PLUS 2 untiered = 5. The buckets
+    // already account for every finding, so the two extra contradict the dimension itself.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 2, LOW: 1 },
+          untieredCount: 0,
+          byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }, 2), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "findings", scope: "wiki", computed: 5, reported: 3 });
+  });
+
+  it("answers `incomplete` when a dimension's buckets do not add up and its `untieredCount` is absent", () => {
+    // 2 of the dimension's 3 findings are tiered and the third could be untiered: NOT a mismatch,
+    // because an absent addend is exactly what untiered findings would be. And NOT `ok`, because
+    // nothing about that dimension was checked.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 3,
+          findingsByThreat: { HIGH: 2 },
+          untieredCount: 1,
+          byDimension: { wiki: dimension(3, { HIGH: 2 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "incomplete", missing: [{ scope: "wiki", field: "untieredCount" }] });
   });
 
   it("reports ok when there is no readable lint to compute against", () => {

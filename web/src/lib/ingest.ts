@@ -604,6 +604,20 @@ export interface JobLintState {
   readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
   /** Total findings. `0` is an answer about the run, never a stand-in for "not run". */
   readonly findingCount: number;
+  /**
+   * Findings the lint could not tier, as the JOB's OWN aggregate reports it.
+   *
+   * REQUIRED BY THE PRODUCER'S TYPE AND OPTIONAL HERE, because a record written before the field
+   * existed does not carry it. ABSENT IS UNKNOWN AND NEVER ZERO, and a present value that is not a
+   * finite non-negative number makes the payload unreadable rather than being coerced.
+   *
+   * NEVER RECOMPOSED FROM THE DIMENSIONS. Each dimension reports its own untiered count and this is
+   * the producer's aggregate, not a total this build is entitled to compute: adding the dimensions
+   * up would answer a number the wire never published, and it would make the aggregate's own
+   * invariant unfalsifiable - a check that reads a value it computed itself can only agree with
+   * itself. So an absent value here is `incomplete` in `lintReconciliation`, never a summed one.
+   */
+  readonly untieredCount?: number;
   /** Whether the lint stopped the run. A verdict about the run, NEVER a proxy for "it ran". */
   readonly blocked: boolean;
   /**
@@ -757,7 +771,7 @@ export function readJobLint(raw: unknown): JobLintReading {
   if (typeof raw !== "object" || raw === null) return { kind: "unreadable", raw };
 
   const record = raw as Record<string, unknown>;
-  const { verdict, findingCount, blocked, findingsByThreat } = record;
+  const { verdict, findingCount, blocked, findingsByThreat, untieredCount } = record;
 
   if (typeof verdict !== "string" || !LINT_DECISIONS.has(verdict)) {
     return { kind: "unreadable", raw };
@@ -766,6 +780,16 @@ export function readJobLint(raw: unknown): JobLintReading {
     return { kind: "unreadable", raw };
   }
   if (typeof blocked !== "boolean") return { kind: "unreadable", raw };
+
+  /*
+    `untieredCount` may be ABSENT at runtime even though the producer's type requires it, so the
+    check is "readable, or not present at all": a value that is not a finite non-negative number is
+    unreadable, and `undefined` is left OUT of the state instead of being written as a `0` - a zero
+    nobody measured is a measurement this build would have invented.
+  */
+  if (untieredCount !== undefined && !isMeasuredCount(untieredCount)) {
+    return { kind: "unreadable", raw };
+  }
 
   const buckets: Partial<Record<Threat, number>> = {};
   if (findingsByThreat !== undefined) {
@@ -790,6 +814,7 @@ export function readJobLint(raw: unknown): JobLintReading {
       findingsByThreat: buckets,
       findingCount,
       blocked,
+      ...(untieredCount === undefined ? {} : { untieredCount }),
     },
   };
 }
@@ -810,6 +835,18 @@ export type DimensionLintBox =
       readonly kind: "found-findings";
       readonly findingCount: number;
       readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
+      /**
+       * Findings this dimension could NOT tier, when the payload carries the field.
+       *
+       * The producer pins `HIGH + MEDIUM + LOW + untieredCount = findingCount`, so this is the
+       * addend that makes the dimension's own sum close, and it is CARRIED here instead of being
+       * recomputed by a renderer. ABSENT IS UNKNOWN AND NEVER ZERO: a record written before the
+       * field existed says nothing about untiered findings, so the key is left off entirely and no
+       * reader may supply a `0` that would turn "nobody told me" into "there are none". A PRESENT
+       * `0` is a measurement and is kept as one. Read it through `readDimensionLint`, which makes a
+       * present value that is not a finite non-negative number `unreadable`.
+       */
+      readonly untieredCount?: number;
     }
   | { readonly kind: "no-entry" };
 
@@ -955,6 +992,20 @@ function readDimensionLintEntry(
   }
 
   /*
+    `untieredCount` IS THE SAME FAMILY AS `unstampedCount`: `0` is a measurement and ABSENT is
+    UNKNOWN. It is read here, before the state branches, so the found-findings box can carry it.
+  */
+  const untieredCount = record.untieredCount;
+  if (untieredCount !== undefined && !isMeasuredCount(untieredCount)) return undefined;
+  /*
+    A dimension that reported NO findings cannot have untiered ones, and `found-nothing` is a box
+    with no field to carry the number. Dropping it would delete a published count inside a box that
+    says nothing about it, so the contradiction is DECLARED as unreadable instead of silently
+    swallowed - the same rule this reader applies to every value it cannot represent.
+  */
+  if (findingCount === 0 && untieredCount !== undefined && untieredCount > 0) return undefined;
+
+  /*
     THE MEASUREMENT IS READ BEFORE THE STATE BRANCHES, so BOTH paths carry it and neither can
     forget it. It is spread in ONLY when the payload carried the field: an object with
     `measurement: undefined` and an object without the key are different shapes under
@@ -979,7 +1030,12 @@ function readDimensionLintEntry(
     box:
       findingCount === 0
         ? { kind: "found-nothing" }
-        : { kind: "found-findings", findingCount, findingsByThreat: buckets },
+        : {
+            kind: "found-findings",
+            findingCount,
+            findingsByThreat: buckets,
+            ...(untieredCount === undefined ? {} : { untieredCount }),
+          },
     blocked,
     ...(measurement === undefined ? {} : { measurement }),
   };
@@ -1156,35 +1212,79 @@ function isMeasuredCount(value: unknown): value is number {
 /** Which leg of the arithmetic failed: the total, or one of the threat buckets. */
 export type LintReconciliationComponent = "findings" | Threat;
 
+/** Which body of counts a reconciliation answer is about: the job's aggregate, or one dimension. */
+export type LintReconciliationScope = "job" | DimensionName;
+
 /**
- * Whether a job's per-dimension counts close against its own aggregate.
+ * A datum the arithmetic NEEDS and the payload does not carry, so no check could be made.
+ *
+ * This is what `incomplete` names: not a failed check and not a passed one, but a check the
+ * payload never made possible. `field` exists so a surface can say WHICH number is missing
+ * instead of "inconsistent", and `scope` so it can say whose number. Only `untieredCount` can be
+ * missing today, because it is the only addend the producer made optional on the wire.
+ */
+export interface LintMissingDatum {
+  /** The body of counts whose arithmetic is unchecked: the job aggregate, or one dimension. */
+  readonly scope: LintReconciliationScope;
+  /** The field the arithmetic needs and the payload does not carry. */
+  readonly field: "untieredCount";
+}
+
+/**
+ * Whether a job's counts close against its own aggregate - and the THREE answers that question has.
  *
  * `ok` is the only passing answer, and it means exactly "no mismatch was found" - including the
- * cases where there was nothing to check (no `byDimension`, or a lint this build cannot read). It
- * is NOT a statement that the numbers are right, and a surface must not render it as one.
+ * cases where there was nothing this payload could support checking (no `byDimension`, or a lint
+ * this build cannot read). It is NOT a statement that the numbers are right, and a surface must not
+ * render it as one.
+ *
+ * `incomplete` is the THIRD answer and it is not either of the other two: the arithmetic is not
+ * checkable because a datum is ABSENT (`untieredCount` at the job aggregate, or on a dimension).
+ * It is deliberately not `ok`, because `ok` would report an unchecked sum as a checked one, and
+ * deliberately not `mismatch`, because nothing in the payload contradicts itself - the number that
+ * would have decided it was never published. `missing` names what is absent.
  *
  * `mismatch` carries BOTH numbers, because a warning that says only "inconsistent" leaves a reader
  * with nothing to report to whoever produced the payload: `computed` is what the client added up,
  * `reported` is what the job claims, and `component` names the leg that failed without inventing a
- * field name - `findings` is the total, and the other values are the three threat names.
+ * field name - `findings` is a body's total, and the other values are the three threat names.
+ * `scope` names the DIMENSION whose own sum failed; ABSENT means the job's aggregate.
  */
 export type LintReconciliation =
   | { readonly kind: "ok" }
+  | { readonly kind: "incomplete"; readonly missing: readonly LintMissingDatum[] }
   | {
       readonly kind: "mismatch";
       readonly component: LintReconciliationComponent;
       readonly computed: number;
       readonly reported: number;
+      readonly scope?: DimensionName;
     };
 
 /**
- * The client's own invariant, computed in ONE place so no renderer ever does this arithmetic.
+ * The client's own invariants, computed in ONE place so no renderer ever does this arithmetic.
  *
- *   Sum of `byDimension[*].findingCount` + (`unstampedCount` ?? 0) === `lint.findingCount`
+ * THREE LEGS, and they do not share an addend:
  *
- * That total leg is AUTHORITATIVE and STRICTLY equal in every case: it is the one leg where
+ *   total      Sum of `byDimension[*].findingCount` + (`unstampedCount` ?? 0) === `lint.findingCount`
+ *   aggregate  `lint.HIGH + lint.MEDIUM + lint.LOW + lint.untieredCount === lint.findingCount`
+ *   dimension  `dim.HIGH  + dim.MEDIUM  + dim.LOW  + dim.untieredCount  === dim.findingCount`
+ *
+ * The total leg is AUTHORITATIVE and STRICTLY equal in every case: it is the one leg where
  * `unstampedCount` is arithmetic instead of a claim about provenance, and no bucket verdict is
  * ever traded against it.
+ *
+ * The aggregate and dimension legs are the producer's own identity, and they are checked ONLY WHEN
+ * `untieredCount` IS KNOWN. Because untiered findings are findings, the tiered buckets ALONE never
+ * close a total: `HIGH + MEDIUM + LOW + untieredCount` is the whole count, so this sums the buckets
+ * that are PRESENT and adds the published `untieredCount`. A bucket the payload did not report is
+ * skipped rather than read as a zero. An ABSENT `untieredCount` is UNKNOWN - never `0`, and never
+ * `findingCount - buckets` either - so that leg answers `incomplete` instead of guessing.
+ *
+ * THE AGGREGATE IS NEVER RECOMPOSED FROM THE DIMENSIONS. Each dimension publishes its own untiered
+ * count and the job publishes the aggregate; summing the first to obtain the second would answer a
+ * number the wire never published and would make the aggregate's invariant unable to fail. That is
+ * why `missing` names the job separately from any dimension.
  *
  * The bucket legs (one per threat) are a SEPARATE claim, and they depend on the VALUE of
  * `unstampedCount`, never on its presence:
@@ -1199,31 +1299,50 @@ export type LintReconciliation =
  * this build can prove and one above it is not a divergence it can prove. `≤` was a middle
  * position that asserted one direction without evidence - it hid real shortfalls (a tier total
  * smaller than the job's answered `ok`) while still accusing payloads of the other direction.
- * Neither verdict is available, so this function ABSTAINS on the buckets and returns `ok` there,
- * which `LintReconciliation` already means as "no mismatch was found" and explicitly not as "the
- * numbers are right". `ok` is the only non-mismatch answer this return type carries; adding a
- * third state is a contract change for every renderer and is deliberately not invented here.
+ * Neither verdict is available, so this function ABSTAINS on the buckets and its answer there is
+ * `ok`, which `LintReconciliation` already means as "no mismatch was found".
  *
  * A bucket the job never published is compared against 0 rather than skipped: a dimension that
  * reports two HIGH findings under a job that reports no HIGH bucket is exactly the contradiction
  * this function exists to catch.
  *
+ * ## The `ok` answers, and why each is DECLARED rather than a fall-through
+ *
+ * `incomplete` is now available, so `ok` must never be the default of a branch that did not know
+ * what to do. Exactly three branches answer `ok` without a check, and each is declared at its
+ * `return`:
+ *
+ *   1. the aggregate is absent or unreadable - there are no numbers here it can trust, and
+ *      inventing a verdict out of an unreadable payload would be a second lie on top of the first;
+ *   2. the payload carries no per-dimension half at all (`absent` / unreadable `byDimension`) -
+ *      nothing is missing from a check this payload was never able to support;
+ *   3. `unstampedCount > 0` - the TIER legs abstain, unchanged by the untiered work: the datum
+ *      missing there is the per-tier breakdown of the unattributed findings, which this contract
+ *      has no field for and which `untieredCount` does not describe.
+ *
+ * Everything else that cannot be checked answers `incomplete`.
+ *
  * It reads its parameter through BOTH guards and never trusts the wire type: `readJobLint` for the
- * aggregate, `readDimensionLint` for the rest. A payload this build cannot read returns `ok` - not
- * because it closes, but because there are no numbers here it can trust, and inventing a mismatch
- * out of an unreadable payload would be a second lie on top of the first.
+ * aggregate, `readDimensionLint` for the rest.
  */
 export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconciliation {
   const aggregate = readJobLint(job.lint);
+  // DECLARED `ok` #1 (see the doc above): no readable aggregate, so no numbers it can trust.
   if (aggregate.kind !== "reported") return { kind: "ok" };
 
   const perDimension = readDimensionLint(job.lint);
+  // DECLARED `ok` #2: no per-dimension half, so there is nothing to reconcile against.
   if (perDimension.kind !== "measured" && perDimension.kind !== "nothing-measured") {
     return { kind: "ok" };
   }
 
   const entries = perDimension.kind === "measured" ? perDimension.dimensions : [];
   const unstamped = perDimension.unstampedCount;
+  const jobState = aggregate.state;
+
+  /** The buckets this payload actually published, summed: an absent one is skipped, never a zero. */
+  const sumBuckets = (buckets: Readonly<Partial<Record<Threat, number>>>): number =>
+    THREAT_ORDER.reduce((total, threat) => total + (buckets[threat] ?? 0), 0);
 
   const counted = (threat: Threat): number =>
     entries.reduce(
@@ -1238,27 +1357,74 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
       0,
     ) + (unstamped ?? 0);
 
-  if (computedTotal !== aggregate.state.findingCount) {
+  // THE TOTAL LEG, unchanged and strictly equal in every case.
+  if (computedTotal !== jobState.findingCount) {
     return {
       kind: "mismatch",
       component: "findings",
       computed: computedTotal,
-      reported: aggregate.state.findingCount,
+      reported: jobState.findingCount,
     };
   }
 
-  // Unattributed findings make every bucket leg undecidable, in BOTH directions: they may carry
-  // any tier, and the wire gives no per-tier breakdown for them. Abstain rather than assert a gap
-  // that nothing in the payload can settle. The total above already closed exactly.
+  /*
+    THE AGGREGATE LEG, at the wire's own value. Collected first and only reported at the end, so a
+    provable contradiction below still wins over an unknown number here.
+  */
+  const missing: LintMissingDatum[] = [];
+  if (jobState.untieredCount === undefined) {
+    missing.push({ scope: "job", field: "untieredCount" });
+  } else {
+    const computed = sumBuckets(jobState.findingsByThreat) + jobState.untieredCount;
+    if (computed !== jobState.findingCount) {
+      return {
+        kind: "mismatch",
+        component: "findings",
+        computed,
+        reported: jobState.findingCount,
+      };
+    }
+  }
+
+  // DECLARED `ok` #3: unattributed findings make every bucket leg undecidable, in BOTH directions.
+  // They may carry any tier and the wire gives no per-tier breakdown for them, so this abstains
+  // rather than asserting a gap nothing in the payload can settle. Deliberately unchanged.
   if (unstamped !== undefined && unstamped > 0) return { kind: "ok" };
+
+  /*
+    EACH DIMENSION'S OWN SUM, on the same rule as the aggregate: checkable only when THAT
+    dimension published its `untieredCount`, never repaired with the job's value and never with a
+    zero. A dimension that reported no findings needs no addend (0 + 0 closes by construction) and
+    its box carries no counts at all.
+  */
+  for (const entry of entries) {
+    if (entry.box.kind !== "found-findings") continue;
+    if (entry.box.untieredCount === undefined) {
+      missing.push({ scope: entry.name, field: "untieredCount" });
+      continue;
+    }
+    const computed = sumBuckets(entry.box.findingsByThreat) + entry.box.untieredCount;
+    if (computed !== entry.box.findingCount) {
+      return {
+        kind: "mismatch",
+        component: "findings",
+        scope: entry.name,
+        computed,
+        reported: entry.box.findingCount,
+      };
+    }
+  }
 
   for (const threat of THREAT_ORDER) {
     const computed = counted(threat);
-    const reported = aggregate.state.findingsByThreat[threat] ?? 0;
+    const reported = jobState.findingsByThreat[threat] ?? 0;
     if (computed !== reported) {
       return { kind: "mismatch", component: threat, computed, reported };
     }
   }
+
+  // The arithmetic needed an addend no part of the payload published: UNKNOWN, not agreeing.
+  if (missing.length > 0) return { kind: "incomplete", missing };
 
   return { kind: "ok" };
 }
