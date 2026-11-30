@@ -178,25 +178,22 @@ describe("LintRuns: every run states its own dimension, scope, window and count"
         lint={lint([
           run({ dimension: "kg", scope: "page-local", rulesRun: 118 }),
           run({ dimension: "wiki", scope: "corpus", rulesRun: 26 }),
-          run({ dimension: "wiki", scope: "threat-classifier", rulesRun: 3 }),
         ])}
       />,
     );
 
-    expect(records()).toHaveLength(3);
+    expect(records()).toHaveLength(2);
     expect(records().map((node) => node.getAttribute("data-run-dimension"))).toEqual([
       "kg",
-      "wiki",
       "wiki",
     ]);
     expect(records().map((node) => node.getAttribute("data-run-scope"))).toEqual([
       "page-local",
       "corpus",
-      "threat-classifier",
     ]);
 
     // Each record states its own pair in text, and neither borrows the other's.
-    const [kg, wikiCorpus] = records() as [HTMLElement, HTMLElement, HTMLElement];
+    const [kg, wikiCorpus] = records() as [HTMLElement, HTMLElement];
     expect(part(kg, "dimension").textContent).toBe("kg");
     expect(part(kg, "scope").textContent).toBe(ingestText("runScopeWord")("page-local"));
     expect(part(kg, "rules").textContent).toBe(ingestText("runRuleCount")(118));
@@ -411,5 +408,155 @@ describe("LintRuns: an untranslatable token survives the reader and renders raw"
     expect(record.getAttribute("data-run-scope")).toBe("stack-wide");
     // And the unknown outcome in the same record is still not read as a finished measurement.
     expect(part(record, "outcome").textContent).not.toBe(ingestText("runOutcomeCompleted"));
+  });
+});
+
+/**
+ * THE CLASSIFIER'S OWN PASS IS NOT A LINT OF THE CORPUS.
+ *
+ * A one-rule, zero-finding, one-millisecond classifier run beside the corpus lint is noise: it
+ * measures a document, not the corpus, and it draws attention of the same weight while saying
+ * almost nothing. So the job's list leaves it out - by SCOPE and nothing else, because the scope is
+ * the fact that says what the run covered.
+ *
+ * Leaving it out silently is the other failure: a reader who cannot see it cannot tell a job that
+ * ran it from a job that did not. So the count of what was left out is stated ONCE, at the foot, in
+ * one dim sentence - no card and no row of the same weight as a record.
+ */
+describe("LintRuns: the threat classifier is left out, and the count says so", () => {
+  /** The foot line: the one node that says how many runs this list left out. */
+  const omitted = () => screen.queryByTestId(`${LINT_RUNS_TESTID}-omitted`);
+
+  it("leaves a `threat-classifier` run out of the records", () => {
+    render(
+      <LintRuns
+        lint={lint([
+          run({ dimension: "kg", scope: "page-local", rulesRun: 118 }),
+          run({ dimension: "wiki", scope: "threat-classifier", rulesRun: 1, findings: 0, durationMs: 1 }),
+          run({ dimension: "wiki", scope: "corpus", rulesRun: 26 }),
+        ])}
+      />,
+    );
+
+    // Two of the three runs are drawn, in the payload's order, and the classifier is not one.
+    expect(records().map((node) => node.getAttribute("data-run-scope"))).toEqual([
+      "page-local",
+      "corpus",
+    ]);
+    for (const node of records()) {
+      expect(node.getAttribute("data-run-scope")).not.toBe("threat-classifier");
+      // Its one rule is not on screen either: no row of it survives under another record.
+      expect((node.textContent ?? "").includes(ingestText("runScopeWord")("threat-classifier"))).toBe(
+        false,
+      );
+    }
+  });
+
+  it("states the count left out once, at the foot, in one dim sentence", () => {
+    render(
+      <LintRuns
+        lint={lint([
+          run({ dimension: "wiki", scope: "threat-classifier", rulesRun: 1, durationMs: 1 }),
+          run({ dimension: "kg", scope: "page-local" }),
+        ])}
+      />,
+    );
+
+    const foot = omitted() as HTMLElement;
+    expect(foot).not.toBeNull();
+    const sentence = ingestText("runClassifierOmitted")(1);
+    // The wording is the texts module's, character for character, and it says what and why.
+    expect(foot.textContent).toBe(sentence);
+    expect(sentence).toMatch(/clasificador de amenazas/i);
+    expect(sentence).toMatch(/quedó fuera/i);
+
+    // Said ONCE for the list, not once per record.
+    const block = screen.getByTestId(LINT_RUNS_TESTID);
+    expect((block.textContent ?? "").split(sentence)).toHaveLength(2);
+    // And it is AT THE FOOT: the last thing the block draws.
+    expect(block.lastElementChild).toBe(foot);
+
+    // ONE compact line, not a card and not a row of the same weight as a run: a paragraph of dim
+    // hint text, never a `.lint-runs__run`.
+    expect(foot.tagName).toBe("P");
+    expect(foot.classList.contains("dimension__hint")).toBe(true);
+    expect(foot.classList.contains("lint-runs__run")).toBe(false);
+    expect(foot.querySelectorAll("*")).toHaveLength(0);
+  });
+
+  it("sums every classifier run into that one number", () => {
+    render(
+      <LintRuns
+        lint={lint([
+          run({ dimension: "kg", scope: "threat-classifier", rulesRun: 1 }),
+          run({ dimension: "wiki", scope: "threat-classifier", rulesRun: 1 }),
+          run({ dimension: "wiki", scope: "corpus", rulesRun: 26 }),
+        ])}
+      />,
+    );
+
+    expect(records()).toHaveLength(1);
+    expect((omitted() as HTMLElement).textContent).toBe(ingestText("runClassifierOmitted")(2));
+  });
+
+  it("draws no foot line at all when nothing was left out", () => {
+    render(
+      <LintRuns
+        lint={lint([
+          run({ dimension: "kg", scope: "page-local" }),
+          run({ dimension: "wiki", scope: "corpus", rulesRun: 26 }),
+        ])}
+      />,
+    );
+
+    // Nothing to declare, so nothing is drawn - not "0 corridas fuera".
+    expect(omitted()).toBeNull();
+    expect(screen.getByTestId(LINT_RUNS_TESTID).textContent ?? "").not.toMatch(/qued(?:ó|aron) fuera/i);
+  });
+
+  it("filters by SCOPE only, so the dimension a run names never decides it", () => {
+    render(
+      <LintRuns
+        lint={lint([
+          // The classifier's scope under another dimension is still the classifier's pass.
+          run({ dimension: "kg", scope: "threat-classifier", rulesRun: 1 }),
+          // A wiki-scoped run is listed whatever it found.
+          run({ dimension: "wiki", scope: "corpus", rulesRun: 26 }),
+        ])}
+      />,
+    );
+
+    expect(records().map((node) => node.getAttribute("data-run-dimension"))).toEqual(["wiki"]);
+    expect((omitted() as HTMLElement).textContent).toBe(ingestText("runClassifierOmitted")(1));
+  });
+
+  it("matches the scope TOKEN, so a scope this build does not know is still listed", () => {
+    // Filtering by scope is an equality on the wire's token, never a prefix match: `stack-wide` is
+    // not the classifier's scope, and dropping it would hide a run over vocabulary.
+    render(<LintRuns lint={lint([run({ scope: "threat-classifier-wide" })])} />);
+
+    expect(records()).toHaveLength(1);
+    expect(part(records()[0] as HTMLElement, "scope").textContent).toBe("threat-classifier-wide");
+    expect(omitted()).toBeNull();
+  });
+
+  it("still declares a job whose ONLY run was the classifier, instead of hiding it", () => {
+    render(<LintRuns lint={lint([run({ dimension: "wiki", scope: "threat-classifier" })])} />);
+
+    // No record is drawn - the classifier is left out - but the block is not silent about it.
+    expect(records()).toHaveLength(0);
+    expect(omitted()).not.toBeNull();
+    expect((omitted() as HTMLElement).textContent).toBe(ingestText("runClassifierOmitted")(1));
+    // And it is the only thing drawn: no placeholder record stands in for the run.
+    expect(screen.getByTestId(LINT_RUNS_TESTID).querySelectorAll(".lint-runs__run")).toHaveLength(0);
+  });
+
+  it("says nothing about the classifier when the record list itself is unreadable", () => {
+    // An unreadable list is declared once, whole. A count of what was left out inside a list nobody
+    // could read would be a number about records this build never parsed.
+    render(<LintRuns lint={lint([{ dimension: "kg", rulesRun: "seven" } as unknown as LintRun])} />);
+
+    expect(screen.getAllByTestId(`${LINT_RUNS_TESTID}-unreadable`)).toHaveLength(1);
+    expect(omitted()).toBeNull();
   });
 });

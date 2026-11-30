@@ -54,6 +54,18 @@
  * `completed`. The `data-run-outcome` attribute carries the same fact in the markup, so the state
  * is never only in a sentence.
  *
+ * ## THE CLASSIFIER'S PASS IS NOT LISTED HERE, and the count says so
+ *
+ * The threat classifier runs over a SINGLE DOCUMENT: one rule, no findings, a millisecond. The wiki
+ * corpus lint runs over every page. Drawn in the same list at the same weight, the classifier's
+ * record is noise that reads like a second lint of the corpus, so this block leaves it out - by
+ * `scope` and by nothing else, the one field that states what a run covered. A dimension never
+ * decides it, and neither does a rule count or a finding count.
+ *
+ * SILENCE IS THE OTHER FAILURE. A run that happened and is not drawn cannot be told from a run that
+ * never happened, so how many were left out is stated once, at the foot, in ONE dim sentence - never
+ * a card and never a row of the same weight as a record. None left out draws nothing at all.
+ *
  * ## The tokens this file does not translate
  *
  * `scope` and `outcome` reach it as strings because `readLintRuns` keeps a token it does not know
@@ -77,6 +89,14 @@ import { SpacedParts } from "./spaced-parts.tsx";
  * runs name their own dimension, and an id that named one would imply the block belongs to it.
  */
 export const LINT_RUNS_TESTID = "lint-runs";
+
+/**
+ * The scope of the run this list leaves out: the classifier's pass over one document.
+ *
+ * A named constant because it is a RULE, not a spelling: one place says which run is not drawn, and
+ * the comparison is an equality on the wire's own token.
+ */
+const CLASSIFIER_SCOPE = "threat-classifier";
 
 export interface LintRunsProps {
   /**
@@ -111,15 +131,34 @@ export function LintRuns({ lint }: LintRunsProps): ReactElement | null {
   // `runs: []` is a job that ran no lint: no wrapper, no "0 corridas", no placeholder.
   if (!unreadable && reading.runs.length === 0) return null;
 
+  const runs: readonly LintRun[] = unreadable
+    ? []
+    : (reading as { runs: readonly LintRun[] }).runs;
+  /*
+    THE FILTER IS THE SCOPE AND ONLY THE SCOPE. `scope` is the field that says what a run covered, so
+    it is the field that decides membership: an equality on the wire's token, never a prefix match
+    and never a reading of the dimension, the rule count or the findings. A scope this build does not
+    know stays listed as itself rather than being swept in by a guess.
+  */
+  const listed = runs.filter((run) => run.scope !== CLASSIFIER_SCOPE);
+  const omitted = runs.length - listed.length;
+
   return (
     <section
       className="lint-runs"
       aria-label={ingestText("lintRunsTitle")}
       data-testid={LINT_RUNS_TESTID}
-      /* The count is the payload's, declared in the markup beside the records themselves. */
+      /*
+        The counts are declared in the markup beside the records themselves: what is LISTED, and -
+        only when there is any - what was left out, so the sentence is never the only place the
+        omission lives.
+      */
       {...(unreadable
         ? {}
-        : { "data-run-count": String((reading as { runs: readonly LintRun[] }).runs.length) })}
+        : {
+            "data-run-count": String(listed.length),
+            ...(omitted > 0 ? { "data-run-omitted-count": String(omitted) } : {}),
+          })}
       style={{ gridColumn: "1 / -1" }}
     >
       <h3 className="dimension__title">{ingestText("lintRunsTitle")}</h3>
@@ -138,18 +177,32 @@ export function LintRuns({ lint }: LintRunsProps): ReactElement | null {
           {/*
             WHAT A RUN'S FINDINGS COUNT IS, said once above the records: that run's own report, not
             the dimension's aggregate. No warning is printed when the two differ, because they are
-            not the same measurement and nothing here reconciles them.
+            not the same measurement and nothing here reconciles them. Only stated when a record is
+            actually drawn: it is a sentence about the rows below it.
           */}
-          <p className="dimension__hint" data-testid={`${LINT_RUNS_TESTID}-scope`}>
-            {ingestText("lintRunsScope")}
-          </p>
+          {listed.length > 0 && (
+            <p className="dimension__hint" data-testid={`${LINT_RUNS_TESTID}-scope`}>
+              {ingestText("lintRunsScope")}
+            </p>
+          )}
           {/*
             The payload's order is the order: a run's identity here is its position in the list,
             because two invocations of the same lint over the same scope are still two invocations.
           */}
-          {reading.runs.map((run, index) => (
+          {listed.map((run, index) => (
             <RunRecord key={`${index}:${run.dimension}:${run.scope}`} run={run} />
           ))}
+          {/*
+            ONE COMPACT LINE AT THE FOOT, and only when there is something to declare: how many runs
+            this list left out. A card or a row of a record's weight would give the classifier the
+            presence the filter removed; silence would hide a run that happened. So it is a single
+            dim sentence, drawn once for the list.
+          */}
+          {omitted > 0 && (
+            <p className="dimension__hint" data-testid={`${LINT_RUNS_TESTID}-omitted`}>
+              {ingestText("runClassifierOmitted")(omitted)}
+            </p>
+          )}
         </>
       )}
     </section>

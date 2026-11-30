@@ -571,6 +571,20 @@ export const INGEST_TEXTS = {
     /** `rulesRun`, in both shapes: one rule is `1 regla`. */
     runRuleCount: ruleCountWord,
     /**
+     * THE ONE RUN THIS LIST LEAVES OUT, and only the count of it.
+     *
+     * The threat classifier's pass over a single document is not a lint of the corpus: one rule,
+     * zero findings, one millisecond, drawn beside the corpus lint as if the two weighed the same.
+     * So the list excludes that run by SCOPE - and says how many it left out, once, here, because a
+     * run that happened and is not drawn must not be invisible either.
+     */
+    runClassifierOmitted: (count: number) =>
+      count === 1
+        ? "1 corrida del clasificador de amenazas quedó fuera de esta lista: mide un documento, " +
+          "no el corpus."
+        : `${count} corridas del clasificador de amenazas quedaron fuera de esta lista: miden un ` +
+          "documento, no el corpus.",
+    /**
      * The three outcomes, three sentences. None may borrow another's, because they answer different
      * questions: a completed run MEASURED, a run skipped for budget was CUT, and a failed run did
      * not finish. A skipped run drawn as a completed one with nothing found is the lie here.
