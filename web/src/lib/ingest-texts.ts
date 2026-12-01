@@ -192,6 +192,27 @@ export const INGEST_TEXTS = {
       `Estás viendo un trabajo anterior: el trabajo que corre ahora es ${id} ` +
       `(ingest: ${ingestStatus}, compile: ${compileStatus}). Lo que se muestra abajo es del ` +
       "trabajo anterior, no de este.",
+    /**
+     * WHICH DIMENSIONS THE WIRE REPORTED AS `failed`, in one line.
+     *
+     * It exists because the job's headline badge stops reading `succeeded` when a dimension's own
+     * status is `failed`, and a badge that changed word without saying why would be a verdict with
+     * no evidence beside it. So this line names the dimensions and stops there.
+     *
+     * WHAT IT MAY NOT SAY, and why each omission is deliberate:
+     *
+     *   - NOT that the ingest failed. It did not: this line is drawn precisely because the ingest
+     *     and the dimensions disagree, so a sentence about the ingest failing would be the same lie
+     *     the badge used to tell, in the other direction.
+     *   - NOT that the graph was written, nor that it was not. `kg failed` says the producer's
+     *     report about that output is a failure; what survived in the graph is a compile-side fact
+     *     nobody measured here, and it is frozen until the compiler's spec lands.
+     *
+     * `names` is the wire's own names, already joined: `kg` is `kg` in the payload, in the service's
+     * log and here, so translating one would hide which output failed. The prose is Spanish and the
+     * identifiers stay English - the same split as `staleJobBanner`.
+     */
+    jobFailedDimensions: (names: string) => `Dimensiones falladas: ${names}`,
     /** `Ingest` and `Compile` are the two state machines, and each is a heading and a label. */
     ingestTitle: "Ingestión",
     compileTitle: "Compilación",

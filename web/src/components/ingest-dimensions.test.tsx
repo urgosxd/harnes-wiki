@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { IngestJobView } from "./IngestJobView.tsx";
+import { IngestJobView, jobBadgeVerdict } from "./IngestJobView.tsx";
 import type { DimensionOutcome, IngestJob } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 
@@ -443,5 +443,118 @@ describe("IngestJobView: a dimension's badge is its own (S6)", () => {
 
     const statuses = rows().map((row) => row.querySelector(".badge")?.getAttribute("data-status"));
     expect(statuses).toEqual(["succeeded", "running"]);
+  });
+});
+
+/**
+ * L28, PART (a): the job's headline badge is DERIVED from `dimensions[].status`.
+ *
+ * The live contradiction this pins: a job whose `ingest.status` is `succeeded` and whose
+ * `dimensions[].status` for `kg` is `failed` drew a green `succeeded` badge at the top of the
+ * same surface that drew a red `failed` card for `kg`. The per-dimension card was right; the
+ * job's own verdict was the one lying, and it is the one a reader takes first.
+ *
+ * The derivation reads `dimensions[].status` and nothing else - not `compile.*`, and not a new
+ * wire field. `succeeded` is NOT translated and no new status word is minted: the badge reads
+ * the wire's own `failed`, and ONE line names the dimension(s) the wire reported as failed.
+ * That line says nothing about the ingest having failed and nothing about what the compiler
+ * wrote to the graph, because neither is what the line is about.
+ *
+ * PART (b) IS NOT PINNED HERE, ON PURPOSE: a failed dimension rising to the main band needs the
+ * compiler spec's 'foreground' vocabulary, and it is frozen until that spec lands.
+ */
+describe("IngestJobView: the job's headline badge, derived from the dimensions (L28 a)", () => {
+  /** The badge at the top of the `ingest` column - the job's headline verdict today. */
+  function headline(): HTMLElement {
+    const badge = screen.getByTestId("dimension-ingest").querySelector(".badge");
+    expect(badge).not.toBeNull();
+    return badge as HTMLElement;
+  }
+
+  const FAILED_KG = job({
+    dimensions: rawDimensions([
+      { name: "wiki", status: "succeeded", summary: "wiki:created" },
+      { name: "kg", status: "failed", error: "provider refused the batch" },
+    ]),
+  });
+
+  it("does not read success when a dimension is failed, and names that dimension", () => {
+    // RED before part (a): `succeeded` under a `kg failed` card on the same screen.
+    render(<IngestJobView job={FAILED_KG} />);
+
+    expect(headline().getAttribute("data-status")).not.toBe("succeeded");
+    // The wire's own word, not a minted `partially_failed`.
+    expect(headline().textContent).toBe("failed");
+    expect(headline().className).toMatch(/badge--bad/);
+
+    // The line names the dimension and claims nothing else: not that the ingest failed, not
+    // what the graph holds.
+    const line = screen.getByTestId("job-failed-dimensions");
+    expect(line.textContent).toBe("Dimensiones falladas: kg");
+    // The healthy `wiki` is not swept into it: only the dimension the wire failed is named.
+    expect(line.textContent).not.toContain("wiki");
+  });
+
+  it("keeps today's badge word when every dimension succeeded", () => {
+    render(<IngestJobView job={TWO_DIMENSIONS} />);
+
+    expect(headline().textContent).toBe("succeeded");
+    expect(headline().className).toMatch(/badge--good/);
+    expect(screen.queryByTestId("job-failed-dimensions")).toBeNull();
+  });
+
+  it("leaves an ingest failure alone when the dimensions are fine", () => {
+    // The ingest's own failure still dominates: it is the reason nothing downstream ran.
+    render(
+      <IngestJobView
+        job={job({
+          ingest: { status: "failed", stage: "committing", attempts: [], error: "upload refused" },
+          compile: { status: "skipped", progress: null },
+          dimensions: rawDimensions([
+            { name: "wiki", status: "succeeded", summary: "wiki:created" },
+            { name: "kg", status: "succeeded", summary: "kg:12 chunks" },
+          ]),
+        })}
+      />,
+    );
+
+    expect(headline().textContent).toBe("failed");
+    expect(screen.queryByTestId("job-failed-dimensions")).toBeNull();
+  });
+
+  it("names every failed dimension in one line, with no second badge", () => {
+    render(
+      <IngestJobView
+        job={job({
+          dimensions: rawDimensions([
+            { name: "kg", status: "failed", error: "provider refused the batch" },
+            { name: "qa", status: "failed", error: "coverage floor" },
+          ]),
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("job-failed-dimensions").textContent).toBe(
+      "Dimensiones falladas: kg, qa",
+    );
+    // ONE line and ONE headline badge: the derivation never adds a badge per dimension.
+    expect(screen.getAllByTestId("job-failed-dimensions")).toHaveLength(1);
+    expect(screen.getByTestId("dimension-ingest").querySelectorAll(".badge")).toHaveLength(1);
+  });
+
+  it("derives nothing when the payload carries no `dimensions`: absence is not failure", () => {
+    render(<IngestJobView job={job()} />);
+
+    expect(headline().textContent).toBe("succeeded");
+    expect(screen.queryByTestId("job-failed-dimensions")).toBeNull();
+  });
+
+  it("is a pure function over the job, readable on its own", () => {
+    expect(jobBadgeVerdict(FAILED_KG)).toEqual({ status: "failed", failedDimensions: ["kg"] });
+    expect(jobBadgeVerdict(TWO_DIMENSIONS)).toEqual({
+      status: "succeeded",
+      failedDimensions: [],
+    });
+    expect(jobBadgeVerdict(job())).toEqual({ status: "succeeded", failedDimensions: [] });
   });
 });

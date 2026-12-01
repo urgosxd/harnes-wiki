@@ -118,6 +118,10 @@ export interface IngestJobViewProps {
  */
 export function IngestJobView({ job, runningJob }: IngestJobViewProps) {
   const blockedCompile = compileBlockedByIngestFailure(job);
+  // The job's headline verdict, derived from the dimensions the producer reported (see
+  // `jobBadgeVerdict`): a job whose ingest succeeded is still not a clean success when one of its
+  // outputs came back `failed`.
+  const badge = jobBadgeVerdict(job);
   // The breakdown cards only: the reader has already dropped everything it could not read, and
   // `breakdownOutcomes` drops the names a fixed section owns.
   const breakdown = breakdownOutcomes(job);
@@ -148,6 +152,18 @@ export function IngestJobView({ job, runningJob }: IngestJobViewProps) {
         </span>
       </SpacedParts>
 
+      {/*
+        WHY THE FAILED DIMENSIONS ARE NAMED AT THE JOB'S LEVEL AND NOT INSIDE A COLUMN: the fact is
+        about the job's verdict, not about a phase, and the ingest column would otherwise be the
+        one place claiming an ingest failure it did not have. One line, one time, the names the
+        wire published - never a second badge and never a claim about the graph.
+      */}
+      {badge.failedDimensions.length > 0 && (
+        <p className="job__dimension-failure" data-testid="job-failed-dimensions">
+          {ingestText("jobFailedDimensions")(badge.failedDimensions.join(", "))}
+        </p>
+      )}
+
       <div className="job__dimensions">
         {/*
           ORDER IS MEANING, NOT LAYOUT. Ingest, then Compile, then Lint - the pipeline's own
@@ -162,7 +178,13 @@ export function IngestJobView({ job, runningJob }: IngestJobViewProps) {
         >
           <SpacedParts as="h3" className="dimension__title">
             {ingestText("ingestTitle")}
-            <StatusBadge status={job.ingest.status} settled={isIngestSettled(job.ingest)} />
+            {/*
+              THE BADGE IS THE JOB'S, not the ingest's alone: `badge.status` is `jobBadgeVerdict`'s
+              answer, which is the ingest's own status until a dimension reports `failed`. The
+              `settled` flag still describes the ingest state machine, which is the only thing it
+              ever claimed.
+            */}
+            <StatusBadge status={badge.status} settled={isIngestSettled(job.ingest)} />
           </SpacedParts>
           <StageRow stage={job.ingest.stage} status={job.ingest.status} />
           <StageStepper
@@ -320,6 +342,59 @@ function breakdownOutcomes(job: IngestJob): DimensionOutcomeRecord[] {
   return dimensionOutcomes(job).filter(
     (dimension) => !FIXED_SECTION_NAMES.has(dimension.name.toLowerCase()),
   );
+}
+
+/** What a job's headline badge says, and WHICH dimensions made it say it. */
+export interface JobBadgeVerdict {
+  /** The word the badge renders: the ingest's own status, or the wire's `failed`. */
+  readonly status: string;
+  /** The dimensions the wire reported as `failed`, in the payload's order. Empty means none. */
+  readonly failedDimensions: readonly string[];
+}
+
+/**
+ * The job's headline verdict, DERIVED in the client from `dimensions[].status`.
+ *
+ * ## Why the client derives it, and what it derives it FROM
+ *
+ * One job can close with `ingest.status: "succeeded"` while the producer also reports one of its
+ * outputs as `dimensions[].status: "failed"`. The badge above those two facts said `succeeded`, so
+ * the same screen carried a green job verdict and a red `kg failed` card - a contradiction the
+ * reader cannot resolve, on real jobs.
+ *
+ * THE SOURCE IS `dimensions[].status`, and nothing else. NOT `compile.*` (a compile can succeed at
+ * producing a broken output, and its `status` answers a different question), and NOT a new wire
+ * field: the state is derivable, so asking the producer for a field it does not publish would be a
+ * contract change bought with a bug that has a local fix. The compiler's own compile-state rule
+ * (`per-dimension-compile-lint`) is a DIFFERENT axis and stays frozen here - the per-dimension
+ * cards keep rendering their own status, untouched.
+ *
+ * ## Why the badge says `failed` and not `partially_failed`
+ *
+ * Minting a status word would put a value on screen that no payload contains and no other reader
+ * of this contract knows, and the wire's `failed` is already the word the failed card carries. So
+ * the badge borrows it instead of translating it: one failure in the job is not a clean success,
+ * and the vocabulary stays the producer's.
+ *
+ * ## What it refuses to derive
+ *
+ * An ABSENT `dimensions` array derives nothing: absence is a report nobody made, not a failure, so
+ * the badge keeps reading the ingest's own status. A payload with no failed dimension is likewise
+ * left exactly as it was, including the case where the ingest itself failed - that failure still
+ * dominates, and `failedDimensions` stays empty because it describes dimensions only.
+ */
+export function jobBadgeVerdict(
+  job: Pick<IngestJob, "ingest"> & { readonly dimensions?: unknown },
+): JobBadgeVerdict {
+  const failedDimensions = dimensionOutcomes(job)
+    .filter((dimension) => dimension.status === "failed")
+    .map((dimension) => dimension.name);
+
+  if (failedDimensions.length === 0) {
+    return { status: job.ingest.status, failedDimensions: [] };
+  }
+
+  return { status: "failed", failedDimensions };
 }
 
 /**

@@ -1552,3 +1552,39 @@ sesión no asuma ninguna de las dos cosas por su cuenta.
 
 Evidencia de esta entrada: `cd web && npx vitest run` sobre `34a18a0` → **27 archivos, 759 tests
 pasando, 0 fallos**. Un commit solo de documentación: cero código, cero tests, cero fixtures tocados.
+
+L29 — PARTE (a) IMPLEMENTADA; PARTE (b) EXPLÍCITAMENTE NO HECHA, ESPERANDO EL SPEC (base `bc02546`).
+
+1. PARTE (a), HECHA AHORA. Un job con `ingest.status: "succeeded"` y una dimensión con
+   `dimensions[].status: "failed"` ya NO se dibuja como éxito limpio: la derivación es del cliente y
+   lee `dimensions[].status` y nada más. NO lee `compile.*` y NO pide un campo nuevo al wire — el
+   estado es derivable, exactamente como decía el punto 2 de L28. Vive en una función pura de la capa
+   de vista, `jobBadgeVerdict` (`web/src/components/IngestJobView.tsx`), con forma
+   `{ status, failedDimensions }`: con cualquier dimensión en `failed`, `status` es la palabra del
+   wire, `failed`, y NO se acuña ningún `partially_failed` ni se traduce ningún valor. Debajo del
+   encabezado se dibuja UNA línea (`job-failed-dimensions`, clase `job__dimension-failure`) con la
+   prosa en el módulo de textos (`ingestText("jobFailedDimensions")`, español, nombres del wire
+   verbatim): nombra las dimensiones falladas y no afirma que el ingest haya fallado, ni que el grafo
+   KG se haya escrito o no.
+
+2. LO QUE ESTA PARTE NO TOCA, y sigue congelado: el render propio de cada tarjeta de dimensión (su
+   badge ya dibujaba su propio estado), la reconciliación, el bloque de contradicciones y el banner.
+   Todo lo que sea estado de COMPILE por dimensión espera al spec del compilador.
+
+3. PARTE (b), NO HECHA, CON SU PIN. Que una dimensión fallada suba a la banda principal —el
+   'foreground' que nombra el ruling del Chief— depende de cómo el spec
+   (`odd/tasks/per-dimension-compile-lint.md`, rama `feat/per-dimension-compile-lint`) defina ese
+   vocabulario, así que acá NO se implementa y NO se adivina. Su pin, verbatim en su intención: un
+   job de fixture con `dimensions[kg].status === "failed"` e `ingest.status === "succeeded"` debe
+   presentar el fallo EN LA BANDA PRINCIPAL, no sólo en el badge y en la línea de dimensiones
+   falladas; hoy la banda principal sigue siendo ingest → compile → lint, y la parte (a) no la
+   reordena ni la reinterpreta.
+
+4. TESTS DE LA PARTE (a), en `web/src/components/ingest-dimensions.test.tsx`: (i) `succeeded` +
+   `kg failed` → el badge NO dice éxito y dice `failed`, y la línea nombra `kg`; (ii) todo
+   `succeeded` → el badge queda igual que antes; (iii) `ingest: failed` con dimensiones sanas → sin
+   cambios; (iv) dos dimensiones falladas → la línea nombra las dos, sin badge duplicado; (v)
+   `dimensions` ausente → no se deriva nada (ausencia no es falla).
+
+Evidencia de esta entrada: `cd web && npx vitest run` sobre el índice de este commit → **27 archivos,
+765 tests pasando, 0 fallos**.

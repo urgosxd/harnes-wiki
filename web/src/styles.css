@@ -1046,6 +1046,22 @@ body {
   }
 }
 
+/*
+  A JOB-LEVEL FAILURE THAT IS NOT A PHASE'S FAILURE.
+
+  Same compact band as `.job__stale`, in the error colour instead of the warning one: it qualifies
+  the job's own verdict, so it sits above the columns and before the first status - and it is a
+  sentence, not a box on a card, because the claim belongs to no single dimension.
+*/
+.job__dimension-failure {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--error);
+  border-radius: var(--radius);
+  color: var(--error);
+  font-size: 13px;
+}
+
 /* Two independent columns: the contract's central fact, made structural. */
 .job__dimensions {
   display: grid;
