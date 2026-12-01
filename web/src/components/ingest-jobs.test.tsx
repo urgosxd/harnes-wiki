@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
+import { LINT_RUNS_TESTID } from "./lint-runs.tsx";
 import { ApiClient, ApiError, type DocumentIngestState, type ListedDocument } from "../lib/api.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import {
@@ -514,6 +515,98 @@ describe("IngestJobView: attempts", () => {
   it("says so when no attempt has started yet", () => {
     render(<IngestJobView job={job()} />);
     expect(screen.getByText(ingestText("noAttempts"))).toBeDefined();
+  });
+});
+
+/**
+ * A JOB ON SCREEN THAT IS NOT THE JOB RUNNING is the one way this view can lie while every value
+ * it draws is correct: the reader attributes a finished run's data - its lint above all - to the
+ * ingest that is compiling right now. The fix is not a different render of that data, which stays
+ * exactly where it is, but a banner stating the panel's own subject.
+ *
+ * The deciding fact (which job is still working) is the PANEL's: it owns the job list and the
+ * followed job. This view receives it as `runningJob` and never derives it from two timestamps,
+ * because naming a "previous" job is a comparison, not a parse.
+ */
+describe("IngestJobView: the panel may be showing a job that is not the one running", () => {
+  const PREVIOUS_LINT = {
+    verdict: "review",
+    findingsByThreat: { HIGH: 2, LOW: 1 },
+    findingCount: 3,
+    blocked: false,
+    lintRuns: [
+      {
+        dimension: "kg",
+        scope: "page-local",
+        outcome: "completed",
+        rulesRun: 7,
+        startedAt: "2026-01-01T00:00:01.000Z",
+        endedAt: "2026-01-01T00:00:02.500Z",
+        durationMs: 1500,
+        findings: 2,
+      },
+    ],
+  } satisfies NonNullable<IngestJob["lint"]>;
+
+  const shown = job({
+    id: "ing_previous",
+    ingest: { status: "succeeded", attempts: [] },
+    compile: { status: "succeeded", stage: "finalize", progress: null },
+    lint: PREVIOUS_LINT,
+  });
+
+  const running = job({
+    id: "ing_running",
+    ingest: { status: "succeeded", attempts: [] },
+    compile: { status: "running", stage: "page_generation", progress: null },
+  });
+
+  const banner = () => screen.queryByTestId("job-stale-banner");
+
+  it("warns, quoting the running job's own status, when the data belongs to another job", () => {
+    render(<IngestJobView job={shown} runningJob={running} />);
+
+    const node = banner();
+    expect(node).not.toBeNull();
+    expect(node?.textContent).toBe(
+      ingestText("staleJobBanner")("ing_running", "succeeded", "running"),
+    );
+    // The status words are the wire's, quoted verbatim, and the sentence says whose data this is.
+    expect(node?.textContent).toContain("ingest: succeeded");
+    expect(node?.textContent).toContain("compile: running");
+    expect(node?.textContent).toContain("anterior");
+  });
+
+  it("says nothing when the displayed job IS the one running", () => {
+    render(<IngestJobView job={running} runningJob={running} />);
+    expect(banner()).toBeNull();
+  });
+
+  it("says nothing when the panel knows of no other running job, and null says that too", () => {
+    // Only one job exists: the one on screen, and it is not running. Nothing to compare.
+    render(<IngestJobView job={shown} runningJob={null} />);
+    expect(banner()).toBeNull();
+  });
+
+  it("says nothing when no running job was handed over at all", () => {
+    // Omitted means "the panel told me nothing", which is not "there is another one".
+    render(<IngestJobView job={shown} />);
+    expect(banner()).toBeNull();
+  });
+
+  it("leaves the previous job's lint runs exactly where they were", () => {
+    const alone = render(<IngestJobView job={shown} />);
+    const runsBefore = screen.getByTestId(LINT_RUNS_TESTID).innerHTML;
+    alone.unmount();
+
+    render(<IngestJobView job={shown} runningJob={running} />);
+    expect(banner()).not.toBeNull();
+    // Unchanged, not merely present: the same subtree the job renders with no banner at all.
+    expect(screen.getByTestId(LINT_RUNS_TESTID).innerHTML).toBe(runsBefore);
+    expect(screen.getAllByTestId(`${LINT_RUNS_TESTID}-record`)).toHaveLength(1);
+    // And the banner hides nothing underneath it: the two fixed sections still render.
+    expect(screen.getByTestId("dimension-ingest")).toBeDefined();
+    expect(screen.getByTestId("dimension-compile")).toBeDefined();
   });
 });
 
@@ -1044,6 +1137,61 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     ...overrides,
   };
 }
+
+/**
+ * THE PANEL'S OWN SUBJECT IS WHICH JOB IT IS SHOWING.
+ *
+ * The list owns "what is still working"; the detail pane owns "what you are looking at". These
+ * three tests fix the only decision the banner is allowed to make - the two identities differ -
+ * and the one it must NOT make: an empty or settled list is not evidence of a previous job.
+ */
+describe("IngestJobsPanel: the detail may be a job that is not the one running", () => {
+  const previous = job({
+    id: "ing_previous",
+    ingest: { status: "succeeded", attempts: [] },
+    compile: { status: "succeeded", stage: "finalize", progress: null },
+  });
+  const running = job({
+    id: "ing_running",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    ingest: { status: "running", stage: "committing", attempts: [] },
+    compile: { status: "queued", progress: null },
+  });
+
+  const banner = () => screen.queryByTestId("job-stale-banner");
+  const panel = (jobs: IngestJob[], active: IngestJob) =>
+    render(
+      <IngestJobsPanel
+        ingest={fakeIngest({ jobs, activeJob: active, activeId: active.id })}
+        onClose={() => {}}
+      />,
+    );
+
+  it("warns above the detail when the list knows of a job that is still working", () => {
+    const { container } = panel([running, previous], previous);
+
+    const node = banner();
+    expect(node?.textContent).toBe(
+      ingestText("staleJobBanner")("ing_running", "running", "queued"),
+    );
+    // It qualifies what follows it, so it is read BEFORE the first status, and it hides nothing.
+    expect(container.querySelector(".job")?.firstElementChild).toBe(node);
+    expect(container.querySelector(".job")?.textContent).toContain("ing_previous");
+    expect(screen.getByTestId("dimension-compile").textContent).toContain("succeeded");
+  });
+
+  it("says nothing when the detail IS the job that is working", () => {
+    panel([running, previous], running);
+    expect(banner()).toBeNull();
+  });
+
+  it("says nothing when no job is working, because then nothing was compared", () => {
+    // An empty or fully settled list answers "no job is running" and this panel may not turn
+    // that absence into a claim that the job on screen came first.
+    panel([previous], previous);
+    expect(banner()).toBeNull();
+  });
+});
 
 describe("IngestJobsPanel", () => {
   it("says where a path is resolved, and that an extension decides parsing", () => {

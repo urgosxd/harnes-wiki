@@ -179,6 +179,19 @@ export const INGEST_TEXTS = {
 
     /** The job's own accessible name. The id is data, so it is an argument. */
     jobSectionLabel: (id: string) => `Trabajo de ingestión ${id}`,
+    /**
+     * THE PANEL IS SHOWING A JOB THAT IS NOT THE ONE RUNNING.
+     *
+     * It states the subject of the screen and nothing else: no completion, no progress, no
+     * percentage. Both statuses are quoted as the wire publishes them (`ingest`, `compile`, and
+     * the status word itself are identifiers), and the sentence names which data the reader is
+     * looking at instead of implying that the job below is the new one. Nothing here claims the
+     * previous job failed, or that the running one will finish: those are facts nobody measured.
+     */
+    staleJobBanner: (id: string, ingestStatus: string, compileStatus: string) =>
+      `Estás viendo un trabajo anterior: el trabajo que corre ahora es ${id} ` +
+      `(ingest: ${ingestStatus}, compile: ${compileStatus}). Lo que se muestra abajo es del ` +
+      "trabajo anterior, no de este.",
     /** `Ingest` and `Compile` are the two state machines, and each is a heading and a label. */
     ingestTitle: "Ingestión",
     compileTitle: "Compilación",

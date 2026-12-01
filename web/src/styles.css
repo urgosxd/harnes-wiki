@@ -1023,6 +1023,29 @@ body {
   overflow-wrap: anywhere;
 }
 
+/*
+  A PREVIOUS JOB'S DATA, ON SCREEN WHILE ANOTHER ONE RUNS.
+
+  Compact and above the rows, because it qualifies everything under it: the reader must meet it
+  before the first status and not after the last count. It is not an overlay and it hides nothing -
+  the rows below stay exactly as they are, and the banner states the subject instead of replacing
+  the answer.
+*/
+.job__stale {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #b8860b;
+  border-radius: var(--radius);
+  color: #e0b341;
+  font-size: 13px;
+}
+
+@media (prefers-color-scheme: light) {
+  .job__stale {
+    color: #7a5800;
+  }
+}
+
 /* Two independent columns: the contract's central fact, made structural. */
 .job__dimensions {
   display: grid;

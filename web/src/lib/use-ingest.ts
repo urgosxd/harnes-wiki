@@ -821,8 +821,13 @@ export function useIngest({
  *
  * A tie keeps the earlier job in the list's order, and an unparsable timestamp cannot win
  * over a real one: neither is worth a second rule.
+ *
+ * EXPORTED because the panel needs the SAME answer to a different question: not "which job do I
+ * adopt" but "is the job on screen that one at all". A second copy of this set-and-order rule at
+ * the panel would be a second definition of "still running", and the day one changes the banner
+ * would name the wrong job - so the panel imports THIS one.
  */
-function mostRecentlyUpdatedRunning(jobs: IngestJob[]): IngestJob | undefined {
+export function mostRecentlyUpdatedRunning(jobs: IngestJob[]): IngestJob | undefined {
   const updatedAtMs = (job: IngestJob): number => {
     const at = Date.parse(job.updatedAt);
     return Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at;

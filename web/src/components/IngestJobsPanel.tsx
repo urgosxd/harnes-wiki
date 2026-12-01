@@ -2,7 +2,7 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import type { ListedDocument } from "../lib/api.ts";
 import { describeJob, isJobSettled } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
-import type { UseIngestResult } from "../lib/use-ingest.ts";
+import { mostRecentlyUpdatedRunning, type UseIngestResult } from "../lib/use-ingest.ts";
 import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 
@@ -441,7 +441,13 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                   {ingestText("updatingAutomatically")}
                 </p>
               )}
-              <IngestJobView job={active} />
+              {/*
+                The job that is working NOW, when it is not this one. Same rule the re-attach
+                uses (`mostRecentlyUpdatedRunning`), never a comparison of two clocks made here:
+                "this detail is stale" is a claim about which job is running, and only the list
+                knows that. Absent while the list is empty or settled, and then no banner is drawn.
+              */}
+              <IngestJobView job={active} runningJob={mostRecentlyUpdatedRunning(ingest.jobs)} />
             </>
           ) : (
             <p className="jobs-panel__empty">{ingestText("emptyDetail")}</p>

@@ -37,6 +37,18 @@ import { SpacedParts } from "./spaced-parts.tsx";
 
 export interface IngestJobViewProps {
   job: IngestJob;
+  /**
+   * The job the PANEL knows to be running now, when it may not be the one it is showing.
+   *
+   * Optional and absent by default, because the identity of "the job that is still working" is the
+   * job list's fact and not this view's: the panel owns `jobs` and the followed job, and it is the
+   * only place that can compare them. This component never derives it from two timestamps - naming
+   * a "previous" job is a comparison someone made, not a parse - so an absent value means "nothing
+   * was compared" and draws no banner at all. `undefined` is spelled out because this repo
+   * compiles with `exactOptionalPropertyTypes`: the panel passes the rule's answer directly, and
+   * "nothing running" is a value it hands over rather than a prop it omits.
+   */
+  runningJob?: IngestJob | null | undefined;
 }
 
 /**
@@ -104,14 +116,31 @@ export interface IngestJobViewProps {
  * nothing was measured when the key is empty, and refuses to draw a single box when the counts do
  * not add up against the job total.
  */
-export function IngestJobView({ job }: IngestJobViewProps) {
+export function IngestJobView({ job, runningJob }: IngestJobViewProps) {
   const blockedCompile = compileBlockedByIngestFailure(job);
   // The breakdown cards only: the reader has already dropped everything it could not read, and
   // `breakdownOutcomes` drops the names a fixed section owns.
   const breakdown = breakdownOutcomes(job);
+  /*
+    The one case this view must state instead of drawing: every row below is correct and about a
+    DIFFERENT job than the one the user is waiting for, so the reader attributes a closed run's
+    lint to the ingest that is still compiling. The banner is additive - it changes no row, no
+    count and no verdict, and it never claims the job it describes is finished.
+  */
+  const staleJob = runningJob && runningJob.id !== job.id ? runningJob : null;
 
   return (
     <section className="job" aria-label={ingestText("jobSectionLabel")(job.id)}>
+      {staleJob && (
+        <p className="job__stale" role="status" data-testid="job-stale-banner">
+          {ingestText("staleJobBanner")(
+            staleJob.id,
+            staleJob.ingest.status,
+            staleJob.compile.status,
+          )}
+        </p>
+      )}
+
       <SpacedParts as="header" className="job__header">
         <code className="job__id">{job.id}</code>
         <span className="job__source" title={job.source}>
