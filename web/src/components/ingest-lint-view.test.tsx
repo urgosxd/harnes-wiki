@@ -2940,3 +2940,367 @@ describe("IngestJobView: the job's declared runs, and the measurement under each
   });
 });
 
+
+// ---------------------------------------------------------------------------
+// The semantic contradictions the producer judges BESIDE the findings
+// ---------------------------------------------------------------------------
+
+/**
+ * WHAT THESE TESTS ARE ALLOWED TO CATCH
+ *
+ * `lint.byDimension.kg.contradictions` is a SECOND ORIGIN on the same box: it is not a finding with a
+ * tier, it adds no addend to any count and no reconciliation reads it. The defects pinned here:
+ *
+ *   - the durability arm (no `status`) drawn as a verified clear, because its empty lists are
+ *     byte-identical to a judged run that found nothing;
+ *   - a strip that disappears, leaving a reader to read the lists as a clearance;
+ *   - a question capped, or hidden because it carries no `token` any more;
+ *   - `reported`'s cap drawn as if it were a whole page, or its omissions charged to a question;
+ *   - the contradictions mixed into the tier list, where they would look like findings;
+ *   - the dimension's own `untieredCount` invisible whenever the paginated page carries no such rows.
+ *
+ * The fixtures are the producer's REAL bytes, kept as JSON TEXT so the escaped quotes in a message
+ * stay exactly as they travel - the reader is proved never to parse the prose.
+ */
+describe("IngestJobView: the KG's semantic contradictions, a separate origin beside the counts", () => {
+  /** (a) A judged run that found nothing: `status` is the only thing that makes this a clear answer. */
+  const EVALUATED_CLEAR =
+    '{"status":"evaluated","questions":[],"reported":[],"omittedCount":0}';
+
+  /** (b) One question and one reported finding for the same contradiction, quoted and escaped. */
+  const ONE_OF_EACH =
+    '{"status":"evaluated","questions":[{"rule":"contradicts-command","subject":"install",' +
+    '"message":"\\"run npm ci\\" contradicts \\"run npm install\\"","threat":"HIGH",' +
+    '"findingId":"kgf:41","token":"res_9f2"}],"reported":[{"rule":"contradicts-command",' +
+    '"subject":"install","message":"\\"run npm ci\\" contradicts \\"run npm install\\"",' +
+    '"threat":"MEDIUM"}],"omittedCount":0}';
+
+  /** (c) Nothing was judged, and the cause is a class of its own. */
+  const FAILED_CREDENTIALS =
+    '{"status":"failed","reason":"credentials: the provider refused the credential",' +
+    '"questions":[],"reported":[],"omittedCount":0}';
+
+  /** (d) The DURABILITY arm: a record written before `status` existed. Lists identical to (a). */
+  const DURABLE_NO_STATUS = '{"questions":[],"reported":[],"omittedCount":0}';
+
+  /** (d) The same arm carrying a NON-EMPTY published page: the data is real, the verdict is not. */
+  const DURABLE_WITH_LISTS =
+    '{"questions":[{"rule":"contradicts-command","subject":"install",' +
+    '"message":"\\"a\\" contradicts \\"b\\"","threat":"HIGH","findingId":"kgf:77"}],' +
+    '"reported":[{"rule":"contradicts-command","subject":"install",' +
+    '"message":"\\"c\\" contradicts \\"d\\"","threat":"MEDIUM"}],"omittedCount":5}';
+
+  const parse = (text: string): unknown => JSON.parse(text) as unknown;
+
+  /**
+   * A dimension entry WIDENED with the two fields this surface reads and the payload type does not
+   * declare here: `untieredCount` (the producer ships it per dimension) and `contradictions` (the
+   * member this suite is about). The cast lives at the fixture's own edge, which is exactly where
+   * the untyped payload arrives in reality.
+   */
+  type WireDimension = DimensionLintState & {
+    readonly untieredCount?: number;
+    readonly contradictions?: unknown;
+  };
+
+  function dim(overrides: Partial<WireDimension> = {}): WireDimension {
+    return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0) as WireDimension;
+  }
+
+  /** The KG's entry with a contradictions member this build has to READ, handed over as raw wire. */
+  function kgState(
+    contradictions: unknown,
+    overrides: Partial<WireDimension> = {},
+  ): WireDimension {
+    return {
+      findingCount: 0,
+      findingsByThreat: {},
+      blocked: false,
+      ...overrides,
+      untieredCount: overrides.untieredCount ?? 0,
+      contradictions,
+    } as unknown as DimensionLintState;
+  }
+
+  /** Mount the panel with the KG carrying `contradictions`, and a job whose arithmetic closes. */
+  function renderKg(contradictions: unknown, overrides: Partial<DimensionLintState> = {}) {
+    const kg = kgState(contradictions, overrides);
+    const byDimension = { wiki: dim(), kg };
+    return render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: kg.findingCount,
+            findingsByThreat: kg.findingsByThreat,
+            untieredCount: kg.untieredCount ?? 0,
+            byDimension,
+          }),
+        })}
+      />,
+    );
+  }
+
+  function blockOf(name: "wiki" | "kg" = "kg"): HTMLElement | null {
+    return screen.queryByTestId(`lint-dimension-contradictions-${name}`);
+  }
+
+  function blockText(name: "wiki" | "kg" = "kg"): string {
+    return blockOf(name)?.textContent ?? "";
+  }
+
+  function stripOf(): string {
+    return screen.getByTestId("lint-dimension-contradictions-kg-strip").textContent ?? "";
+  }
+
+  it("(a) draws a judged run that found nothing as the VERIFIED clear sentence", () => {
+    renderKg(parse(EVALUATED_CLEAR));
+
+    // The label is the one the owner fixed, and the strip is the clear answer and nothing else.
+    expect(blockText()).toContain(ingestText("lintContradictionsTitle"));
+    expect(stripOf()).toBe(ingestText("lintContradictionsClear"));
+    expect(blockText()).not.toContain(ingestText("lintContradictionsUnknown"));
+  });
+
+  it("(b) draws the question with its `kgf:` id and token, and the reported entry beside it", () => {
+    renderKg(parse(ONE_OF_EACH));
+
+    const text = blockText();
+    // The message is the wire's own sentence, quotes and all: never parsed, never re-quoted.
+    expect(text).toContain('"run npm ci" contradicts "run npm install"');
+    // A question carries the finding it belongs to and the token that answers it.
+    const question = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect(question.textContent).toContain("kgf:41");
+    expect(question.textContent).toContain("res_9f2");
+    // A reported finding is the same shape without those two fields, and it is its own list.
+    const reported = screen.getByTestId("lint-dimension-contradictions-kg-reported");
+    expect(reported.textContent).toContain('"run npm ci" contradicts "run npm install"');
+    expect(reported.textContent).not.toContain("kgf:41");
+    // Both lists are declared with their own counts.
+    expect(text).toContain(ingestText("lintContradictionsQuestionsHeading")(1));
+    expect(text).toContain(ingestText("lintContradictionsReportedHeading")(1));
+    // A page with entries is not a clearance, and the clear sentence may not appear beside it.
+    expect(text).not.toContain(ingestText("lintContradictionsClear"));
+  });
+
+  it("(c) says it could not evaluate, with the producer's reason verbatim", () => {
+    renderKg(parse(FAILED_CREDENTIALS));
+
+    expect(blockText()).toContain(ingestText("lintContradictionsFailed"));
+    expect(blockText()).toContain("credentials: the provider refused the credential");
+    expect(blockText()).not.toContain(ingestText("lintContradictionsClear"));
+    // Nothing was judged, so there is nothing to list and no list is drawn.
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-question")).toBeNull();
+  });
+
+  it("(d) draws the lists the durability arm published under a `desconocido` strip", () => {
+    /*
+      THE ARM THAT LOOKS LIKE (a) AND IS NOT. A record written before `status` existed carries the
+      same three keys; the LISTS are what the payload really shipped, so they are drawn, and the
+      VERDICT is what degrades. This is the wire-over-prudence rule made visible.
+    */
+    renderKg(parse(DURABLE_WITH_LISTS));
+
+    expect(stripOf()).toBe(ingestText("lintContradictionsUnknown"));
+    const text = blockText();
+    // The data is shown: a non-empty reported page and a question with its identity.
+    expect(text).toContain('"c" contradicts "d"');
+    expect(text).toContain('"a" contradicts "b"');
+    expect(text).toContain("kgf:77");
+    // The verdict is NOT claimed, in either wording.
+    expect(text).not.toContain(ingestText("lintContradictionsClear"));
+    expect(text.toLowerCase()).not.toContain("verificado");
+    expect(text.toLowerCase()).not.toContain("sin contradicciones");
+  });
+
+  it("(d) reads the EMPTY durability arm as desconocido and never as a verified clear", () => {
+    renderKg(parse(DURABLE_NO_STATUS));
+
+    expect(stripOf()).toBe(ingestText("lintContradictionsUnknown"));
+    expect(blockText()).not.toContain(ingestText("lintContradictionsClear"));
+    expect(blockText()).not.toContain(ingestText("lintContradictionsAbsent"));
+  });
+
+  it("says desconocido in its own sentence for an ABSENT member, and draws no list at all", () => {
+    renderKg(undefined);
+
+    expect(blockText()).toBe(ingestText("lintContradictionsAbsent"));
+    expect(blockOf()).not.toBeNull();
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-question")).toBeNull();
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-reported")).toBeNull();
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-strip")).toBeNull();
+  });
+
+  it("draws EVERY question, uncapped, because a blocking question is never paginated", () => {
+    const questions = Array.from({ length: 250 }, (_, index) => ({
+      rule: "contradicts-command",
+      subject: "install",
+      message: `"a${index}" contradicts "b${index}"`,
+      threat: "HIGH",
+      findingId: `kgf:${index}`,
+      token: `res_${index}`,
+    }));
+    renderKg({ status: "evaluated", questions, reported: [], omittedCount: 0 });
+
+    expect(screen.getAllByTestId("lint-dimension-contradictions-kg-question")).toHaveLength(250);
+    // And every one of them carries its own id, so every one is answerable by id.
+    const ids = screen
+      .getAllByTestId("lint-dimension-contradictions-kg-question")
+      .map((row) => row.getAttribute("data-question-id"));
+    expect(ids).toEqual(questions.map((question) => question.findingId));
+  });
+
+  it("lists a question that carries NO token, because an answered HIGH is still a question", () => {
+    // `token` is absent once a human answered. The question stays listed and stays answerable by id.
+    renderKg({
+      status: "evaluated",
+      questions: [
+        {
+          rule: "contradicts-command",
+          subject: "install",
+          message: '"a" contradicts "b"',
+          threat: "HIGH",
+          findingId: "kgf:91",
+        },
+      ],
+      reported: [],
+      omittedCount: 0,
+    });
+
+    const question = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect(question.textContent).toContain("kgf:91");
+    expect(question.getAttribute("data-question-id")).toBe("kgf:91");
+    // No placeholder for a field the wire did not carry.
+    expect(question.textContent).not.toContain("undefined");
+    expect(question.textContent).not.toContain("null");
+  });
+
+  it("draws the reported page with its cap DECLARED, counting reported only and never a question", () => {
+    renderKg({
+      status: "evaluated",
+      questions: [
+        {
+          rule: "contradicts-command",
+          subject: "install",
+          message: '"a" contradicts "b"',
+          threat: "HIGH",
+          findingId: "kgf:1",
+          token: "res_1",
+        },
+      ],
+      reported: [
+        {
+          rule: "contradicts-command",
+          subject: "install",
+          message: '"c" contradicts "d"',
+          threat: "MEDIUM",
+        },
+        {
+          rule: "contradicts-command",
+          subject: "uninstall",
+          message: '"e" contradicts "f"',
+          threat: "LOW",
+        },
+      ],
+      omittedCount: 40,
+    });
+
+    expect(screen.getAllByTestId("lint-dimension-contradictions-kg-reported")).toHaveLength(2);
+    // The question was never capped: the 40 omitted belong to `reported` and are declared as such.
+    expect(screen.getAllByTestId("lint-dimension-contradictions-kg-question")).toHaveLength(1);
+    expect(blockText()).toContain(ingestText("lintContradictionsReportedTruncated")(2, 40));
+  });
+
+  it("draws no truncation line for a reported page that omitted nothing", () => {
+    renderKg(parse(ONE_OF_EACH));
+
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-truncation")).toBeNull();
+    expect(blockText()).not.toContain(ingestText("lintContradictionsReportedTruncated")(1, 0));
+  });
+
+  it("keeps the contradictions OUT of the tier list: the box still states its own counts", () => {
+    renderKg(parse(ONE_OF_EACH));
+
+    const box = screen.getByTestId("lint-dimension-box-kg");
+    // The box's own state is decided by `findingCount` and nothing else: contradictions add no count.
+    expect(box.getAttribute("data-lint-box")).toBe("found-nothing");
+    const tierRow = screen.getByTestId("lint-dimension-threat-kg-HIGH");
+    expect(tierRow.textContent ?? "").not.toContain("contradicts");
+    // And the block is drawn AFTER the tier groups, as its own section.
+    const block = blockOf();
+    expect(block).not.toBeNull();
+    expect(
+      tierRow.compareDocumentPosition(block as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("draws no contradictions block on the wiki box, where the producer judges none", () => {
+    renderKg(parse(ONE_OF_EACH));
+
+    expect(blockOf("wiki")).toBeNull();
+    // The wiki box is still drawn: the block's absence is not the box's absence.
+    expect(screen.getByTestId("lint-dimension-box-wiki")).toBeDefined();
+  });
+});
+
+describe("IngestJobView: the dimension's own untieredCount, DECLARED beside the rows", () => {
+  function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
+    return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0);
+  }
+
+  /**
+   * A job whose arithmetic CLOSES, with the KG publishing 12 findings of which 2 carry no tier.
+   *
+   * `findingsByDimension` is absent on purpose: the producer's page is paginated, so the rows for
+   * those 2 findings are exactly what the reader does NOT have here.
+   */
+  function kgWithUntiered(untieredCount: number): JobLintState {
+    const tiered = 12 - untieredCount;
+    return lint({
+      findingCount: 12,
+      findingsByThreat: { HIGH: tiered },
+      untieredCount,
+      byDimension: {
+        wiki: dim(),
+        kg: dimTiers(
+          { findingCount: 12, findingsByThreat: { HIGH: tiered }, blocked: false },
+          untieredCount,
+        ),
+      },
+    });
+  }
+
+  it("states the dimension's untiered count as a declared count, separate from the rows", () => {
+    render(<IngestJobView job={job({ lint: kgWithUntiered(2) })} />);
+
+    const declared = screen.getByTestId("lint-dimension-untiered-kg");
+    expect(declared.textContent).toBe(ingestText("lintDimensionUntieredDeclared")(2));
+    expect(declared.textContent).toBe("2 sin tier");
+    // SEPARATE FROM THE ROWS: the tier rows above it are the payload's, and they do not carry it.
+    expect(screen.getByTestId("lint-dimension-threat-kg-HIGH").textContent).toBe(
+      ingestText("threatRow")("HIGH", 10),
+    );
+    // It is visible even though no page carried rows for those two findings.
+    expect(screen.queryByTestId("lint-dimension-findings-kg")).toBeNull();
+  });
+
+  it("draws the declared zero too, because a measured zero is not an absence", () => {
+    render(<IngestJobView job={job({ lint: kgWithUntiered(0) })} />);
+
+    expect(screen.getByTestId("lint-dimension-untiered-kg").textContent).toBe("0 sin tier");
+  });
+
+  it("draws no declared line on a box that found nothing, where no untiered count can live", () => {
+    // A dimension with no findings cannot have untiered ones, and `found-nothing` has no field to
+    // carry the number: the reader declares that contradiction unreadable, so nothing to draw here.
+    render(
+      <IngestJobView
+        job={job({ lint: lint({ findingCount: 0, byDimension: { wiki: dim(), kg: dim() } }) })}
+      />,
+    );
+
+    expect(screen.getByTestId("lint-dimension-box-kg").getAttribute("data-lint-box")).toBe(
+      "found-nothing",
+    );
+    expect(screen.queryByTestId("lint-dimension-untiered-kg")).toBeNull();
+  });
+});

@@ -620,6 +620,26 @@ esquina (ese loop miraba solo finitud). `durationMs` NO es un recuento y tiene s
 milisegundo fraccionario es lectura de reloj, y apretarlo habría cambiado un contrato ajeno por
 accidente.
 
+S21 — Las contradicciones semánticas del KG son un ORIGEN APARTE, con CUATRO estados y una copia
+exacta; van al lado de los recuentos y FUERA de toda reconciliación. `byDimension.kg.contradictions`
+no es un finding: una contradicción es una pregunta sobre dos aserciones, no lleva tier, no suma
+ningún addend y ninguna pata de `lintReconciliation` la lee. Los cuatro estados los decide SOLO
+`status`, nunca la vacuidad —`evaluated` y la pata de durabilidad cargan listas vacías idénticas byte a
+byte y significan lo contrario—: (1) miembro AUSENTE → `Contradicciones semánticas: desconocido — no se
+sabe si la evaluación corrió para este trabajo.`, sin listas; (2) `evaluated` con listas vacías →
+`Sin contradicciones (verificado).`, el único lugar donde la vacuidad es una respuesta; (3) `failed` →
+`No se pudo evaluar` más la razón del productor VERBATIM; (4) SIN `status` (durabilidad) → franja
+`desconocido` con las listas PUBLICADAS dibujadas y sin afirmar clear. Las `questions` se dibujan TODAS,
+sin tope, cada una con su id `kgf:` y su `token` CUANDO ESTÁ PRESENTE (una HIGH ya respondida no trae
+token y sigue listada y respondible por id); `reported` se dibuja con su tope y su truncación DECLARADA
+con `omittedCount`, que cuenta `reported` solo y nunca una pregunta; y `message` nunca se parsea. El
+bloque se rotula `Contradicciones semánticas` —español, exactamente así— y va ADENTRO de la caja del KG,
+DESPUÉS de los grupos de tier: nada de esto se mezcla con la lista de tier, porque las contradicciones
+son un origen y una semántica distintos. El `untieredCount` de la dimensión se dibuja además como
+recuento DECLARADO (`12 sin tier`) separado de las filas, visible aunque la página paginada no traiga
+esas filas. Decisión del owner, registrada: cuando la prudencia y el wire no coinciden, gana el wire —
+se degrada la aserción, nunca el dato.
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -697,6 +717,16 @@ accidente.
   los alcances nombrados sin caja, `ok` intacto y `mismatch` ganándole a `incomplete`). Route: worker (el
   agente no commitea; el commit lo hace el orquestador con el gate sobre el índice). Commit: el de esta
   unidad.
+
+- F25 — Las contradicciones semánticas del KG (S21): el bloque `Contradicciones semánticas` en
+  `web/src/components/IngestJobView.tsx` montado dentro de la caja del KG después de los grupos de
+  tier, con las cuatro franjas, las `questions` sin tope y `reported` con su truncación declarada; la
+  línea `N sin tier` como recuento declarado de la dimensión, fuera de las filas; la copia en
+  `web/src/lib/ingest-texts.ts` (español con vocabulario del wire: `questions`, `reported`, `sin
+  tier`, `kgf:`); los estilos en `web/src/styles.css`; y 15 tests RED→GREEN en
+  `web/src/components/ingest-lint-view.test.tsx` con las cuatro fixtures reales del productor. Route:
+  inline (el agente no commitea; el commit lo hace el orquestador con el gate sobre el índice).
+  Commit: el de esta unidad.
 
 ## Open risks
 
@@ -1380,3 +1410,21 @@ del P0 costó nueve tests verdes sobre una forma que nunca existió en el wire. 
 se especifica como normativo y no se agrega a ninguna reconciliación hasta leer la forma real en una
 captura de Network de una ingesta nueva. No se escribe un `S#` desde una paráfrasis, ni siquiera cuando la
 paráfrasis viene del owner.
+
+L25 — LAS CONTRADICCIONES EN PANTALLA (S21, F25; base `0420a80` + `73d04f3`). Criterio del owner,
+verbatim: "cuando la prudencia y el wire no coinciden, gana el wire — se degrada la aserción, nunca el
+dato". Se aplica al pie de la letra en la pata de durabilidad: sus listas se DIBUJAN (son bytes que el
+payload publicó) y lo único que se degrada es el veredicto, que queda en `desconocido`. La copia
+exacta, verbatim del owner: ausente → `Contradicciones semánticas: desconocido — no se sabe si la
+evaluación corrió para este trabajo.`; `evaluated` vacío → `Sin contradicciones (verificado).`;
+`failed` → `No se pudo evaluar` + la razón; sin `status` → franja `desconocido` + las listas. Las
+`questions` se dibujan TODAS (sin tope) y `reported` con su tope declarado por `omittedCount`. El
+bloque va aparte de los tiers y fuera de toda reconciliación, y la línea `N sin tier` de la dimensión
+queda visible aunque la página no traiga esas filas. Evidencia sobre su propio índice: `tsc` limpio,
+747/27, build OK; y por MUTACIÓN, cuatro veces: la franja de la pata de durabilidad afirmando clear → 2
+rojos; la franja borrada → 2 rojos; la línea `N sin tier` no dibujada → 2 rojos; `questions` cortadas
+en 200 → 1 rojo (`expected … to have a length of 250 but got 200`). Restaurado cada vez, con el archivo
+idéntico byte a byte al de antes de mutar.
+
+NOTA DE SESIÓN — El canal del supervisor emitió varios mensajes EN BLANCO durante esta sesión; no se
+perdió trabajo: mientras eso pasaba HEAD quedó en `0420a80` y no se perdió ninguna unidad.

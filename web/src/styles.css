@@ -1312,6 +1312,96 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * THE SEMANTIC CONTRADICTIONS: a separate origin inside a box, and the layout says so.
+ *
+ * No tier colour reaches this block on purpose. A contradiction has no `threat` to key a palette
+ * on, and reusing HIGH's red here would put a second axis of severity on the one place the screen
+ * has always kept to tiers. So the block is separated by a rule and its heading's weight, and it is
+ * drawn AFTER the tier groups so nobody reads its rows as more findings.
+ */
+.dimension__contradictions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+}
+
+.dimension__contradictions-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/*
+ * THE STRIP: one sentence about whether the evaluation ran. It carries its own weight because it is
+ * the only thing that may NOT be inferred from the emptiness of the lists below it.
+ */
+.dimension__contradictions-strip {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.dimension__contradictions-reason,
+.dimension__contradictions-id,
+.dimension__contradictions-token {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  overflow-wrap: anywhere;
+}
+
+.dimension__contradictions-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dimension__contradictions-heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dimension__contradictions-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dimension__contradictions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.dimension__contradictions-message {
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.dimension__contradictions-truncation {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * THE DECLARED UNTIERED COUNT of a dimension: a number beside the rows, not one of them, so it keeps
+ * the hint's quieter weight and its digits line up with the tier rows above it.
+ */
+.dimension__untiered {
+  font-variant-numeric: tabular-nums;
+}
+
 .progress {
   display: flex;
   flex-direction: column;

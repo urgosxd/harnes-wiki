@@ -758,6 +758,76 @@ export const INGEST_TEXTS = {
     dimensionFindingsMismatch: (listed: number, reported: number) =>
       "La lista de findings de esta dimensión no cuadra con su recuento: la lista y lo que el " +
       `productor declara omitido suman ${listed}, mientras que la dimensión informa ${reported}.`,
+    // -----------------------------------------------------------------------
+    // The SEMANTIC CONTRADICTIONS: a separate origin, beside the findings
+    // -----------------------------------------------------------------------
+
+    /*
+      A SECOND ORIGIN ON THE SAME BOX, and the copy says so.
+
+      `byDimension.kg.contradictions` is not a finding: a contradiction is a QUESTION about two
+      assertions, it carries no tier, and it enters no count and no reconciliation. So this block
+      has its own title, its own strips and its own list labels, and no `findings` wording here is
+      reused for a question - the four sentences below are pairwise distinct, because they claim
+      four different things about whether the evaluation even ran.
+    */
+
+    /** The block's own label, the one the owner fixed: Spanish prose, and exactly these words. */
+    lintContradictionsTitle: "Contradicciones semánticas",
+    /**
+     * THE MEMBER IS ABSENT: the payload says nothing, which is UNKNOWN and never "clean".
+     *
+     * It is the whole strip including its own label, because this is the state that draws no list
+     * above it - so the sentence has to say what it is about without a heading to lean on.
+     */
+    lintContradictionsAbsent:
+      "Contradicciones semánticas: desconocido — no se sabe si la evaluación corrió para este trabajo.",
+    /**
+     * `status: "evaluated"` with empty lists: the ONLY place emptiness is a verified answer.
+     *
+     * The parenthesis is the claim's whole weight: `verificado` says the producer JUDGED, which is
+     * exactly the fact an arm with no `status` cannot supply.
+     */
+    lintContradictionsClear: "Sin contradicciones (verificado).",
+    /**
+     * `status: "failed"`: nothing was judged, and the strip says what happened before the reason.
+     *
+     * The reason is the producer's own bytes and is drawn verbatim beside this label, never
+     * summarized here: a cause class this build does not know is still the cause it was given.
+     */
+    lintContradictionsFailed: "No se pudo evaluar",
+    /**
+     * NO `status`: the DURABILITY arm, and this word is all the verdict it gets.
+     *
+     * It is deliberately not a sentence about a run: what was read is drawn below (the payload
+     * published those lists), and only the ASSERTION degrades - degrade the assertion, never the
+     * data. `desconocido` keeps `verificado` and `sin contradicciones` off a record nobody judged.
+     */
+    lintContradictionsUnknown: "desconocido",
+    /**
+     * One list's own count, in the `name: count` shape the tier headings already use, with the
+     * wire's member names quoted: `questions` is uncapped and `reported` is the capped page, and a
+     * reader has to be able to tell which list a number belongs to.
+     */
+    lintContradictionsQuestionsHeading: (count: number) => `questions: ${count}`,
+    lintContradictionsReportedHeading: (count: number) => `reported: ${count}`,
+    /**
+     * THE CAP, DECLARED - and it counts `reported` ONLY.
+     *
+     * `omittedCount` is the producer's declaration about its `reported` page; no question is ever
+     * capped, so nothing here may be read as a question having been dropped. `shown + omitted` is
+     * the total only because the two numbers describe the same page.
+     */
+    lintContradictionsReportedTruncated: (shown: number, omitted: number) =>
+      `mostrando ${shown} de ${shown + omitted} en reported: el productor declara ${omitted} omitidas`,
+    /**
+     * THE DIMENSION'S OWN `untieredCount`, as a DECLARED COUNT beside the rows.
+     *
+     * The rows are paginated and may not carry the untiered ones at all, so this line is where the
+     * number stays visible: `${count} sin tier` reuses the bucket's own name, in the order the owner
+     * wrote it, so it is comparable with the headings above without being one of them.
+     */
+    lintDimensionUntieredDeclared: (count: number) => `${count} sin tier`,
     /**
      * `blocked: false` on the wiki, in words, because the flag alone reads as "passed".
      *

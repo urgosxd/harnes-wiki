@@ -14,6 +14,7 @@ import {
   stageLabel,
   THREAT_ORDER,
   type CompileDimensionState,
+  type DimensionContradictionsReading,
   type DimensionLintBox,
   type DimensionLintEntry,
   type DimensionLintSkipReason,
@@ -1251,6 +1252,25 @@ function DimensionLintCard({
       )}
 
       {/*
+        THE DIMENSION'S OWN `untieredCount`, DECLARED BESIDE THE ROWS AND NOT INSIDE THEM.
+
+        The findings list below is a PAGE the producer caps at 200, so the rows for untiered
+        findings may not be in the payload at all - and the number is still the dimension's own
+        measurement. So it is drawn HERE, as a declared count: a `0` is a measurement somebody made
+        and is drawn too, and an ABSENT field draws nothing, because unknown is not zero. It is
+        separate from the rows on purpose: it counts findings, not rows.
+      */}
+      {box.kind === "found-findings" && box.untieredCount !== undefined && (
+        <p
+          className="dimension__hint dimension__untiered"
+          data-testid={`lint-dimension-untiered-${name}`}
+          data-untiered-count={String(box.untieredCount)}
+        >
+          {ingestText("lintDimensionUntieredDeclared")(box.untieredCount)}
+        </p>
+      )}
+
+      {/*
         THE FINDINGS THEMSELVES, under the counts they belong to.
 
         The producer ships them as `lint.findingsByDimension[name]`, a PAGE with its own truncation
@@ -1267,6 +1287,17 @@ function DimensionLintCard({
         findingCount={box.kind === "found-findings" ? box.findingCount : 0}
         page={findingsPage}
       />
+
+      {/*
+        THE CONTRADICTIONS THE PRODUCER JUDGED, AFTER the tier groups and as a SEPARATE ORIGIN.
+
+        Only the dimension that can carry them draws the block: the producer judges semantic
+        contradictions in the KG, and a box that is not the KG would say `desconocido` about an
+        evaluation nobody runs for it.
+      */}
+      {name === "kg" && (
+        <DimensionContradictions dimension={name} reading={entry.contradictions} />
+      )}
 
       {entry.blocked === true && (
         // The block is its own fact, beside the state rather than instead of it: `blocked` decides
@@ -1294,6 +1325,216 @@ function DimensionLintCard({
         >
           {ingestText("wikiBlockedUnexpected")}
         </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * THE SEMANTIC CONTRADICTIONS, drawn BESIDE the counts and never inside them.
+ *
+ * ## Why this block exists at all, and why it is not a fourth tier
+ *
+ * A contradiction is a QUESTION about two assertions the producer read ("run `npm ci` contradicts
+ * run `npm install`"), not a finding with a tier. So it enters `findingCount` in no direction, adds
+ * no addend to any bucket, and is read by no reconciliation leg - the arithmetic above is exactly
+ * what it was. Throwing the lists into the tier list would have made every one of those numbers a
+ * lie, which is why they are here, after the groups, under their own label.
+ *
+ * ## FOUR STATES, and only `status` tells them apart
+ *
+ * `evaluated` and the durability arm carry BYTE-IDENTICAL empty lists and mean opposite things, so
+ * emptiness decides nothing:
+ *
+ *   - ABSENT member - the payload says nothing: one sentence that says `desconocido` and draws no
+ *     list, because an empty list would be a clearance nobody gave;
+ *   - NO `status` - the durability arm: its published lists ARE drawn, under a `desconocido` strip.
+ *     Degrade the assertion, never the data - `verificado` and `sin contradicciones` cannot appear
+ *     on a record nobody judged;
+ *   - `failed` - nothing was judged: the label plus the producer's reason VERBATIM;
+ *   - `evaluated` - the answer was made, so empty lists here, and only here, are the verified clear
+ *     sentence.
+ *
+ * ## Questions are ALL drawn; `reported` is drawn with its cap declared
+ *
+ * An unanswered HIGH blocks, so `questions` is never paginated: every one is drawn, each with its
+ * own id, and with its `token` WHEN PRESENT - once a human answered, the token is gone and the
+ * question is still listed, so its absence is a state and never a deletion. `reported` is the page
+ * the producer caps, and `omittedCount` counts THAT page only: no question was ever dropped, so the
+ * truncation line can only ever be about `reported`.
+ *
+ * The `message` is the producer's own sentence and reaches the screen as bytes: it quotes both
+ * assertions, and this build never parses it apart, because splitting prose would answer a claim
+ * the producer did not make.
+ */
+function DimensionContradictions({
+  dimension,
+  reading,
+}: {
+  dimension: DimensionName;
+  /**
+   * `entry.contradictions`, ALREADY read by `readDimensionContradictions`.
+   *
+   * `undefined` is the absent member - a state of its own, never an empty answer - and `unreadable`
+   * cannot reach here today (the reader withholds the whole entry), but is drawn as unknown rather
+   * than as silence, because silence is the one reading this block exists to refuse.
+   */
+  reading: DimensionContradictionsReading | undefined;
+}) {
+  const blockId = `lint-dimension-contradictions-${dimension}`;
+
+  if (reading === undefined || reading.kind === "absent" || reading.kind === "unreadable") {
+    /*
+      ONE SENTENCE AND NO BLOCK: it already carries its own label, so a heading above it would
+      repeat the words this sentence opens with. Nothing is listed, because there is nothing to
+      list - not even an empty list, which would read as a judged run that found nothing.
+    */
+    return (
+      <p
+        className="dimension__hint dimension__contradictions-strip"
+        data-testid={blockId}
+        data-contradictions={reading === undefined || reading.kind === "absent" ? "absent" : "unreadable"}
+      >
+        {ingestText("lintContradictionsAbsent")}
+      </p>
+    );
+  }
+
+  /*
+    THE CLEAR SENTENCE IS THE ONLY PLACE EMPTINESS IS AN ANSWER, and it needs all three fields
+    empty: a page that declared omissions is not a whole page, and saying `verificado` over a
+    truncation line would clear findings the payload says it did not send.
+  */
+  const verifiedClear =
+    reading.kind === "evaluated" &&
+    reading.questions.length === 0 &&
+    reading.reported.length === 0 &&
+    reading.omittedCount === 0;
+
+  return (
+    <section
+      className="dimension__contradictions"
+      aria-label={ingestText("lintContradictionsTitle")}
+      data-testid={blockId}
+      data-contradictions={reading.kind}
+    >
+      <h4 className="dimension__contradictions-title">
+        {ingestText("lintContradictionsTitle")}
+      </h4>
+
+      {/* A record with no `status`: the lists below are real, and this is the only verdict it gets. */}
+      {reading.kind === "unevaluated" && (
+        <p
+          className="dimension__contradictions-strip"
+          data-testid={`${blockId}-strip`}
+          data-contradictions-strip="unknown"
+        >
+          {ingestText("lintContradictionsUnknown")}
+        </p>
+      )}
+
+      {/*
+        `failed`: the label, then the producer's reason VERBATIM. `SpacedParts` puts a real space
+        between the parts, so `textContent` reads as one sentence instead of `No se pudo evaluarla
+        credencial...`.
+      */}
+      {reading.kind === "failed" && (
+        <SpacedParts
+          as="p"
+          className="dimension__contradictions-strip"
+          data-testid={`${blockId}-strip`}
+          data-contradictions-strip="failed"
+        >
+          <span>{ingestText("lintContradictionsFailed")}</span>
+          <span className="dimension__contradictions-reason">{reading.reason}</span>
+        </SpacedParts>
+      )}
+
+      {verifiedClear && (
+        <p
+          className="dimension__contradictions-strip"
+          data-testid={`${blockId}-strip`}
+          data-contradictions-strip="verified"
+        >
+          {ingestText("lintContradictionsClear")}
+        </p>
+      )}
+
+      {/*
+        QUESTIONS: ALL OF THEM. No cap, no collapse and no control - a question that blocks is
+        never paginated on the wire, and a client that capped it here would hide the one entry a
+        human has to answer. The id is the producer's own (`kgf:` prefix included); the token is
+        drawn only when the payload still carries it.
+      */}
+      {reading.questions.length > 0 && (
+        <div className="dimension__contradictions-group">
+          <h5 className="dimension__contradictions-heading">
+            {ingestText("lintContradictionsQuestionsHeading")(reading.questions.length)}
+          </h5>
+          <ul className="dimension__contradictions-rows">
+            {reading.questions.map((question) => (
+              <SpacedParts
+                as="li"
+                // The producer's id is the question's identity: two questions can quote the same
+                // two assertions and still be two findings waiting for two answers.
+                key={question.findingId}
+                className="dimension__contradictions-row"
+                data-testid={`${blockId}-question`}
+                data-question-id={question.findingId}
+                data-rule={question.rule}
+              >
+                <span className="dimension__contradictions-message">{question.message}</span>
+                {/* Verbatim: the id the producer published, prefix and all, never recomposed. */}
+                <span className="dimension__contradictions-id">{question.findingId}</span>
+                {question.token !== undefined && (
+                  <span className="dimension__contradictions-token">{question.token}</span>
+                )}
+              </SpacedParts>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/*
+        `reported`: the CAPPED page, with its cap DECLARED. The line is drawn only when the
+        producer omitted something - `mostrando 3 de 3` would be a truncation notice about a list
+        nobody truncated, which teaches a reader to skip the line that matters - and it counts
+        `reported` only, because no question was ever dropped.
+      */}
+      {reading.reported.length > 0 && (
+        <div className="dimension__contradictions-group">
+          <h5 className="dimension__contradictions-heading">
+            {ingestText("lintContradictionsReportedHeading")(reading.reported.length)}
+          </h5>
+          {reading.omittedCount > 0 && (
+            <p
+              className="dimension__hint dimension__contradictions-truncation"
+              data-testid={`${blockId}-truncation`}
+            >
+              {ingestText("lintContradictionsReportedTruncated")(
+                reading.reported.length,
+                reading.omittedCount,
+              )}
+            </p>
+          )}
+          <ul className="dimension__contradictions-rows">
+            {reading.reported.map((finding, index) => (
+              <SpacedParts
+                as="li"
+                // The producer's order is the list's identity here, exactly as in the findings
+                // list: two entries can share a rule and a message and still be two findings.
+                key={`reported:${index}:${finding.rule}`}
+                className="dimension__contradictions-row"
+                data-testid={`${blockId}-reported`}
+                data-rule={finding.rule}
+                data-threat={finding.threat}
+              >
+                <span className="dimension__contradictions-message">{finding.message}</span>
+                <span className="dimension__contradictions-subject">{finding.subject}</span>
+              </SpacedParts>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );
