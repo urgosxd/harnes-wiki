@@ -595,8 +595,12 @@ describe("IngestJobView: a live job keeps its live badge, and still names a fail
     render(
       <IngestJobView
         job={job({
-          ingest: { status: "running", stage: "embedding", attempts: [] },
-          compile: { status: "running", stage: "compiling", progress: { done: 1, total: 4 } },
+          ingest: { status: "running", stage: "extracting", attempts: [] },
+          compile: {
+            status: "running",
+            stage: "extraction",
+            progress: { completed: 1, total: 4 },
+          },
           dimensions: FAILED_DIMENSIONS,
         })}
       />,
@@ -679,7 +683,7 @@ describe("IngestJobView: a live job keeps its live badge, and still names a fail
     expect(
       jobBadgeVerdict(
         job({
-          ingest: { status: "running", stage: "embedding", attempts: [] },
+          ingest: { status: "running", stage: "extracting", attempts: [] },
           dimensions: FAILED_DIMENSIONS,
         }),
       ),
