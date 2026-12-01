@@ -1480,5 +1480,41 @@ en `breakdown.length > 0`, y `ingest-dimensions.test.tsx:212` renderiza un paylo
 que registrar. Lo abierto no es técnico: si el humano NO VE las tarjetas o las encuentra poco
 prominentes, es un pedido de diseño y necesita su propia unidad.
 
+L27 — ARQUITECTURA A: EL KG SE COMPILA APARTE, Y ESTE CLIENTE TODAVÍA NO TIENE LOS CAMPOS
+(PENDIENTE DE EVIDENCIA; base `a4524d5`). NO es un `S#` y no se implementa: ninguno de los campos que
+esta decisión toca existe hoy en el wire, y escribir un spec desde una decisión de arquitectura sin forma
+publicada es justamente lo que L24 prohíbe. Lo que sigue es la decisión del humano y sus consecuencias,
+registradas para que la próxima sesión no las redescubra por accidente ni las contradiga.
+
+1. LA DECISIÓN DEL HUMANO: **arquitectura A** — el KG pasa a tener compilación explícita, y la regla de
+   la casa se mantiene: **los linters corren después de la compilación**. Pide ver esa compilación por
+   dimensión en la UI. Ese render no existe y no se escribe todavía.
+
+2. CONSECUENCIAS PARA ESTE CLIENTE, tal como las fijó el owner: (a) el estado mixto —`ingest.settled`
+   más el estado de compile de KG— pasa a ser el **caso normal**, no un borde, y exige DOS campos, dos
+   hechos: un `failed` que colapse "no compiló" con "compiló y falló" miente por omisión. (b) El lint de
+   KG se mueve a después de la compilación de KG, así que el `findingCount` de KG **puede llegar después
+   del asentamiento**, y del lado del compilador queda una decisión de settle abierta: o el job espera al
+   lint, o asienta antes. (c) El bloque `Contradicciones semánticas` (S21) probablemente juzga contra el
+   grafo compilado en vez de en `afterCommit`, lo que cambia cuándo ese juicio puede existir.
+
+3. RESTRICCIÓN DE TRABAJO, verbatim del owner: 'nada de render nuevo hasta que el spec del compilador
+   aterrice', y 'no toques la reconciliación hasta que el compilador diga si `findingCount` de KG llega
+   al settle o después'. El motivo, registrado: si el lector empieza a leer un `findingCount` que todavía
+   no existe, los tres veredictos (`ok`/`mismatch`/`incomplete`) cambian de significado sin cambiar de
+   nombre, que es la peor clase de cambio.
+
+4. REQUISITO DE WIRE que este cliente necesita, y que se manda al compilador ya: el estado previo al
+   lint de KG NO puede llegar como `findingCount: 0`. `0` es una medición y significa "miró y no
+   encontró"; antes de correr el lint el hecho correcto es AUSENTE (o un estado distinto y nombrado). Un
+   cero provisorio presentado como dato es exactamente el defecto que este documento persigue desde S9.
+
+5. QUÉ NO SE TOCA MIENTRAS TANTO: nada de render por dimensión (depende de `compile.dimensions[k].state`
+   y de timestamps que no existen), nada de reconciliación, y el render de `job.dimensions` durante el
+   compile queda como está — ya funciona, ver L26(h).
+
+Evidencia de esta entrada: `cd web && npx vitest run` sobre `a4524d5` → **27 archivos, 759 tests
+pasando, 0 fallos**. Un commit solo de documentación: cero código, cero tests, cero fixtures tocados.
+
 NOTA DE SESIÓN — El canal del supervisor emitió varios mensajes EN BLANCO durante esta sesión; no se
 perdió trabajo: mientras eso pasaba HEAD quedó en `0420a80` y no se perdió ninguna unidad.
