@@ -1518,3 +1518,37 @@ pasando, 0 fallos**. Un commit solo de documentación: cero código, cero tests,
 
 NOTA DE SESIÓN — El canal del supervisor emitió varios mensajes EN BLANCO durante esta sesión; no se
 perdió trabajo: mientras eso pasaba HEAD quedó en `0420a80` y no se perdió ninguna unidad.
+
+L28 — PIN ASIGNADO, PENDIENTE: EL RENDER DEL FALLO DE COMPILACIÓN DE KG (no es spec; base `34a18a0`).
+NO es un `S#` y NO se implementa todavía: los campos que esta regla lee no existen en el wire, y ahora
+mismo ni siquiera se sabe con certeza cuál es el campo que falta mirar. Lo que sigue es la asignación
+del compilador, la regla del Chief y las dos comprobaciones hechas hoy, registradas para que la próxima
+sesión no asuma ninguna de las dos cosas por su cuenta.
+
+1. ASIGNACIÓN. El lado compilador le asignó a este cliente el pin de RENDER de la derivación de fallo de
+   compilación de KG. Su spec: `odd/tasks/per-dimension-compile-lint.md`, rama
+   `feat/per-dimension-compile-lint`. Hasta que ese spec aterrice, acá no hay spec nuevo.
+
+2. LA REGLA, del ruling del Chief: un job con `ingest.status = "succeeded"` y una dimensión de KG cuyo
+   estado de compile es `failed` (con el paso de lint `no-ejecutado`, `reason: "compile-failed"`) **NO
+   se renderiza nunca como un éxito limpio** — el panel deriva la dimensión fallada al frente.
+   **Prohibido en el wire: cualquier status estilo `partially_failed`**. El estado es DERIVABLE, así que
+   no se agrega ningún campo nuevo y este cliente no va a necesitar uno.
+
+3. EL PIN ASIGNADO, verbatim en su intención: un job de fixture con
+   `dimensions[kg].status === "failed"` e `ingest.status === "succeeded"` NO debe renderizarse como un
+   éxito limpio. Su RED es que **hoy sí lo hace**.
+
+4. DOS HECHOS A COMPROBAR CUANDO SE ESCRIBA EL PIN, anotados ahora para no asumir ninguno de los dos:
+   (a) `dimensions[].status` YA se dibuja hoy como `StatusBadge` por tarjeta (`IngestJobView.tsx:373`),
+   así que el fallo YA es parcialmente visible a nivel de tarjeta; (b) lo que falta es la DERIVACIÓN DE
+   NIVEL JOB — si la superficie de nivel job sigue presentando un éxito limpio mientras una dimensión
+   falló. La aserción exacta del pin depende de cómo el spec defina 'foreground', así que no se escribe
+   a ciegas.
+
+5. UN PIN RED NO SE PUEDE COMMITEAR EN UNA SUITE VERDE. Aterriza junto con la fase de implementación, no
+   antes. Mientras tanto el pin vive en este documento: fixture, aserción esperada y el motivo.
+   Registrarlo acá ES el mecanismo — el mismo que salvó a S20 y a L24 de ser redescubiertos.
+
+Evidencia de esta entrada: `cd web && npx vitest run` sobre `34a18a0` → **27 archivos, 759 tests
+pasando, 0 fallos**. Un commit solo de documentación: cero código, cero tests, cero fixtures tocados.
