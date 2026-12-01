@@ -640,6 +640,18 @@ recuento DECLARADO (`12 sin tier`) separado de las filas, visible aunque la pág
 esas filas. Decisión del owner, registrada: cuando la prudencia y el wire no coinciden, gana el wire —
 se degrada la aserción, nunca el dato.
 
+S22 — El aviso de trabajo anterior dice CUÁNDO el panel de detalle muestra un job que no es el que
+está corriendo. La decisión es por **identidad sola** (`runningJob.id !== job.id`) y **nunca por
+relojes**: comparar `updatedAt` en cualquiera de las dos direcciones es falso, porque un job mostrado
+con reloj MÁS NUEVO sigue sin ser el que corre, y dos relojes IDÉNTICOS sobre ids distintos siguen
+siendo dos jobs distintos. `runningJob` ausente, `null` o `undefined` significa "no se declaró nada
+corriendo" → **sin aviso**, jamás un aviso inventado: una lista vacía o asentada no es evidencia de
+un job anterior. El aviso cita el `id`, el estado de `ingest` y el de `compile` del job que CORRE,
+nunca los del job mostrado. Suma a la pantalla y no reemplaza nada: el `lintRuns` del job anterior se
+renderiza idéntico con y sin aviso. La regla de "qué está trabajando todavía" no se duplica. Y los
+props que eligen UN elemento entre varios declaran su opción vacía (`| undefined` escrito, no
+heredado): eso es lo que `exactOptionalPropertyTypes` cazó.
+
 ## Tasks
 
 - F1 — Tipos y lectores en `web/src/lib/ingest.ts`: `JobLintState`, `LintDecision`, `Threat`, `JobLintReading`, `readJobLint`, `JobLintPresence`, `jobLintPresence`, `DimensionOutcome` y `dimensionOutcomes`/`dimensionRows`. Route: worker. Commit `2fa343e`.
@@ -727,6 +739,16 @@ se degrada la aserción, nunca el dato.
   `web/src/components/ingest-lint-view.test.tsx` con las cuatro fixtures reales del productor. Route:
   inline (el agente no commitea; el commit lo hace el orquestador con el gate sobre el índice).
   Commit: el de esta unidad.
+
+- F26 — El aviso de trabajo anterior (S22): `mostRecentlyUpdatedRunning` exportado SIN CAMBIOS desde
+  `web/src/lib/use-ingest.ts` (segundo consumidor, el panel; el primero es el auto re-adjuntar) y
+  `runningJob` enhebrado desde `web/src/components/IngestJobsPanel.tsx` hasta
+  `web/src/components/IngestJobView.tsx`, donde el aviso se dibuja solo cuando la identidad difiere y
+  cita los estados del job que corre, con la copia en `web/src/lib/ingest-texts.ts`, los estilos en
+  `web/src/styles.css` y el prop declarando su opción vacía para `exactOptionalPropertyTypes`. Cuatro
+  pines de regresión en `web/src/components/ingest-jobs.test.tsx`, entre ellos el par (relojes
+  iguales + ids distintos → aviso; mismo id + cuatro años de diferencia → sin aviso). Route: worker.
+  Commits `12161c4`, `3b770e2`.
 
 ## Open risks
 
@@ -1425,6 +1447,38 @@ queda visible aunque la página no traiga esas filas. Evidencia sobre su propio 
 rojos; la franja borrada → 2 rojos; la línea `N sin tier` no dibujada → 2 rojos; `questions` cortadas
 en 200 → 1 rojo (`expected … to have a length of 250 but got 200`). Restaurado cada vez, con el archivo
 idéntico byte a byte al de antes de mutar.
+
+L26 — EL AVISO DE TRABAJO ANTERIOR, Y LA REGLA QUE LO DECIDE (S22, F26; base `d1efa9d`, commits
+`12161c4` y `3b770e2`). (a) EL DEFECTO, en pantalla: un ingest nuevo puede estar compilando mientras el
+panel de detalle sigue mostrando el job anterior, y cada fila de abajo es verdadera — el lector le
+atribuye a la corrida que espera el lint y las corridas de una corrida ya cerrada. El arreglo SUMA un
+aviso compacto y no toca ninguna fila: ingest, compile, lint y el `lintRuns` declarado se renderizan
+idénticos con y sin él, y un test fija exactamente eso (el subárbol del job anterior es el mismo con
+aviso y sin aviso). (b) LA DECISIÓN ES POR IDENTIDAD SOLA: `runningJob.id !== job.id`. Comparar
+`updatedAt` es falso en las dos direcciones — un job mostrado con reloj más nuevo sigue sin ser el que
+corre, y dos relojes idénticos sobre ids distintos son dos jobs distintos. `runningJob`
+ausente/`null`/`undefined` es "no se declaró nada corriendo" y no produce aviso. La regla de "qué está
+trabajando todavía" no se reescribió: `mostRecentlyUpdatedRunning` se EXPORTA tal cual y el panel la
+reusa (segundo consumidor; el primero es el auto re-adjuntar), así que no hay segunda regla ni
+comparación de relojes en la vista. (c) EL AVISO CITA AL QUE CORRE: su `id`, su estado de `ingest` y
+el de `compile`, nunca los del job mostrado. (d) LO QUE `exactOptionalPropertyTypes` CAZÓ, reportado y
+no disimulado: el primer intento de gate de `12161c4` NO COMPILÓ, porque un prop opcional que elige un
+elemento entre varios heredaba el `undefined` del tipo compartido, así que `runningJob` declara su
+opción vacía escrita. (e) LOS CUATRO PINES Y SU ALCANCE HONESTO: el pin del reloj más nuevo muerde la
+FRESCURA del reloj — muere contra una mutación `>`, sobrevive a una mutación `!==`, así que solo no
+alcanza —, y el PAR del pin 2 — relojes idénticos con ids distintos → aviso; mismo id con cuatro años
+de diferencia → sin aviso — es el que muerde la identidad ENTERA, porque mata las dos direcciones de la
+comparación de relojes. (f) LA PRUEBA: los cuatro pines pasan de entrada contra el código correcto (un
+pin de regresión no tiene RED), así que se midieron por MUTACIÓN sobre una exportación del índice en
+`mktemp -d` — `id !== id` → `updatedAt !== updatedAt`: 4 rojos; → `updatedAt > updatedAt`: 6 rojos, los
+dos pines previos incluidos — con el archivo de producción restaurado intacto. (g) GATES observados
+sobre el índice propio: `12161c4` → tsc limpio, 27 archivos / 755 tests, build OK; `3b770e2` → tsc
+limpio, 27 archivos / 759 tests, build OK. (h) LO QUE ESTA UNIDAD NO ESCRIBIÓ, y por qué: el pedido de
+"tarjetas de dimensiones durante el compile" YA ESTABA SATISFECHO — `IngestJobView.tsx:283` gatea solo
+en `breakdown.length > 0`, y `ingest-dimensions.test.tsx:212` renderiza un payload con
+`compile.status: "running"` y sus tarjetas — así que no se escribió código para eso y no hay defecto
+que registrar. Lo abierto no es técnico: si el humano NO VE las tarjetas o las encuentra poco
+prominentes, es un pedido de diseño y necesita su propia unidad.
 
 NOTA DE SESIÓN — El canal del supervisor emitió varios mensajes EN BLANCO durante esta sesión; no se
 perdió trabajo: mientras eso pasaba HEAD quedó en `0420a80` y no se perdió ninguna unidad.
