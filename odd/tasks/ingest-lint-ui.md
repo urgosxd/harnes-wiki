@@ -1588,3 +1588,28 @@ L29 — PARTE (a) IMPLEMENTADA; PARTE (b) EXPLÍCITAMENTE NO HECHA, ESPERANDO EL
 
 Evidencia de esta entrada: `cd web && npx vitest run` sobre el índice de este commit → **27 archivos,
 765 tests pasando, 0 fallos**.
+
+CORRECCIÓN A L29 (a) — DOS SUPERFICIES, DOS AFIRMACIONES (base `d3920bb`). La derivación tal como
+aterrizó disparaba con CUALQUIER dimensión fallada, así que un job con `ingest.status: "running"` y
+una dimensión en `failed` leía `failed`: una palabra terminal describiendo un job vivo, el mismo
+defecto que el banner de job viejo existe para evitar. Se separan las dos superficies:
+
+1. El BADGE es el ESTADO del job. Mientras el ingest NO haya asentado (`queued` / `running`, leído
+   exactamente como ya lo lee `isIngestSettled`, que es como lo lee el lint: sin relojes y sin
+   campos nuevos) muestra el estado VIVO, sin excepción. Una vez asentado (`succeeded` / `failed` /
+   cualquier otro terminal), cualquier dimensión en `failed` deriva el badge a la palabra del wire,
+   `failed`.
+2. La LÍNEA `Dimensiones falladas: …` es el HECHO de la dimensión, y se dibuja SIEMPRE que exista una
+   dimensión fallada — **inclusive durante la corrida**. El fallo nunca se esconde: sólo deja de
+   apropiarse del badge. Una palabra terminal no describe jamás un job vivo, y la línea es
+   incondicional.
+
+Tests de la corrección, en `web/src/components/ingest-dimensions.test.tsx`: (i) `running` + `kg
+failed` → badge `running` Y línea `Dimensiones falladas: kg` presente; (ii) `queued` + falla → misma
+forma; (iii) `succeeded` + falla → badge `failed` + línea, igual que en `d3920bb`; (iv) todas
+`succeeded` → sin cambios en ningún estado del ingest; (v) `dimensions` ausente → sin cambios y sin
+línea. El par de cada caso es el punto: suprimir la línea durante la corrida satisface el badge y
+rompe la aserción de la línea. Dos mutaciones verificadas en rojo: (i) restaurar la derivación sin
+la compuerta de asentamiento → el caso `running` falla con `expected 'failed' to be 'running'`;
+(ii) dibujar la línea sólo cuando el job asentó → el caso `running` falla con `Unable to find an
+element by: [data-testid="job-failed-dimensions"]`.

@@ -558,3 +558,131 @@ describe("IngestJobView: the job's headline badge, derived from the dimensions (
     expect(jobBadgeVerdict(job())).toEqual({ status: "succeeded", failedDimensions: [] });
   });
 });
+
+/**
+ * L29, CORRECTION: TWO SURFACES, TWO CLAIMS.
+ *
+ * The derivation above fired on ANY failed dimension, which made a job with
+ * `ingest.status: "running"` and a failed dimension read `failed` - a terminal word on a live
+ * job, the very defect the stale-job banner was built to fix. The correction splits the two
+ * surfaces:
+ *
+ *   - the BADGE is the job's STATE: while the ingest has NOT settled (`queued`/`running`, read
+ *     exactly the way `isIngestSettled` reads it) it shows the LIVE status, no exception; once
+ *     settled, any failed dimension derives it to the wire's `failed`;
+ *   - the LINE `Dimensiones falladas: ...` is the dimension's FACT, and it is drawn WHENEVER a
+ *     failed dimension exists - including during the run. The failure is never hidden; it only
+ *     stops seizing the badge.
+ *
+ * Each pair below asserts BOTH surfaces, on purpose: an implementation that suppresses the line
+ * during the run would satisfy the badge half and must still go red on the line half.
+ */
+describe("IngestJobView: a live job keeps its live badge, and still names a failed dimension (L29 corr.)", () => {
+  /** The badge at the top of the `ingest` column - the job's headline verdict. */
+  function headline(): HTMLElement {
+    const badge = screen.getByTestId("dimension-ingest").querySelector(".badge");
+    expect(badge).not.toBeNull();
+    return badge as HTMLElement;
+  }
+
+  const FAILED_DIMENSIONS = rawDimensions([
+    { name: "wiki", status: "succeeded", summary: "wiki:created" },
+    { name: "kg", status: "failed", error: "provider refused the batch" },
+  ]);
+
+  it("shows the LIVE badge while running, and still draws the failed-dimensions line", () => {
+    // RED before the correction: `running` + `kg failed` drew the terminal word `failed`.
+    render(
+      <IngestJobView
+        job={job({
+          ingest: { status: "running", stage: "embedding", attempts: [] },
+          compile: { status: "running", stage: "compiling", progress: { done: 1, total: 4 } },
+          dimensions: FAILED_DIMENSIONS,
+        })}
+      />,
+    );
+
+    expect(headline().getAttribute("data-status")).toBe("running");
+    expect(headline().textContent).toBe("running");
+    // The failure is never hidden: the dimension's fact is stated during the run too.
+    expect(screen.getByTestId("job-failed-dimensions").textContent).toBe(
+      "Dimensiones falladas: kg",
+    );
+  });
+
+  it("shows the LIVE badge while queued, and still draws the failed-dimensions line", () => {
+    render(
+      <IngestJobView
+        job={job({
+          ingest: { status: "queued", attempts: [] },
+          compile: { status: "queued", progress: null },
+          dimensions: FAILED_DIMENSIONS,
+        })}
+      />,
+    );
+
+    expect(headline().getAttribute("data-status")).toBe("queued");
+    expect(headline().textContent).toBe("queued");
+    expect(screen.getByTestId("job-failed-dimensions").textContent).toBe(
+      "Dimensiones falladas: kg",
+    );
+  });
+
+  it("derives `failed` from a failed dimension once settled, with the same line", () => {
+    // Unchanged from d3920bb: a settled job with a failed dimension reads `failed`.
+    render(<IngestJobView job={job({ dimensions: FAILED_DIMENSIONS })} />);
+
+    expect(headline().getAttribute("data-status")).toBe("failed");
+    expect(headline().textContent).toBe("failed");
+    expect(screen.getByTestId("job-failed-dimensions").textContent).toBe(
+      "Dimensiones falladas: kg",
+    );
+  });
+
+  it("is unchanged when every dimension succeeded, in every ingest state", () => {
+    const healthy = rawDimensions([
+      { name: "wiki", status: "succeeded", summary: "wiki:created" },
+      { name: "kg", status: "succeeded", summary: "kg:12 chunks" },
+    ]);
+
+    for (const status of ["queued", "running", "succeeded", "failed"] as const) {
+      const { unmount } = render(
+        <IngestJobView
+          job={job({
+            ingest: { status, attempts: [] },
+            dimensions: healthy,
+          })}
+        />,
+      );
+
+      expect(headline().getAttribute("data-status")).toBe(status);
+      expect(screen.queryByTestId("job-failed-dimensions")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("derives nothing when `dimensions` is absent, in every ingest state", () => {
+    for (const status of ["queued", "running", "succeeded"] as const) {
+      const { unmount } = render(
+        <IngestJobView job={job({ ingest: { status, attempts: [] } })} />,
+      );
+
+      expect(headline().getAttribute("data-status")).toBe(status);
+      expect(screen.queryByTestId("job-failed-dimensions")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("keeps the failed dimension in the pure answer while the job is live", () => {
+    // The BADGE word and the LINE's names answer different questions, and the pure function
+    // reports both halves rather than dropping the failure while the job moves.
+    expect(
+      jobBadgeVerdict(
+        job({
+          ingest: { status: "running", stage: "embedding", attempts: [] },
+          dimensions: FAILED_DIMENSIONS,
+        }),
+      ),
+    ).toEqual({ status: "running", failedDimensions: ["kg"] });
+  });
+});

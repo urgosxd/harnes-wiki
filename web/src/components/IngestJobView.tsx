@@ -119,8 +119,9 @@ export interface IngestJobViewProps {
 export function IngestJobView({ job, runningJob }: IngestJobViewProps) {
   const blockedCompile = compileBlockedByIngestFailure(job);
   // The job's headline verdict, derived from the dimensions the producer reported (see
-  // `jobBadgeVerdict`): a job whose ingest succeeded is still not a clean success when one of its
-  // outputs came back `failed`.
+  // `jobBadgeVerdict`): a SETTLED job whose ingest succeeded is still not a clean success when one
+  // of its outputs came back `failed` - while the job is LIVE the badge keeps the live status and
+  // the failure is stated by the line below it instead.
   const badge = jobBadgeVerdict(job);
   // The breakdown cards only: the reader has already dropped everything it could not read, and
   // `breakdownOutcomes` drops the names a fixed section owns.
@@ -157,6 +158,11 @@ export function IngestJobView({ job, runningJob }: IngestJobViewProps) {
         about the job's verdict, not about a phase, and the ingest column would otherwise be the
         one place claiming an ingest failure it did not have. One line, one time, the names the
         wire published - never a second badge and never a claim about the graph.
+
+        AND IT IS UNCONDITIONAL: it is drawn whenever a failed dimension exists, including while the
+        run is still moving. The badge is the job's state and it has a live word to show; this line
+        is the dimension's fact and it has no other surface. Suppressing it during the run would be
+        hiding the failure to avoid a word collision.
       */}
       {badge.failedDimensions.length > 0 && (
         <p className="job__dimension-failure" data-testid="job-failed-dimensions">
@@ -180,9 +186,10 @@ export function IngestJobView({ job, runningJob }: IngestJobViewProps) {
             {ingestText("ingestTitle")}
             {/*
               THE BADGE IS THE JOB'S, not the ingest's alone: `badge.status` is `jobBadgeVerdict`'s
-              answer, which is the ingest's own status until a dimension reports `failed`. The
-              `settled` flag still describes the ingest state machine, which is the only thing it
-              ever claimed.
+              answer, which is the ingest's own status until the job SETTLES, and the wire's
+              `failed` only then, when a dimension reports `failed`. A live job never wears a
+              terminal word. The `settled` flag still describes the ingest state machine, which is
+              the only thing it ever claimed.
             */}
             <StatusBadge status={badge.status} settled={isIngestSettled(job.ingest)} />
           </SpacedParts>
@@ -382,6 +389,21 @@ export interface JobBadgeVerdict {
  * the badge keeps reading the ingest's own status. A payload with no failed dimension is likewise
  * left exactly as it was, including the case where the ingest itself failed - that failure still
  * dominates, and `failedDimensions` stays empty because it describes dimensions only.
+ *
+ * ## Two surfaces, two claims: a terminal word may never describe a LIVE job
+ *
+ * The derivation used to fire on ANY failed dimension, which made a job with
+ * `ingest.status: "running"` and one failed output read `failed` - a terminal word on a job that is
+ * still moving, the same defect the stale-job banner was built to fix. So the two facts are split:
+ *
+ *   - the BADGE is the job's STATE. While the ingest has NOT settled (`isIngestSettled`, the same
+ *     rule the lint already reads) it renders the LIVE status, no exception, whatever its
+ *     dimensions report; once settled, one failed dimension derives it to the wire's `failed`;
+ *   - the LINE is the dimension's FACT, and `failedDimensions` therefore names the failed
+ *     dimensions in EVERY state - including during the run. The failure is never hidden; it only
+ *     stops seizing the badge, which is not the surface that can report a dimension.
+ *
+ * No clock, no new field, no derived `settled` on the wire: the ingest's own status is the reading.
  */
 export function jobBadgeVerdict(
   job: Pick<IngestJob, "ingest"> & { readonly dimensions?: unknown },
@@ -389,6 +411,11 @@ export function jobBadgeVerdict(
   const failedDimensions = dimensionOutcomes(job)
     .filter((dimension) => dimension.status === "failed")
     .map((dimension) => dimension.name);
+
+  // A LIVE job keeps its live badge, and it still reports which dimensions failed (the line).
+  if (!isIngestSettled(job.ingest)) {
+    return { status: job.ingest.status, failedDimensions };
+  }
 
   if (failedDimensions.length === 0) {
     return { status: job.ingest.status, failedDimensions: [] };
