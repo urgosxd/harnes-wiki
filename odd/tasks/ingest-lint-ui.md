@@ -1666,3 +1666,39 @@ L31 — LIMITACIÓN CONOCIDA CON DEPENDENCIA ACEPTADA: `questions` SE ENSANCHA, 
    `lint-dimension-untiered-<name>`). Un token que nadie declaró no puede matar una lista. El productor
    acordó avisar a este lado ANTES de que un cambio así aterrice.
 5. NO HAY NADA QUE CONSTRUIR AHORA: ningún cambio de renderer, ningún grupo nuevo.
+
+L32 — PENDIENTE DE EVIDENCIA: DOS DEFECTOS CONFIRMADOS DE ESTE LADO, ENCONTRADOS POR SONDA DE
+COMPORTAMIENTO CONTRA LA FORMA ANUNCIADA DEL PRODUCTOR (base `016d93d`, solo documentación).
+
+Marcado PENDIENTE DE EVIDENCIA: la sonda se corrió fuera de esta escritura, y lo que falta para
+cerrar la entrada es la certificación del productor y el TIPO PUBLICADO de `lint.steps` y la posición
+exacta de `omittedQuestions`. Un lector probado contra una paráfrasis es el defecto P0.
+
+1. UNA LISTA `questions` CAPEADA SE DIBUJARÍA COMO COMPLETA. `omittedCount` aplica SOLO a `reported`
+   (`web/src/lib/ingest-texts.ts:851`; emitido en `web/src/components/IngestJobView.tsx:1635-1650`), y
+   el bloque de preguntas dibuja `questions: N` sin ninguna vía declarada de omisiones
+   (`IngestJobView.tsx:1600-1633`); el comentario de `:1491` afirma que `questions` nunca se pagina, y
+   `omittedQuestions` tiene 0 ocurrencias en el repo. Sonda: 3 questions + `omittedQuestions: 40` →
+   `questions: 3`, tres filas, y NADA en el documento menciona las 40. El productor está agregando un
+   cap MEDIUM a `questions`, así que esto se vuelve una mentira en el momento en que aterrice. DOS
+   CAPS, DOS NÚMEROS, DOS FRASES: el aviso de `reported` no se reusa jamás para `questions`.
+2. UN LINT DE KG NO EJECUTADO SE DIBUJA COMO LIMPIO, Y CON `measurement.complete` COMO UN CERO MEDIDO.
+   `readJobLint` (`web/src/lib/ingest.ts:869-920`) nunca lee `lint.steps` (0 ocurrencias de `steps` en
+   ese módulo), y la franja del job elige su frase por `findingCount`
+   (`IngestJobView.tsx:925`). Sonda con `steps.kg = {status:"no-ejecutado", reason:"compile-failed",
+   detail}` e `ingest.status: succeeded`: `byDimension` sin `kg` → la franja dice **`El lint se ejecutó
+   y no encontró nada que informar.`** (la caja de KG es honesta, la FRANJA miente); con
+   `kg.findingCount: 0` + `measurement:{status:"complete"}` → la caja de KG dice `Medición completa` y
+   `Se ejecutó y no encontró nada.` sobre un lint que nunca corrió. La verdad hoy depende de
+   `measurement`, nunca de `steps`.
+3. NADA IMPLEMENTADO: se espera la certificación del productor y el tipo PUBLICADO de `lint.steps` más
+   la posición exacta de `omittedQuestions`. El vocabulario de wire no se inventa de este lado.
+4. NOTA DE MÉTODO QUE VALE QUEDARSE: los dos defectos se encontraron con una sonda de comportamiento
+   sobre un payload hipotético construido desde la descripción del productor — la suite de 774 tests no
+   podía verlos porque ningún fixture cargaba esos miembros. Misma familia que los nueve fixtures que
+   fijaban una forma `measurement` que nunca existió: el test verifica lo que se le dijo, no lo que el
+   tipo permite ni lo que el productor emite.
+
+Cambio solo de documentación en `odd/tasks/ingest-lint-ui.md`, sin código y sin tests nuevos: no hay
+comportamiento que fijar, y la evidencia de la sonda es del productor/lead, no reproducida en esta
+escritura.
