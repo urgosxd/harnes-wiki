@@ -1363,3 +1363,20 @@ próxima sesión: lo redescubre por accidente o lo viola. Es la misma razón por
 cuando seguía afirmando el `≤` derogado. Evidencia del commit citado, medida sobre su propio índice:
 `tsc` limpio, 715/27, build OK; RED de los 7 casos fraccionarios y prueba por mutación de que el
 predicado entero es el que los mantiene en rojo.
+
+L24 — WIRE NUEVO ANUNCIADO, PENDIENTE DE EVIDENCIA (no es spec todavía). El owner reporta del
+compilador (`main` @ `39130f98`): `byDimension.kg.contradictions`, con findings semánticos evaluados en el
+job. Contrato tal como fue informado: `questions` con una por HIGH **sin cap**, cada una con id `kgf:` y
+token `res_`; `reported` con cap 200 y `omittedCount`; **ausente = UNKNOWN** (registro anterior al campo,
+**o nada evaluado**), nunca 0 y nunca "sin contradicciones"; **presente con listas vacías = juzgado y
+limpio**, y eso sí se afirma. Cuando haya imagen nueva: sección de contradicciones en el recuadro de KG
+con los tres estados, y el invariante NO cambia — `contradictions` va APARTE de `findingCount` y no
+participa en ninguna reconciliación existente; las `questions` se muestran TODAS, porque una pregunta que
+bloquea no se pagina.
+
+Por qué esto es una entrada de Log y no un `S#`: el texto de arriba es una descripción recibida, no la
+forma publicada. Un lector se prueba contra el tipo del productor, no contra la paráfrasis — la lección
+del P0 costó nueve tests verdes sobre una forma que nunca existió en el wire. Así que no se implementa, no
+se especifica como normativo y no se agrega a ninguna reconciliación hasta leer la forma real en una
+captura de Network de una ingesta nueva. No se escribe un `S#` desde una paráfrasis, ni siquiera cuando la
+paráfrasis viene del owner.
