@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { DIMENSION_FINDINGS_TESTID } from "./dimension-findings.tsx";
 import {
@@ -3239,6 +3239,72 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
     expect(blockOf("wiki")).toBeNull();
     // The wiki box is still drawn: the block's absence is not the box's absence.
     expect(screen.getByTestId("lint-dimension-box-wiki")).toBeDefined();
+  });
+
+  /**
+   * (e) THE PRODUCER'S NEW SHAPE: a MEDIUM contradiction judged real enough to publish, so the SAME
+   * finding arrives in `questions` AND in `reported`, and `token` - the handle an answer has to be
+   * attributable to - is published on HIGH questions only. This one is therefore listed with no
+   * handle: it stands on the page twice, and it is not resolvable.
+   *
+   * The fixture's own bytes carry no digit anywhere but the two counts, so "every number the block
+   * draws" is a measurable set instead of a guess about prose.
+   */
+  const MEDIUM_IN_BOTH_LISTS =
+    '{"status":"evaluated","questions":[{"rule":"contradicts-command","subject":"install",' +
+    '"message":"\\"run npm ci\\" contradicts \\"run npm install\\"","threat":"MEDIUM",' +
+    '"findingId":"kgf:install-ci"}],"reported":[{"rule":"contradicts-command",' +
+    '"subject":"install","message":"\\"run npm ci\\" contradicts \\"run npm install\\"",' +
+    '"threat":"MEDIUM"}],"omittedCount":0}';
+
+  it("counts the twice-published finding ONCE PER LIST: questions 1 and reported 1, and no total", () => {
+    renderKg(parse(MEDIUM_IN_BOTH_LISTS));
+
+    const text = blockText();
+    // Each list declares its own length, and neither heading was rewritten into a sum.
+    expect(text).toContain(ingestText("lintContradictionsQuestionsHeading")(1));
+    expect(text).toContain(ingestText("lintContradictionsReportedHeading")(1));
+    // Two rows: the same finding MAY stand on the screen twice, because two origins published it.
+    expect(screen.getAllByTestId("lint-dimension-contradictions-kg-question")).toHaveLength(1);
+    expect(screen.getAllByTestId("lint-dimension-contradictions-kg-reported")).toHaveLength(1);
+    /*
+      WHAT IS FORBIDDEN IS THE TOTAL, not the duplicate row. `2` here would be the one number this
+      block must never draw: it counts a single finding twice and reports the sum as a measurement.
+      The fixture carries no digit of its own, so every number found IS a number the block drew.
+    */
+    expect(text.match(/\d+/g) ?? []).toEqual(["1", "1"]);
+  });
+
+  it("draws the token only when the wire carries one, and never an `undefined` or a `NaN`", () => {
+    renderKg(parse(MEDIUM_IN_BOTH_LISTS));
+
+    // A MEDIUM question has no handle, so no token node exists - not an empty one, and no word for
+    // the missing field. `undefined`/`NaN` on this block would be a broken read presented as data.
+    const question = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect(question.querySelector(".dimension__contradictions-token")).toBeNull();
+    expect(blockText()).not.toMatch(/undefined/);
+    expect(blockText()).not.toMatch(/NaN/);
+
+    // The other side of the same rule: a question the wire DID hand a token renders it.
+    cleanup();
+    renderKg(parse(ONE_OF_EACH));
+    const withToken = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect(withToken.querySelector(".dimension__contradictions-token")?.textContent).toBe("res_9f2");
+  });
+
+  it("offers NO resolve action on a question that carries no handle", () => {
+    renderKg(parse(MEDIUM_IN_BOTH_LISTS));
+
+    const block = blockOf();
+    expect(block).not.toBeNull();
+    /*
+      A resolve action, if one is ever added, MUST be gated on `token` presence and NEVER on threat:
+      a MEDIUM question arrives with no handle, so a threat-based gate would draw a control that
+      resolves nothing. Until that gate exists there is no control here at all - the block is text.
+    */
+    expect(
+      (block as HTMLElement).querySelectorAll("button, a, input, select, textarea, form"),
+    ).toHaveLength(0);
   });
 });
 
