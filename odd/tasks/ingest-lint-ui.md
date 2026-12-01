@@ -1640,3 +1640,29 @@ ese mismo índice → **OK**. Y sobre `fe5b5ef`: `tsc --noEmit` → sin salida, 
 archivos, 771 tests pasando**, `vite build` → **OK**. Cambio solo de documentación en
 `odd/tasks/ingest-lint-ui.md`, sin código y sin tests nuevos: la excepción de test-first es que no hay
 comportamiento que fijar, y lo verificado es la medición del historial, no una promesa.
+
+L31 — LIMITACIÓN CONOCIDA CON DEPENDENCIA ACEPTADA: `questions` SE ENSANCHA, `Threat` NO (base
+`6c3dc43`, solo documentación, sin código).
+
+1. EL PRODUCTOR ENSANCHA EL MIEMBRO SEMÁNTICO, NO EL VOCABULARIO. `questions` pasa de "una entrada por
+   cada HIGH" a "una entrada por cada hallazgo semántico adjudicable, en cualquier tier". La unión
+   `Threat` NO se abre: sigue siendo `HIGH | MEDIUM | LOW`, cerrada (`web/src/lib/ingest.ts:337`). Lo
+   que se ensancha es QUÉ HALLAGOS ENTRAN en `questions`, no qué tokens existen.
+2. VERIFICADO DE ESTE LADO POR SONDA DE COMPORTAMIENTO, NO POR LECTURA: NO existe ninguna compuerta
+   `threat === "HIGH"` en el camino de `questions`. El lector valida `threat` contra `THREAT_ORDER` sin
+   estrechar (`ingest.ts:350`, `:1274-1289`, `:1288-1307`), y la vista dibuja `questions` con
+   `questions.length > 0` y `.map`, sin condición de `threat` y sin filtro
+   (`IngestJobView.tsx:1600-1625`). Una entrada `MEDIUM` se renderiza igual que una `HIGH`, con el
+   mismo `data-testid`. El cambio es, entonces, COMPATIBLE EN PANTALLA: el mismo componente, más
+   entradas.
+3. LA LIMITACIÓN CONOCIDA, y su dependencia aceptada: un `threat` FUERA de la unión cerrada hace que el
+   lector devuelva `unreadable` y DESAPARECE la entrada de dimensión COMPLETA (`ingest.ts:1134`) —
+   counts, caja y `questions`, no solo la fila ofensora. Eso es aceptable SOLO mientras la unión siga
+   cerrada, y el productor está fijando ese cierre de su lado (todo `threat` emitido debe pertenecer a
+   la unión), así que el rojo salta en su suite antes de llegar a este panel.
+4. LO QUE REABRE ESTO: si la unión se abre alguna vez, `questions` necesita el mismo tratamiento que la
+   lista de findings ya tiene para `sin tier` — un grupo DECLARADO que cargue el token desconocido,
+   nunca `unreadable` para la entrada entera (`IngestJobView.tsx:1394-1401`,
+   `lint-dimension-untiered-<name>`). Un token que nadie declaró no puede matar una lista. El productor
+   acordó avisar a este lado ANTES de que un cambio así aterrice.
+5. NO HAY NADA QUE CONSTRUIR AHORA: ningún cambio de renderer, ningún grupo nuevo.
