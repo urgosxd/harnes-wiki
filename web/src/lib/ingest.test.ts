@@ -12,6 +12,7 @@ import {
   dimensionRows,
   jobLintPresence,
   lintReconciliation,
+  readDimensionContradictions,
   readDimensionLint,
   readJobLint,
   readLintRuns,
@@ -1852,4 +1853,286 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
     expect(lintReconciliation({ lint: castLint({ verdict: "nope" }) })).toEqual({ kind: "ok" });
     expect(lintReconciliation({})).toEqual({ kind: "ok" });
   });
+});
+
+// ---------------------------------------------------------------------------
+// The contradictions member of a dimension entry, and why STATUS decides
+// ---------------------------------------------------------------------------
+
+/**
+ * WHAT THESE ASSERTIONS ARE FOR
+ *
+ * `byDimension[k].contradictions` ships FOUR states that a naive reader collapses into two, and the
+ * collapse is a lie in the one direction that matters: an arm with no `status` carries the SAME
+ * EMPTY LISTS as an arm that judged and found nothing, so a reader that branches on emptiness
+ * reports "verified clear" for a record that was never judged. These are the producer's REAL bytes,
+ * kept as JSON text so the escaped quotes in a message stay exactly as they travel.
+ */
+describe("readDimensionContradictions: the STATUS decides, never the emptiness", () => {
+  /** (a) A judged run that found nothing. `status` is the ONLY thing that makes this a clear answer. */
+  const EVALUATED_CLEAR =
+    '{"status":"evaluated","questions":[],"reported":[],"omittedCount":0}';
+
+  /**
+   * (b) One question and one reported finding for the same contradiction. The message quotes BOTH
+   * assertions verbatim, escaped in the wire bytes, and the reader never parses it.
+   */
+  const ONE_OF_EACH =
+    '{"status":"evaluated","questions":[{"rule":"contradicts-command","subject":"install",' +
+    '"message":"\\"run npm ci\\" contradicts \\"run npm install\\"","threat":"HIGH",' +
+    '"findingId":"c-1","token":"tok-9"}],"reported":[{"rule":"contradicts-command",' +
+    '"subject":"install","message":"\\"run npm ci\\" contradicts \\"run npm install\\"",' +
+    '"threat":"MEDIUM"}],"omittedCount":0}';
+
+  /** (c) Nothing was judged, and the cause is a class of its own. The lists are empty and mean nothing. */
+  const FAILED_CREDENTIALS =
+    '{"status":"failed","reason":"credentials: the provider refused the credential",' +
+    '"questions":[],"reported":[],"omittedCount":0}';
+
+  /**
+   * (d) The DURABILITY ARM: a record written before `status` existed. Byte-identical to (a) apart
+   * from the missing key - which is exactly why the status decides and emptiness cannot.
+   */
+  const DURABLE_NO_STATUS = '{"questions":[],"reported":[],"omittedCount":0}';
+
+  const parse = (text: string): unknown => JSON.parse(text) as unknown;
+
+  it("(a) reads the published clear arm as EVALUATED, an answer that was made", () => {
+    expect(readDimensionContradictions(parse(EVALUATED_CLEAR))).toEqual({
+      kind: "evaluated",
+      questions: [],
+      reported: [],
+      omittedCount: 0,
+    });
+  });
+
+  it("(b) reads the one-of-each example through, keeping the message verbatim and the question's identity", () => {
+    const reading = readDimensionContradictions(parse(ONE_OF_EACH));
+    expect(reading.kind).toBe("evaluated");
+    const questions = reading.kind === "evaluated" ? reading.questions : [];
+    const reported = reading.kind === "evaluated" ? reading.reported : [];
+
+    // The message is a wire value: both assertions, quotes and all, and nothing reformatted here.
+    expect(questions.map((entry) => entry.message)).toEqual([
+      '"run npm ci" contradicts "run npm install"',
+    ]);
+    // A question carries the finding it belongs to, plus the answer token while it is unanswered.
+    expect(questions.map((entry) => [entry.findingId, entry.token, entry.threat])).toEqual([
+      ["c-1", "tok-9", "HIGH"],
+    ]);
+    // A reported finding is the same shape WITHOUT those two fields, and it is not a question.
+    expect(reported.map((entry) => [entry.subject, entry.threat])).toEqual([["install", "MEDIUM"]]);
+    expect(reported !== undefined && "findingId" in (reported[0] ?? {})).toBe(false);
+  });
+
+  it("(c) reads the failed arm with its reason verbatim, because nothing was judged", () => {
+    expect(readDimensionContradictions(parse(FAILED_CREDENTIALS))).toEqual({
+      kind: "failed",
+      reason: "credentials: the provider refused the credential",
+      questions: [],
+      reported: [],
+      omittedCount: 0,
+    });
+  });
+
+  it("(d) reads the durability arm as UNKNOWN, and NOT as a verified clear, while still carrying its lists", () => {
+    // The mutation that matters: delete the status branch and this reads `evaluated`/clear, turning
+    // the empty lists of an unjudged record into a clean bill of health. The LISTS are the payload's
+    // and are carried; the VERDICT is what degrades.
+    const reading = readDimensionContradictions(parse(DURABLE_NO_STATUS));
+    expect(reading).toEqual({
+      kind: "unevaluated",
+      questions: [],
+      reported: [],
+      omittedCount: 0,
+    });
+    expect(reading.kind).not.toBe("evaluated");
+  });
+
+  it("(d) carries a NON-EMPTY published list under UNKNOWN: the data is shown, the verdict is not claimed", () => {
+    // The wire puts the same three keys on every arm, so an old record can carry real findings. Hiding
+    // them would be a second silence on top of the unknown verdict; declaring them verified would be a
+    // clearance nobody made.
+    const reading = readDimensionContradictions({
+      questions: [],
+      reported: [
+        { rule: "kg.semantic-contradiction", subject: "install", message: '"a" contradicts "b"', threat: "MEDIUM" },
+      ],
+      omittedCount: 7,
+    });
+    expect(reading.kind).toBe("unevaluated");
+    const reported = reading.kind === "unevaluated" ? reading.reported : [];
+    expect(reported.map((entry) => [entry.subject, entry.threat, entry.message])).toEqual([
+      ["install", "MEDIUM", '"a" contradicts "b"'],
+    ]);
+    expect(reading.kind === "unevaluated" ? reading.omittedCount : -1).toBe(7);
+  });
+
+  it("(a) and (d) are told apart by `status` alone, since their lists are identical", () => {
+    const evaluated = parse(EVALUATED_CLEAR) as Record<string, unknown>;
+    const durable = parse(DURABLE_NO_STATUS) as Record<string, unknown>;
+    expect(durable.questions).toEqual(evaluated.questions);
+    expect(durable.reported).toEqual(evaluated.reported);
+    expect(durable.omittedCount).toEqual(evaluated.omittedCount);
+
+    const madeAnswer = readDimensionContradictions(evaluated);
+    const noAnswer = readDimensionContradictions(durable);
+    expect(madeAnswer.kind).toBe("evaluated");
+    expect(noAnswer.kind).toBe("unevaluated");
+    // Same lists on both arms: the difference is the verdict and NOTHING else.
+    expect(noAnswer).not.toEqual(madeAnswer);
+    const madeLists =
+      madeAnswer.kind === "evaluated"
+        ? [madeAnswer.questions, madeAnswer.reported, madeAnswer.omittedCount]
+        : "not evaluated";
+    const unknownLists =
+      noAnswer.kind === "unevaluated"
+        ? [noAnswer.questions, noAnswer.reported, noAnswer.omittedCount]
+        : "not unevaluated";
+    expect(unknownLists).toEqual(madeLists);
+  });
+
+  it("reads an ABSENT member as absent with no error, because the member itself is optional", () => {
+    expect(readDimensionContradictions(undefined)).toEqual({ kind: "absent" });
+  });
+
+  it("keeps `reported` at what shipped and `omittedCount` as what was DECLARED", () => {
+    // The cap counts `reported` only: two entries shipped, forty declared left out, one question
+    // that was never capped and never dropped.
+    const reading = readDimensionContradictions({
+      status: "evaluated",
+      questions: [
+        {
+          rule: "contradicts-command",
+          subject: "install",
+          message: '"a" contradicts "b"',
+          threat: "HIGH",
+          findingId: "c-1",
+        },
+      ],
+      reported: [
+        { rule: "contradicts-command", subject: "install", message: '"a" contradicts "b"', threat: "MEDIUM" },
+        { rule: "contradicts-command", subject: "uninstall", message: '"c" contradicts "d"', threat: "LOW" },
+      ],
+      omittedCount: 40,
+    });
+    expect(reading.kind).toBe("evaluated");
+    const reported = reading.kind === "evaluated" ? reading.reported : [];
+    const questions = reading.kind === "evaluated" ? reading.questions : [];
+    expect(reported.length).toBe(2);
+    expect(questions.length).toBe(1);
+    expect(reading.kind === "evaluated" ? reading.omittedCount : -1).toBe(40);
+  });
+
+  it("carries the reading on the dimension entry, so a renderer can tell the four states apart", () => {
+    const entry = { findingCount: 0, findingsByThreat: {}, blocked: false };
+    const reading = readDimensionLint({
+      verdict: "proceed",
+      findingsByThreat: {},
+      findingCount: 0,
+      blocked: false,
+      byDimension: {
+        wiki: { ...entry, contradictions: parse(EVALUATED_CLEAR) },
+        kg: { ...entry, contradictions: parse(DURABLE_NO_STATUS) },
+      },
+    });
+    const dimensions = reading.kind === "measured" ? reading.dimensions : [];
+    expect(dimensions.map((dimension) => dimension.contradictions?.kind)).toEqual([
+      "evaluated",
+      "unevaluated",
+    ]);
+
+    // Member ABSENT is the fourth state, and it is not written as `undefined`: the key is gone.
+    const bare = readDimensionLint({
+      verdict: "proceed",
+      findingsByThreat: {},
+      findingCount: 0,
+      blocked: false,
+      byDimension: { wiki: entry, kg: entry },
+    });
+    const wiki = bare.kind === "measured" ? bare.dimensions[0] : undefined;
+    expect(wiki !== undefined && "contradictions" in wiki).toBe(false);
+  });
+
+  it("leaves the reconciliation at `ok` when the counts close BESIDE the contradictions", () => {
+    // Contradictions travel beside the counts by design: they are not findings, so they add no
+    // addend and remove none.
+    // The dimension entries carry `untieredCount`, a real wire field `DimensionLintState` does not
+    // declare here, so the literal goes through the same cast every untyped payload uses.
+    const lint = castLint({
+      verdict: "review",
+      findingsByThreat: { HIGH: 2, MEDIUM: 1 },
+      findingCount: 3,
+      untieredCount: 0,
+      blocked: true,
+      byDimension: {
+        wiki: {
+          findingCount: 2,
+          findingsByThreat: { HIGH: 2 },
+          blocked: true,
+          untieredCount: 0,
+          contradictions: parse(ONE_OF_EACH),
+        },
+        kg: {
+          findingCount: 1,
+          findingsByThreat: { MEDIUM: 1 },
+          blocked: true,
+          untieredCount: 0,
+          contradictions: parse(FAILED_CREDENTIALS),
+        },
+      },
+    });
+    expect(lintReconciliation({ lint })).toEqual({ kind: "ok" });
+  });
+
+  const UNREADABLE: Array<[string, unknown]> = [
+    [
+      "a `reason` beside `evaluated`, because an evaluated run has nothing to explain",
+      { status: "evaluated", reason: "timeout", questions: [], reported: [], omittedCount: 0 },
+    ],
+    [
+      "a `failed` arm with no `reason`, because the cause is the whole record",
+      { status: "failed", questions: [], reported: [], omittedCount: 0 },
+    ],
+    [
+      "a `reason` beside NO status, which is a contradiction of the same kind",
+      { reason: "timeout", questions: [], reported: [], omittedCount: 0 },
+    ],
+    ["a negative `omittedCount`", { status: "evaluated", questions: [], reported: [], omittedCount: -1 }],
+    [
+      "a question with no `findingId`",
+      {
+        status: "evaluated",
+        questions: [
+          { rule: "r", subject: "s", message: "m", threat: "HIGH" },
+        ],
+        reported: [],
+        omittedCount: 0,
+      },
+    ],
+    [
+      "a finding whose `subject` is not a string",
+      {
+        status: "evaluated",
+        questions: [],
+        reported: [{ rule: "r", subject: 42, message: "m", threat: "HIGH" }],
+        omittedCount: 0,
+      },
+    ],
+    [
+      "a `threat` this build does not name",
+      {
+        status: "evaluated",
+        questions: [],
+        reported: [{ rule: "r", subject: "s", message: "m", threat: "CRITICAL" }],
+        omittedCount: 0,
+      },
+    ],
+  ];
+
+  for (const [label, raw] of UNREADABLE) {
+    it(`reads ${label} as unreadable, with the raw value attached`, () => {
+      expect(readDimensionContradictions(raw)).toEqual({ kind: "unreadable", raw });
+    });
+  }
 });

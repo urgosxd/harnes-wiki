@@ -478,6 +478,94 @@ export type DimensionMeasurement =
     };
 
 /**
+ * One contradiction the producer's lint found, exactly as it reports it.
+ *
+ * `message` QUOTES BOTH ASSERTIONS verbatim - it is the producer's own sentence, shipped to the
+ * screen as bytes. This build never parses it, never re-quotes it and never reconstructs one: a
+ * parser over prose would answer a claim the producer did not make, and the two assertions are
+ * already in the payload as prose nobody here can split reliably.
+ *
+ * `threat` is a `Threat`, so `LOW` is legal on the wire even though this engine answers `HIGH` or
+ * `MEDIUM` today. Narrowing it here would make a legal future payload unreadable over vocabulary.
+ */
+export interface JobContradictionFinding {
+  /** The rule that fired, an identifier. Never translated. */
+  readonly rule: string;
+  /** What the contradiction is about, as the producer names it. */
+  readonly subject: string;
+  /** The producer's sentence, quoting both assertions verbatim. Never parsed, never rewritten. */
+  readonly message: string;
+  readonly threat: Threat;
+}
+
+/**
+ * A contradiction the lint could not settle and a human has to.
+ *
+ * A finding PLUS the identity of the question: `findingId` is REQUIRED, because an answer has to be
+ * attributable to one finding, and `token` is OPTIONAL because it is ABSENT once a human answered -
+ * and the question is still listed, so its absence is a state and not a deletion.
+ */
+export interface JobContradictionQuestion extends JobContradictionFinding {
+  readonly findingId: string;
+  /** The answer token, while the question is unanswered. Absent after an answer, never invented. */
+  readonly token?: string;
+}
+
+/**
+ * What a dimension's `contradictions` member read as: FOUR states, and only `status` tells them apart.
+ *
+ * The states are not decoration - two of them carry BYTE-IDENTICAL empty lists and mean opposite
+ * things:
+ *
+ *  - `absent`: the member is not there at all. The payload says nothing, which is UNKNOWN;
+ *  - `unevaluated`: the member is there WITHOUT a `status`. This is the durability arm, a record
+ *    written before the field existed. It CARRIES the published lists - they are data the payload
+ *    really shipped - and it renders them under an UNKNOWN strip: its empty lists are byte-identical
+ *    to `evaluated`'s, so its VERDICT stays UNKNOWN and is never "verified clear";
+ *  - `evaluated`: the lint ran and judged. Empty lists here ARE the verified clear answer, and that
+ *    is the only place they may be read that way;
+ *  - `failed`: nothing was judged. `reason` names the cause class (`credentials`, `timeout`) and is
+ *    REQUIRED on this arm, because the cause is the entire content of the record.
+ *
+ * THE WIRE WINS OVER PRUDENCE: what was READ is shown with its honest label, and only what could
+ * not be read at all falls out. So the durability arm degrades the ASSERTION (unknown), never the
+ * DATA (the lists). The three arms differ by their verdict and by nothing else - the producer puts
+ * the same three keys on every one of them.
+ *
+ * `unreadable` is not a fifth state of the run: it is this build failing to read the answer, which
+ * is why it keeps the raw value instead of choosing one of the four.
+ *
+ * `omittedCount` counts the `reported` page ONLY. `questions` is never capped, so a non-empty
+ * `questions` list beside `omittedCount: 0` is coherent - no question was ever dropped.
+ *
+ * NO ARM IS A MEASUREMENT: a contradiction is a question about two assertions, not a finding with a
+ * tier, so none of these lists enters `findingCount` or any reconciliation leg. The durability arm
+ * in particular is AGE, not measurement.
+ */
+export type DimensionContradictionsReading =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly raw: unknown }
+  | {
+      readonly kind: "unevaluated";
+      readonly questions: readonly JobContradictionQuestion[];
+      readonly reported: readonly JobContradictionFinding[];
+      readonly omittedCount: number;
+    }
+  | {
+      readonly kind: "evaluated";
+      readonly questions: readonly JobContradictionQuestion[];
+      readonly reported: readonly JobContradictionFinding[];
+      readonly omittedCount: number;
+    }
+  | {
+      readonly kind: "failed";
+      readonly reason: string;
+      readonly questions: readonly JobContradictionQuestion[];
+      readonly reported: readonly JobContradictionFinding[];
+      readonly omittedCount: number;
+    };
+
+/**
  * One dimension's contribution to the job's lint, as `lint.byDimension[name]` reports it.
  *
  * `blocked` is carried because the wire carries it, and it decides NOTHING: whether a dimension's
@@ -513,6 +601,16 @@ export interface DimensionLintState {
    * family of lies (absent / empty / zero / floor) this surface keeps apart.
    */
   readonly measurement?: DimensionMeasurementRecord;
+  /**
+   * What this dimension's lint found contradictory, when the producer evaluated for it.
+   *
+   * OPTIONAL because the producer made it optional, and the absence is a state: see
+   * `DimensionContradictionsReading`. It travels BESIDE `findingCount` and the buckets, never inside
+   * them: a contradiction is a question about two assertions, not a finding with a tier, so it adds
+   * no addend to any count and no reconciliation reads it. Read it through
+   * `readDimensionContradictions`, never directly.
+   */
+  readonly contradictions?: DimensionContradictionsReading;
 }
 
 /**
@@ -871,6 +969,14 @@ export interface DimensionLintEntry {
    * which is what every job produced before the field existed looks like. Never defaulted here.
    */
   readonly measurement?: DimensionMeasurement;
+  /**
+   * What this dimension's lint found contradictory, in the producer's own four states.
+   *
+   * `undefined` is the ABSENT member - this build cannot say whether anything was judged - and it
+   * is never flattened into an empty answer. The other states, and the reason `status` and not
+   * emptiness decides them, are `DimensionContradictionsReading`'s.
+   */
+  readonly contradictions?: DimensionContradictionsReading;
 }
 
 /**
@@ -1018,6 +1124,16 @@ function readDimensionLintEntry(
   if (measured.kind === "unreadable") return undefined;
   const measurement = measured.kind === "read" ? measured.measurement : undefined;
 
+  /*
+    CONTRADICTIONS ARE READ HERE, beside the measurement and for the same reason: BOTH state paths
+    carry them and neither can forget one. A payload whose member cannot be read makes the ENTRY
+    unreadable rather than being dropped - a dropped member would be a judged run redrawn as one
+    nobody described.
+  */
+  const contradictions = readDimensionContradictions(record.contradictions);
+  if (contradictions.kind === "unreadable") return undefined;
+  const carriedContradictions = contradictions.kind === "absent" ? undefined : contradictions;
+
   // A reason decides the state WHATEVER the counts say: a dimension that did not run cannot have
   // measured findings, so counts beside a reason are the contradiction, and the reason explains it.
   if (skippedReason !== undefined) {
@@ -1026,6 +1142,7 @@ function readDimensionLintEntry(
       box: { kind: "not-run", reason: skippedReason.trim() },
       blocked,
       ...(measurement === undefined ? {} : { measurement }),
+      ...(carriedContradictions === undefined ? {} : { contradictions: carriedContradictions }),
     };
   }
 
@@ -1041,7 +1158,149 @@ function readDimensionLintEntry(
           },
     blocked,
     ...(measurement === undefined ? {} : { measurement }),
+    ...(carriedContradictions === undefined ? {} : { contradictions: carriedContradictions }),
   };
+}
+
+/**
+ * Read ONE dimension's `contradictions` member from a payload the compiler has NOT checked.
+ *
+ * THE `status` DECIDES AND EMPTINESS NEVER DOES. The durability arm (a record written before
+ * `status` existed) carries the SAME EMPTY LISTS as a judged run that found nothing, so a reader
+ * that tested `reported.length` would report "verified clear" for a run nobody judged - the exact
+ * false clearance this surface exists to prevent. So the checks are positive and the arms are
+ * named:
+ *
+ *  - ABSENT member                -> `absent`, and that is NOT an error: the member is optional;
+ *  - `status: "evaluated"`        -> the answer was made. `reason` here is a CONTRADICTION;
+ *  - `status: "failed"`           -> nothing was judged, and `reason` is REQUIRED on this arm;
+ *  - NO `status` at all           -> the durability arm: `unevaluated`, which reads UNKNOWN while
+ *                                   still carrying the lists the payload published;
+ *  - any other `status`           -> unreadable, because choosing an arm would invent the policy;
+ *  - a `reason` with no `status`  -> unreadable, the same contradiction as a reason beside a pass.
+ *
+ * In every arm `questions` and `reported` must be ARRAYS whose entries validate positively - a
+ * non-blank `rule`, `subject` and `message`, a `threat` this build names, and, for a question, a
+ * non-blank `findingId` plus a non-blank `token` WHEN PRESENT - and `omittedCount` must pass
+ * `isMeasuredCount`. `message` is never parsed: it is prose quoting two assertions verbatim.
+ *
+ * Anything that fails one of those is `unreadable` WITH THE RAW VALUE ATTACHED, never coerced into
+ * `unevaluated` and never into an empty answer.
+ */
+export function readDimensionContradictions(value: unknown): DimensionContradictionsReading {
+  // The producer saying nothing, which is not garbage: this is the optional-member absence.
+  if (value === undefined) return { kind: "absent" };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { kind: "unreadable", raw: value };
+  }
+
+  const record = value as Record<string, unknown>;
+  const { status, reason, questions, reported, omittedCount } = record;
+
+  if (status !== undefined && status !== "evaluated" && status !== "failed") {
+    return { kind: "unreadable", raw: value };
+  }
+  /*
+    A `reason` EXPLAINS A FAILURE and nothing else. Beside `evaluated` it contradicts a made answer,
+    and beside no `status` it contradicts a record that predates the field - so both are declared
+    unreadable instead of being interpreted into one arm.
+  */
+  if (status !== "failed" && reason !== undefined) {
+    return { kind: "unreadable", raw: value };
+  }
+  if (!Array.isArray(questions) || !Array.isArray(reported)) {
+    return { kind: "unreadable", raw: value };
+  }
+  /*
+    `omittedCount` counts the `reported` page only, and `questions` is uncapped - so this number is
+    validated as a count and never compared to the questions' length.
+  */
+  if (!isMeasuredCount(omittedCount)) return { kind: "unreadable", raw: value };
+
+  const readReported: JobContradictionFinding[] = [];
+  for (const entry of reported) {
+    const finding = readContradictionFinding(entry);
+    if (finding === undefined) return { kind: "unreadable", raw: value };
+    readReported.push(finding);
+  }
+
+  const readQuestions: JobContradictionQuestion[] = [];
+  for (const entry of questions) {
+    const question = readContradictionQuestion(entry);
+    if (question === undefined) return { kind: "unreadable", raw: value };
+    readQuestions.push(question);
+  }
+
+  if (status === "failed") {
+    // The cause is the whole content of this arm: a blank one explains nothing.
+    if (typeof reason !== "string" || reason.trim() === "") {
+      return { kind: "unreadable", raw: value };
+    }
+    return {
+      kind: "failed",
+      reason: reason.trim(),
+      questions: readQuestions,
+      reported: readReported,
+      omittedCount,
+    };
+  }
+
+  if (status === "evaluated") {
+    return {
+      kind: "evaluated",
+      questions: readQuestions,
+      reported: readReported,
+      omittedCount,
+    };
+  }
+
+  /*
+    THE DURABILITY ARM CARRIES THE LISTS AND WITHHOLDS ONLY THE VERDICT. The producer puts the same
+    three keys on every arm, so the data is real and is shown under an UNKNOWN strip; what changes is
+    that an EMPTY list here may not be read as "verified clear", because this record predates the
+    field that would have said so. Degrade the assertion, never the data.
+  */
+  return {
+    kind: "unevaluated",
+    questions: readQuestions,
+    reported: readReported,
+    omittedCount,
+  };
+}
+
+/** One finding, or `undefined` for an entry this build cannot read. */
+function readContradictionFinding(value: unknown): JobContradictionFinding | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const { rule, subject, message, threat } = record;
+
+  if (typeof rule !== "string" || rule.trim() === "") return undefined;
+  if (typeof subject !== "string" || subject.trim() === "") return undefined;
+  // Prose, kept verbatim: validated for being text, never for meaning and never parsed.
+  if (typeof message !== "string" || message.trim() === "") return undefined;
+  // The wire's TYPE allows all three tiers, even though this engine answers HIGH or MEDIUM today.
+  if (typeof threat !== "string" || !THREAT_ORDER.includes(threat as Threat)) return undefined;
+
+  return { rule, subject, message, threat: threat as Threat };
+}
+
+/** One question: a finding PLUS the identity an answer has to be attributable to. */
+function readContradictionQuestion(value: unknown): JobContradictionQuestion | undefined {
+  const finding = readContradictionFinding(value);
+  if (finding === undefined) return undefined;
+
+  const record = value as Record<string, unknown>;
+  const { findingId, token } = record;
+
+  if (typeof findingId !== "string" || findingId.trim() === "") return undefined;
+  /*
+    `token` is ABSENT once a human answered, and the question is still listed - so absence is a
+    state, not a deletion. A present one must say something, and the key is simply not written when
+    the payload did not carry it.
+  */
+  if (token !== undefined && (typeof token !== "string" || token.trim() === "")) return undefined;
+
+  return { ...finding, findingId, ...(typeof token === "string" ? { token } : {}) };
 }
 
 /** What one entry's `measurement` reads as. THREE answers, and the third is the absence. */
