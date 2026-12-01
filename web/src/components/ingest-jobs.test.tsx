@@ -608,6 +608,121 @@ describe("IngestJobView: the panel may be showing a job that is not the one runn
     expect(screen.getByTestId("dimension-ingest")).toBeDefined();
     expect(screen.getByTestId("dimension-compile")).toBeDefined();
   });
+
+  /*
+    IDENTITY DECIDES, NEVER CLOCKS.
+
+    Three pins for one rule: whether the detail belongs to another job is answered by the id alone.
+    A clock may be fresher, identical or four years stale and it may not move that answer - which is
+    why the middle pin is a PAIR. `updatedAt` is written by whoever last touched the row, so it can
+    be newer on the job the user is NOT looking at (a retry bumping an old row), and an earlier job
+    can share the same second. Reading either direction as identity is the defect these pins hold
+    shut: equality of clocks must not read as identity, and difference of clocks must not read as
+    staleness.
+  */
+  it("warns when the job on screen carries the LATER clock and the ids differ", () => {
+    // The displayed row was touched after the running one. That freshness is not identity: the two
+    // ids still differ, so the reader is looking at another job and must be told.
+    render(
+      <IngestJobView
+        job={job({
+          id: "ing_previous",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          ingest: { status: "succeeded", attempts: [] },
+          compile: { status: "succeeded", stage: "finalize", progress: null },
+        })}
+        runningJob={job({
+          id: "ing_running",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          ingest: { status: "running", attempts: [] },
+          compile: { status: "queued", progress: null },
+        })}
+      />,
+    );
+
+    expect(banner()).not.toBeNull();
+  });
+
+  it("warns on two identical clocks when the ids differ, because a clock is not an id", () => {
+    render(
+      <IngestJobView
+        job={job({
+          id: "ing_previous",
+          updatedAt: "2026-01-01T00:00:12.480Z",
+          ingest: { status: "succeeded", attempts: [] },
+          compile: { status: "succeeded", stage: "finalize", progress: null },
+        })}
+        runningJob={job({
+          id: "ing_running",
+          updatedAt: "2026-01-01T00:00:12.480Z",
+          ingest: { status: "running", attempts: [] },
+          compile: { status: "queued", progress: null },
+        })}
+      />,
+    );
+
+    // Same instant, different job: the equality of the two clocks says nothing about identity.
+    expect(banner()).not.toBeNull();
+    expect(banner()?.textContent).toBe(
+      ingestText("staleJobBanner")("ing_running", "running", "queued"),
+    );
+  });
+
+  it("says nothing on the same id with clocks four years apart, because a clock is not an id", () => {
+    // The mirror of the pin above, and the reason it exists as a pair: the ONLY difference here is
+    // the clock, and a clock is not allowed to manufacture staleness. One job, viewed while the
+    // list's copy of it was touched four years later, is still the same job.
+    render(
+      <IngestJobView
+        job={job({
+          id: "ing_running",
+          updatedAt: "2026-01-01T00:00:12.480Z",
+          ingest: { status: "running", attempts: [] },
+          compile: { status: "queued", progress: null },
+        })}
+        runningJob={job({
+          id: "ing_running",
+          updatedAt: "2030-01-01T00:00:12.480Z",
+          ingest: { status: "running", attempts: [] },
+          compile: { status: "queued", progress: null },
+        })}
+      />,
+    );
+
+    expect(banner()).toBeNull();
+  });
+
+  it("quotes the RUNNING job's statuses and never borrows the displayed job's", () => {
+    render(
+      <IngestJobView
+        job={job({
+          id: "ing_previous",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          ingest: { status: "failed", attempts: [], error: "ingest failed after 2 attempts" },
+          compile: { status: "skipped", progress: null },
+        })}
+        runningJob={job({
+          id: "ing_running",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          ingest: { status: "succeeded", attempts: [] },
+          compile: { status: "running", stage: "page_generation", progress: null },
+        })}
+      />,
+    );
+
+    const node = banner();
+    expect(node).not.toBeNull();
+    // The sentence describes the job that is working, through the texts module, so it cannot drift
+    // from the wording the rest of the surface uses.
+    expect(node?.textContent).toBe(
+      ingestText("staleJobBanner")("ing_running", "succeeded", "running"),
+    );
+    // Not one word of the displayed job's own state leaks into the warning: a reader told that the
+    // running job "failed" or was "skipped" would conclude the opposite of what is happening.
+    expect(node?.textContent).not.toContain("failed");
+    expect(node?.textContent).not.toContain("skipped");
+    expect(node?.textContent).not.toContain("ing_previous");
+  });
 });
 
 describe("IngestJobView: the states that get mistaken for failure", () => {
