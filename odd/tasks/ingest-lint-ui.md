@@ -1613,3 +1613,30 @@ rompe la aserción de la línea. Dos mutaciones verificadas en rojo: (i) restaur
 la compuerta de asentamiento → el caso `running` falla con `expected 'failed' to be 'running'`;
 (ii) dibujar la línea sólo cuando el job asentó → el caso `running` falla con `Unable to find an
 element by: [data-testid="job-failed-dimensions"]`.
+
+L30 — DEFECTO DE PROCESO: `ec0e38d` ESTÁ EN ROJO SOBRE SU PROPIO ÍNDICE, Y ESTA ENTRADA ES SU
+REGISTRO (base `fe5b5ef`).
+
+1. `ec0e38d` NO COMPILA SOBRE SU PROPIO ÍNDICE. Medido con `git archive ec0e38d` a un directorio
+   temporal y `npx tsc --noEmit` en `web/`: exit 2, CUATRO errores — `TS2322` `"embedding"` no
+   asignable a la unión de etapas de ingest, `TS2322` `"compiling"` no asignable a la unión de etapas
+   de compile, `TS2353` `done` no existe en `JobProgress`, y un segundo `TS2322` `"embedding"`. Los
+   cuatro viven en fixtures de `ingest-dimensions.test.tsx`. El MISMO árbol pasó `vitest` (27
+   archivos, 771 tests) y `vite build` OK: todas las demás compuertas dijeron verde.
+2. `fe5b5ef` LO REPARA y es verde sobre su propio índice: `tsc --noEmit` sin salida (exit 0), 771/27 y
+   `vite build` OK. Repara los FIXTURES, no el tipo: el vocabulario del wire no se aflojó ni una letra.
+3. SIN AMEND Y SIN REBASE (regla vigente). El historial conserva un commit que no compila, y esta
+   entrada es su registro: el próximo lector NO puede asumir que `ec0e38d` es un ancestro verde.
+4. LA LECCIÓN, en una línea: **`vitest` NO puede chequear un tipo.** Fixtures con vocabulario de wire
+   que la unión no permite pasaron 771 tests; solo `tsc` los rechazó. Una suite verde sobre un
+   vocabulario de wire inválido es la misma familia que los nueve fixtures que fijaban una forma
+   `measurement` que nunca existió: el test verifica lo que se le dijo, no lo que el tipo permite. Por
+   eso **`tsc` es la primera compuerta y no es opcional**, y una compuerta se corre contra el índice
+   propio del commit ANTES de que el commit exista, cuando es posible.
+
+Evidencia de esta entrada: `tsc --noEmit` sobre el índice de `ec0e38d` → exit 2 con los cuatro errores
+de arriba; `vitest run` sobre ese mismo índice → **27 archivos, 771 tests pasando**; `vite build` sobre
+ese mismo índice → **OK**. Y sobre `fe5b5ef`: `tsc --noEmit` → sin salida, `vitest run` → **27
+archivos, 771 tests pasando**, `vite build` → **OK**. Cambio solo de documentación en
+`odd/tasks/ingest-lint-ui.md`, sin código y sin tests nuevos: la excepción de test-first es que no hay
+comportamiento que fijar, y lo verificado es la medición del historial, no una promesa.
