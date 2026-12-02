@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { ApiClient } from "./api.ts";
+import { ApiClient, ApiError } from "./api.ts";
 import type { IngestJob } from "./ingest.ts";
 import { POLL_MAX_MS, pollJob } from "./ingest.ts";
 import { ingestText } from "./ingest-texts.ts";
-import { noticeForOutcome, useIngest } from "./use-ingest.ts";
+import { noticeFor, noticeForOutcome, useIngest } from "./use-ingest.ts";
 
 /**
  * WHY THESE ASSERTIONS
@@ -1191,5 +1191,302 @@ describe("useIngest: the automation never overrides the user (S7)", () => {
 
     expect(view.result.current.following).toBe(false);
     expect(h.polls().some((call) => call.url.includes("job_other"))).toBe(false);
+  });
+});
+
+/**
+ * THE GUARANTEE IS THE SEQUENCE, NOT THE PARTS
+ *
+ * Every test below pins what a poll loop does ACROSS reads: which read ends it, in which
+ * order the snapshots reach the panel, and what the panel says when the loop stops without
+ * an ending. A per-read test cannot see any of it — a loop that keeps polling a `busy`
+ * compile, or that never stops on a frozen snapshot, passes every single-read assertion.
+ *
+ * The mutations these are written against:
+ *
+ *   - treat `busy` as NON-terminal -> the `busy` sequence keeps reading and ends on the
+ *     `404` behind it instead of on the settle;
+ *   - let the window expire without saying so -> the frozen sequence spins instead of
+ *     returning `stalled`.
+ */
+
+/** One snapshot of the wire, named by the two statuses that decide the settle. */
+function wireSnapshot(
+  updatedAt: string,
+  ingest: IngestJob["ingest"]["status"],
+  compile: IngestJob["compile"]["status"],
+): IngestJob {
+  return {
+    id: "job_1",
+    source: "https://example.com/a",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt,
+    ingest: { status: ingest, attempts: [] },
+    compile: { status: compile, progress: null },
+  };
+}
+
+/** `status/status@updatedAt`, the identity of one read as the panel would have drawn it. */
+function snapshotKey(job: IngestJob): string {
+  return `${job.ingest.status}/${job.compile.status}@${job.updatedAt}`;
+}
+
+describe("the poll sequence settles, and says so in the order the wire sent it", () => {
+  it("reports every non-terminal read in order, then stops on the terminal one", async () => {
+    // Three reads that are still moving and a fourth that closes the job: the loop must
+    // stop on the FOURTH and on nothing else, and the four must reach the panel in order.
+    const wire = [
+      wireSnapshot("t1", "queued", "queued"),
+      wireSnapshot("t2", "running", "queued"),
+      wireSnapshot("t3", "succeeded", "running"),
+      wireSnapshot("t4", "succeeded", "succeeded"),
+    ];
+    let index = 0;
+    const reads = vi.fn(async () => reply(wire[Math.min(index++, wire.length - 1)]));
+    const seen: string[] = [];
+    const delays: number[] = [];
+
+    const outcome = await pollJob("job_1", {
+      headers: () => ({}),
+      fetchImpl: reads as unknown as typeof fetch,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+      onUpdate: (job) => seen.push(snapshotKey(job)),
+    });
+
+    // The ORDER, not just the end state: a loop that skipped, repeated or reordered a
+    // read would draw a pipeline the server never reported.
+    expect(seen).toEqual([
+      "queued/queued@t1",
+      "running/queued@t2",
+      "succeeded/running@t3",
+      "succeeded/succeeded@t4",
+    ]);
+    // Exactly four reads: the terminal one issues no fifth.
+    expect(reads).toHaveBeenCalledTimes(4);
+    expect(delays).toEqual([250, 500, 1_000]);
+    expect(outcome.reason).toBe("settled");
+    // The terminal snapshot is the one reported, untouched.
+    expect(outcome.job?.ingest.status).toBe("succeeded");
+    expect(outcome.job?.compile.status).toBe("succeeded");
+    // A settled job is not a failure: it earns no notice, it clears the panel instead.
+    expect(noticeForOutcome(outcome)).toBeNull();
+  });
+
+  it("useIngest: following stops on the terminal read with the final snapshot on screen", async () => {
+    // The same sequence through the hook, because `following` and the snapshot on screen
+    // are the hook's, not the loop's: the loop returning is the cause, this is the effect.
+    const wire = [
+      wireSnapshot("t1", "queued", "queued"),
+      wireSnapshot("t2", "running", "queued"),
+      wireSnapshot("t3", "succeeded", "running"),
+      wireSnapshot("t4", "succeeded", "succeeded"),
+    ];
+    const polls = { count: 0 };
+    const fetchImpl = (async (url: string) => {
+      const href = String(url);
+      if (href.includes("/ingest/jobs/")) {
+        const next = wire[Math.min(polls.count, wire.length - 1)]!;
+        polls.count += 1;
+        return reply(next);
+      }
+      if (href.endsWith("/stacks")) return reply({ stackIds: ["A"] });
+      if (href.endsWith("/documents")) return reply({ documents: [] });
+      return reply({ jobs: [] });
+    }) as unknown as typeof fetch;
+    const client = new ApiClient({
+      baseUrl: "/api",
+      headers: () => ({ "x-user-id": "u" }),
+      fetchImpl,
+    });
+
+    const view = renderHook(() => useIngest({ client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    act(() => view.result.current.follow("job_1"));
+    await waitFor(() => expect(view.result.current.following).toBe(false), { timeout: 8_000 });
+
+    // Four reads, in order, and the fourth closed the follow.
+    expect(polls.count).toBe(4);
+    expect(view.result.current.activeId).toBe("job_1");
+    // The FINAL snapshot is what stayed on screen, with nothing invented around it.
+    expect(view.result.current.activeJob?.updatedAt).toBe("t4");
+    expect(view.result.current.activeJob?.ingest.status).toBe("succeeded");
+    expect(view.result.current.activeJob?.compile.status).toBe("succeeded");
+    // A settle is not a failure: no notice, no spinner.
+    expect(view.result.current.pollNotice).toBeNull();
+  });
+
+  it("treats `busy` as TERMINAL: it stops there and issues no further read", async () => {
+    // `busy` is the state this surface must not mistake for movement: the source IS on
+    // disk and only the compile needs a retry, so a compile that answers `busy` is closed.
+    // The reads behind it are a `404` on purpose — if the loop treated `busy` as
+    // non-terminal it would spend one more read and end as `unknown`, which is exactly the
+    // lie this pins against.
+    const wire = [
+      wireSnapshot("t1", "running", "queued"),
+      wireSnapshot("t2", "succeeded", "busy"),
+    ];
+    let call = 0;
+    const reads = vi.fn(async () => {
+      const next = wire[call];
+      call += 1;
+      return next === undefined
+        ? reply({ error: { code: "job_not_found" } }, 404)
+        : reply(next);
+    });
+    const seen: string[] = [];
+
+    const outcome = await pollJob("job_1", {
+      headers: () => ({}),
+      fetchImpl: reads as unknown as typeof fetch,
+      sleep: async () => {},
+      onUpdate: (job) => seen.push(snapshotKey(job)),
+    });
+
+    expect(seen).toEqual(["running/queued@t1", "succeeded/busy@t2"]);
+    // THE COUNT IS THE ASSERTION: two reads and none after `busy`.
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(outcome.reason).toBe("settled");
+    expect(outcome.job?.compile.status).toBe("busy");
+    // Settled, so nothing is reported as a failure — the panel says "retry the compile"
+    // from the snapshot itself, not from a notice.
+    expect(noticeForOutcome(outcome)).toBeNull();
+  });
+
+  it("stops when the window runs out on non-terminal reads, and says the job stopped moving", async () => {
+    // A job whose snapshot never advances: every read is a good read of a job that is not
+    // moving, so no read ever fails and no read ever settles. Without the window this loop
+    // never returns, and the panel spins forever.
+    let now = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const frozen = wireSnapshot("frozen", "running", "queued");
+    const reads = vi.fn(async () => reply(frozen));
+
+    try {
+      const outcome = await pollJob("job_1", {
+        headers: () => ({}),
+        fetchImpl: reads as unknown as typeof fetch,
+        initialDelay: POLL_MAX_MS,
+        sleep: async (ms) => {
+          now += ms;
+        },
+        onUpdate: () => {},
+      });
+
+      // It RETURNED, and it said why: a notice, not an endless spinner.
+      expect(outcome.reason).toBe("stalled");
+      expect(outcome.message).toBe(ingestText("pollStalled"));
+      // The last snapshot is kept: the panel shows the state it froze in.
+      expect(outcome.job?.updatedAt).toBe("frozen");
+      // Bounded by the stall window this loop already had, not by hope: 46 waits of 2 s,
+      // and the 47th read is the one that ends the follow, 90 s after the snapshot froze.
+      expect(reads).toHaveBeenCalledTimes(47);
+      expect(now).toBe(92_000);
+      // And it lands on the notice channel as its own kind, never as "expired" or
+      // "unavailable", which would name a fact nobody observed.
+      expect(noticeForOutcome(outcome)).toEqual({
+        kind: "stalled",
+        message: ingestText("pollStalled"),
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
+/**
+ * THE DEPLOYMENT SAFETY: AN UNKNOWN RETRACTION CODE MAY NOT STATE A WIKI FACT
+ *
+ * The server answers ONE `503` code per cause and splits them ADDITIVELY, so a panel built
+ * before a code existed receives a code it does not know. If an unknown code fell through
+ * to the sentence of the cause it was NOT — `retractionNoSource`, "the wiki lists no source
+ * for these bytes" — a mismatched deploy would make this product assert something about the
+ * wiki that nobody established, and the operator would act on it by re-uploading or by
+ * assuming there is nothing to retract.
+ *
+ * So the fallback is the safety: an unrecognised code must stay a LIMITATION ("this build
+ * cannot place this answer") and never a claim about the wiki's contents. Both halves are
+ * asserted, because either one alone is satisfiable by a wrong sentence.
+ */
+
+/** Wordings that claim the wiki does not hold the source. None may reach an unknown code. */
+const WIKI_ABSENCE_WORDING =
+  /no lista( ninguna)? fuente|no hay nada que retirar|no hay fuente|lists no source|no source/i;
+
+/**
+ * The sentences an unrecognised code MAY fall back to: each states what this deployment or
+ * this reading could not establish, and none states what the wiki holds.
+ *
+ * Read from the texts module and never re-typed, so a reworded sentence moves with them.
+ */
+const HONEST_LIMITATION_SENTENCES: readonly string[] = [
+  ingestText("noticeNotTracking"),
+  ingestText("noticeNotConfigured"),
+  ingestText("retractionUnavailable"),
+  ingestText("retractionListingUnread"),
+];
+
+/** The codes a NEWER server can send at a panel that predates them. */
+const UNKNOWN_RETRACTION_CODES = [
+  "future_code",
+  "source_retraction_busy",
+  "source_listing_unreachable_v2",
+];
+
+describe("an unrecognised retraction code falls back to a limitation, never to a wiki claim", () => {
+  it("renders a message that does not claim the wiki lacks the source", async () => {
+    // The RENDERED path: the panel draws `documentsNotice.message`, so this is the sentence
+    // the operator actually reads after clicking "Remove from wiki".
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const href = String(url);
+      const method = init?.method ?? "GET";
+      if (method === "POST" && href.endsWith("/retract")) {
+        // A code this build has no mapping for, and a body that says nothing usable: the
+        // fallback is the only thing standing between the answer and a false statement.
+        return reply({ error: "future_code" }, 503);
+      }
+      if (href.endsWith("/stacks")) return reply({ stackIds: ["A"] });
+      if (href.endsWith("/documents")) return reply({ documents: [] });
+      return reply({ jobs: [] });
+    }) as unknown as typeof fetch;
+    const client = new ApiClient({
+      baseUrl: "/api",
+      headers: () => ({ "x-user-id": "u" }),
+      fetchImpl,
+    });
+
+    const view = renderHook(() => useIngest({ client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    await act(async () => {
+      await view.result.current.retractDocument("d1");
+    });
+
+    const notice = view.result.current.documentsNotice;
+    expect(notice?.message ?? "").not.toBe("");
+    // No claim about the wiki's contents...
+    expect(notice?.message).not.toMatch(WIKI_ABSENCE_WORDING);
+    // ...and not the sentence that makes one, byte for byte.
+    expect(notice?.message).not.toBe(ingestText("retractionNoSource"));
+    // What it does say is honest about not knowing: one of the declared limitations.
+    expect(HONEST_LIMITATION_SENTENCES).toContain(notice?.message);
+  });
+
+  it("keeps the same fallback for every code this build does not name", () => {
+    // The mapping itself, code by code: the fallback has to cover codes nobody has written
+    // yet, so the assertion is over an open-ended list rather than one happy path.
+    for (const code of UNKNOWN_RETRACTION_CODES) {
+      for (const said of ["", "request failed with 503"]) {
+        // `?? ""` keeps the negative assertions honest: a null notice would satisfy them
+        // vacuously, so the emptiness is asserted first.
+        const message = noticeFor(new ApiError(503, code, said))?.message ?? "";
+        expect(message).not.toBe("");
+        expect(message).not.toMatch(WIKI_ABSENCE_WORDING);
+        expect(message).not.toBe(ingestText("retractionNoSource"));
+        expect(HONEST_LIMITATION_SENTENCES).toContain(message);
+      }
+    }
   });
 });
