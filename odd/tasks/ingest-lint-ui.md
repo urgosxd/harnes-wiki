@@ -46,6 +46,13 @@ nació falsa y es un problema de ORIGEN — no hay revisión que la haga verdade
 "actualiza", se reemplaza por la línea real o se borra. Las citas a archivos de OTRO repositorio no
 son ninguno de los tres estados: no son verificables desde acá y se marcan así, una por una.
 
+El estado mecánico lo cuida un test (`server/test/feature-doc-citations.test.ts`): resuelve cada
+cita contra el checkout y falla si el archivo no está, si la línea se pasa del final, si la línea
+está vacía o si es una llave de cierre sola. Su LÍMITE, dicho y no insinuado: eso atrapa la clase
+nacida-falsa y, cuando la deriva deja atrás una línea vacía o una llave suelta, también la stale; NO
+puede atrapar una cita que apunta a una línea real pero EQUIVOCADA. La semántica —¿esta línea dice
+lo que la oración afirma?— se sigue leyendo a mano, y una cita verde no es una cita verdadera.
+
 S12 — Cada caja se nombra por lo que la PRODUCE, nunca por la dimensión sola: la del KG es `Linter de KG` y la del wiki es `Comprobación de citas malformadas (wiki)`, con una línea adentro que dice `Las 26 reglas de lint de wiki no se ejecutan durante la ingesta: se ejecutan sobre el corpus completo.` Un nombre de dimensión que este build no sabe describir se renderiza crudo, tal como lo manda el wire. (Decisión del owner: el número no cambia —KG 118, wiki 0—; solo el nombre y una oración de alcance, porque la ingesta corre UNA sola regla de wiki y el título `wiki` reclamaba el linter de 26 reglas.)
 
 ## Contract
