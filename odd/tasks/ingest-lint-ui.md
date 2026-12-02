@@ -1794,3 +1794,59 @@ herede del prototipo y se dibuje como conocida.
 MUTACIONES. (1) Quitar el atributo → rojo: `expected null to be 'not-in-route'`. (2) Emitir un
 booleano (`"true"`) en lugar de la razón cruda → rojo: `expected 'true' to be 'not-in-route'`. Ambas
 restauradas, con los 786 tests del panel y las tres conocidas en verde.
+
+L35 — LA PATA DEL TOTAL NO DEDUCE EL SUMANDO QUE LE FALTA, NI SIQUIERA CUANDO YA CIERRA
+(base `1f8296e`).
+
+QUÉ ESTABA MAL, Y POR QUÉ NO ERA UNA SIMETRÍA SINO UN ATAJO. `lintReconciliation`
+(`web/src/lib/ingest.ts:1727`) aplicaba la regla correcta a `A < T` (no computable → `incomplete`) y
+a `A > T` (probable → `mismatch`), pero dejaba pasar sin veredicto el caso `A === T` con
+`unstampedCount` AUSENTE: la pata caía hasta el `ok` final y el panel informaba como VERIFICADA una
+suma que nunca se pudo cerrar. Con `A = T = 8` y `U = 1` el resultado sería `mismatch`, así que el
+`ok` no medía nada: era una suposición con la ropa de una medición. El error es de circularidad, no
+de aritmética — la identidad `A + U = T` es exactamente lo que esta pata TESTEA, así que usarla como
+premisa para leer `U = 0` y después reportar la igualdad como comprobada asume la conclusión. Un
+sumando ausente no es computable en NINGUNA dirección; lo único que la ausencia no puede ocultar es
+el exceso, porque `unstampedCount >= 0` hace de `A` una cota inferior de `A + U`.
+
+QUÉ LA REEMPLAZÓ. La misma regla que ya regía en las otras dos direcciones, sin excepción de
+igualdad: `unstampedCount` AUSENTE con un medio por dimensión medido → `incomplete` nombrando
+`unstampedCount` cuando `A <= T`, y `mismatch` cuando `A > T`. Sin cambios: `incomplete` cuando no
+cierra, la aritmética de siempre cuando el `0` está PRESENTE, y el `mismatch` del exceso. La
+condición de la rama dejó de ser `attributedTotal !== jobState.findingCount` —ese `!==` era el
+angostamiento— y el comentario de la pata del total y la cabecera de `lintReconciliation` explican
+la circularidad donde se lee la rama, no solo acá.
+
+LA REGLA COHERENTE QUE SE RECHAZA, CON NOMBRE Y FALLA. «Afirmar la identidad y derivar siempre
+`U = T − A`» es la alternativa que va a volver a proponerse, y es atractiva por una razón real: hace
+que `U` sea computable siempre, que `incomplete` no dispare nunca más y que todo payload tenga un
+veredicto. Su falla es la misma circularidad, un paso más limpia: la derivación ASUME que la
+identidad vale, y la identidad es justamente lo que está en duda. Un `T − A` derivado no distingue
+«no hay findings sin procedencia» (medición, `0` publicado) de «no me dijeron cuántos hay»
+(desconocido), que es la distinción que esta pantalla ya hace entre `clean`, `not-run` y `unreadable`.
+Queda escrito para que la próxima sesión no la re-derive como mejora.
+
+FIXTURES: DECLARAN EL DATO EN VEZ DE APOYARSE EN LA SUSTITUCIÓN. Setenta y dos tests se pusieron
+en rojo con la regla nueva (6 en `ingest.test.ts`, 63 en `ingest-lint-view.test.tsx`, 3 en
+`dimension-findings.test.tsx`) y NINGUNO se arregló debilitando una aserción: 0 líneas `expect(`
+removidas. Setenta y uno quedaron con `unstampedCount: 0` DECLARADO — en el helper `lint()` de
+`ingest-lint-view.test.tsx` y de `dimension-findings.test.tsx`, o en el payload puntual de
+`ingest.test.ts` — porque su construcción atribuye TODOS los findings del trabajo a una dimensión
+(`sum(byDimension[*].findingCount) === findingCount`): no hay findings sin procedencia que publicar,
+así que el cero es VERDADERO del fixture y no un valor elegido para que pase. Un fixture que modelara
+findings sin procedencia tendría que publicar un conteo POSITIVO; escribir `0` ahí sería fabricar una
+medición, el mismo defecto un nivel más abajo. El restante es el que modela la AUSENCIA como sujeto:
+pasó a un literal que la declara por omisión, en vez de heredar el default que el helper ahora fija.
+Cinco de los setenta y uno tenían como sujeto el `ok` de un total que CIERRA: conservaron ese sujeto
+declarando el dato, y el caso opuesto —total que cierra + `unstampedCount` AUSENTE → `incomplete`
+nombrando el campo— quedó pineado aparte, junto al exceso con el sumando ausente. Suite final: 788.
+
+ALCANCE DEL ARCHIVO, DICHO EN VOZ ALTA. `web/src/components/dimension-findings.test.tsx` estaba
+FUERA de las superficies originales de esta unidad y se tocó igual, porque el cambio de regla afecta
+legítimamente a fixtures que modelan aritmética: sin la declaración, sus tres casos habrían quedado
+afirmando «las cajas se dibujan» sobre un payload que ya no se puede verificar. Tres líneas de
+fixture, ninguna aserción modificada.
+
+MUTACIÓN. Restaurar el `ok` temprano del caso que cierra (`if (attributedTotal ===
+jobState.findingCount) return { kind: "ok" };`) pone en rojo el test nuevo con `expected 'ok' to be
+'incomplete'`. Restaurada la línea; suite completa en verde.
