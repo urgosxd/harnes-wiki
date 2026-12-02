@@ -2109,3 +2109,82 @@ GATES (índice propio, `tsc` PRIMERO, en `git checkout-index -a` con `node_modul
 `npx tsc --noEmit` limpio; `npx vitest run` → 27 archivos, 789 tests, 789 passed; `npm run build` OK.
 El guard mecánico de citas (`server/test/feature-doc-citations.test.ts`) sigue en 12 de 12: la
 unión crece seis líneas y ninguna cita quedó sobre una línea vacía ni sobre una llave suelta.
+
+L39 — LA FILA DE UNA PREGUNTA DIBUJA SU TIER, EL BLOQUE NO TIENE PUERTA, Y DOS AUSENCIAS QUEDAN
+REGISTRADAS (base `a5ba030`; el brazo `not-in-route` de L38 aterrizó mientras esta unidad trabajaba, y
+el árbol estaba limpio al empezar la escritura).
+
+1. GAP A — EL TIER DE UNA PREGUNTA, DIBUJADO CON EL MISMO HOOK. `questions` se leyó como "una entrada
+   por HIGH" tanto tiempo que la fila se escribió SIN tier y nada lo mostraba. El productor ensanchó la
+   lista a todo hallazgo adjudicable (L31: lo que se ensancha es qué hallazgos entran; la unión
+   `Threat` NO se abre), y un MEDIUM viaja en las DOS listas por diseño —así que el día que llegó uno,
+   la fila dibujó una pregunta sin tier: un hecho que ya teníamos y no mostrábamos. Arreglo: la fila
+   lleva `data-threat={question.threat}`, con la MISMA clase (`dimension__contradictions-row`) que la
+   fila de `reported`. Un solo esquema de color, nunca uno segundo para esta lista. No se agregó texto
+   ni clave en `ingest-texts.ts`: el tier es el hook, exactamente como en `reported`, donde tampoco hay
+   palabra; inventar una etiqueta sólo para `questions` habría acuñado una segunda manera de decir el
+   tier. El lector no se toca: `threat` ya se validaba contra `THREAT_ORDER` sin estrechar, y la vista
+   no filtra por tier.
+
+2. LA CORRECCIÓN A LA FILA CONGELADA, DICHA EN VOZ ALTA. El hallazgo afirmaba que "un pin existente"
+   asertaba que `data-threat` aparece SÓLO en filas `reported`, y que ese pin cambiaría de significado.
+   ESE PIN NO EXISTE en `a5ba030`, y no se inventó para poder "actualizarlo". Medido por búsqueda sobre
+   todo `web/src`: las únicas selecciones `[data-threat]` están en `corpus-lint-panel.test.tsx` (el
+   panel de corpus, `toHaveLength(0)`, ajeno a este bloque) y en el `box("wiki")` de
+   `ingest-lint-view.test.tsx` (las filas de tier de una caja de dimensión). Ningún test cuenta ni
+   enumera `data-threat` dentro del bloque de contradicciones, y ningún `it` de ese bloque menciona
+   `questions` junto a `threat`. Lo más parecido —`dimension-findings.test.tsx`, «the colour hook sits
+   on the HEADING only»— fija que la fila de un FINDING no lleva el hook: sigue intacto y sigue siendo
+   verdadero, porque una fila de `questions` no es una fila de findings ni vive en ese componente.
+   Consecuencia: no se actualizó ningún pin porque no había nada que actualizar; en su lugar se agregó
+   el que faltaba —la fila `reported` queda EXACTAMENTE como estaba: su `data-threat`, su clase y una
+   sola fila— y el par de la pregunta (HIGH y MEDIUM), que es lo que la regla necesitaba.
+
+3. GAP B — REGISTRADO, NO CONSTRUIDO: `omittedQuestions` NO se agrega. El campo no llega en nuestro
+   espejo (L32.1: 0 ocurrencias en el repo), así que no hay slot que dibujar, y AUSENCIA DE SLOT NO
+   PUEDE MORDER mientras el campo no llegue: no hay nada que leer, nada que declarar y ningún número
+   que perder. EL ACOPLAMIENTO, escrito para que nadie lo redescubra por accidente: **el día que el
+   campo se espeje, una lista `questions` capeada se dibujaría como completa.** Hoy `questions: N`
+   cuenta lo que la lista trae, no existe línea de truncación para `questions` (sólo `reported` la
+   tiene, por `omittedCount`), y el comentario del bloque afirma que "no question was ever dropped" —
+   afirmación que ese día deja de ser cierta. Misma forma que (1): un hecho sobre un miembro que
+   todavía no está en el espejo, registrado sin render nuevo, sin tipo nuevo y sin inventar vocabulario
+   de wire. Dos caps, dos números, dos frases: el aviso de `reported` no se reusa jamás para
+   `questions`.
+
+4. Q5 — LA INERTEZ GARANTIZADA, NO CASUAL. El bloque no tiene elementos interactivos, pero ese
+   comportamiento se había logrado sin la razón que se aprendió después: **un HIGH es un rechazo cuyo
+   ruling NO reanuda la corrida**. El `token` es un handle sobre una corrida ya terminada: ningún
+   control de este bloque puede continuarla, y un botón con la leyenda "respondé y seguimos" inventaría
+   un productor que reanuda con una respuesta. Inerte-por-diseño e inerte-por-accidente son idénticos
+   en un diff, así que (a) la razón quedó escrita como comentario JUNTO al render, y (b) se agregó un
+   PIN NEGATIVO, `draws no control at all: no element and no acting role may ever enter this block`,
+   que falla si alguna vez entra `button`, `a`, `input`, `select`, `textarea`, `form`, un rol actuante
+   (`button`, `link`, `textbox`, `searchbox`, `combobox`, `checkbox`, `radio`, `switch`, `slider`,
+   `spinbutton`, `menuitem`, `option`), `[contenteditable]` o `[tabindex]`. Su fixture lleva `token` a
+   propósito, para que el pin esté parado justo donde está la tentación. El comentario dice por qué: el
+   próximo autor que ve un token dibujado e infiere una puerta lo para un test, no una memoria.
+
+5. PRUEBA DE QUE MUERDE, en copia scratch (`git archive HEAD` a `mktemp -d`, los dos archivos del
+   worktree encima y `node_modules` symlinkeado), TRES mutaciones, cada una restaurada después:
+   (i) borrar `data-threat={question.threat}` de la fila → **3 rojos**: `expected null to be 'HIGH'`,
+   `expected null to be 'MEDIUM'` y `expected [ Array(251) ] to deeply equal [ 'HIGH', 'HIGH', … ]`;
+   el pin de la fila `reported` queda verde, que es exactamente lo que corresponde. (ii) meter
+   `<button type="button">Responder y continuar</button>` dentro del bloque → **2 rojos** con
+   `expected <button type="button"></button> to have a length of +0 but got 1`: el pin nuevo y el viejo
+   `offers NO resolve action…`. (iii) meter `<span role="button">Responder</span>`, sin ningún elemento
+   interactivo → **1 rojo, sólo el pin nuevo**: `expected <span role="button"></span> to have a length
+   of +0 but got 1` — ese canal es justo el que el pin viejo no veía, y por eso los roles van aparte.
+   Restaurado: 135 de 135 en el archivo (130 antes de esta unidad; los cinco nuevos son los dos del
+   tier, el de la fila `reported` intacta, el del tope sin filtro de tier y el pin negativo).
+
+6. SUPERFICIES. Tocadas: `web/src/components/IngestJobView.tsx` (el hook en la fila, el comentario del
+   tier y el de la inertez) y `web/src/components/ingest-lint-view.test.tsx` (cinco tests). NO se tocó
+   `web/src/lib/ingest-texts.ts`: no hizo falta etiqueta. Ni una línea de reconciliación, de conteos, de
+   invariantes ni del lector.
+
+GATES (índice propio, `tsc` PRIMERO, en `git checkout-index -a` con `node_modules` symlinkeado):
+`npx tsc --noEmit` sin salida (exit 0); `npx vitest run` → 27 archivos, 794 tests, 794 passed
+(789 + los cinco nuevos); `npm run build` OK. El guard mecánico de citas
+(`server/test/feature-doc-citations.test.ts`) → 12 de 12: la entrada agrega líneas y ninguna cita
+quedó sobre una línea vacía.

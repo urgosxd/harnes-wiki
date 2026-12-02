@@ -1656,6 +1656,22 @@ function DimensionContradictions({
         never paginated on the wire, and a client that capped it here would hide the one entry a
         human has to answer. The id is the producer's own (`kgf:` prefix included); the token is
         drawn only when the payload still carries it.
+
+        THE TIER IS DRAWN, AND A MEDIUM LEGITIMATELY ARRIVES HERE. This list meant "one entry per
+        HIGH" when it was written, so the row could have gone without a tier and nobody would have
+        seen it: the producer widened the list to every adjudicable finding, and a MEDIUM travels in
+        `questions` AND in `reported` by design. So the row wears the SAME `data-threat` hook and
+        the same class the reported rows already wear - `threat` is the closed union this build
+        already reads, `HIGH | MEDIUM | LOW`, and rendering a question with no tier at all would be
+        a fact we hold and do not show. One palette, never a second one for this list.
+
+        AND THERE IS NO CONTROL HERE BY DESIGN, NOT BY OMISSION. A HIGH is a refusal whose ruling
+        does NOT resume the run: `token` is a handle on a run that is already over, and no control
+        this block could draw would continue it. A button captioned "answer this and we continue"
+        would invent a producer that resumes on an answer, which is a claim the wire never made.
+        Inert-by-design and inert-by-accident look identical in a diff, which is why the reason is
+        written here and a NEGATIVE PIN beside the token assertions refuses any element, or any
+        acting role, that would ever make this block act.
       */}
       {reading.questions.length > 0 && (
         <div className="dimension__contradictions-group">
@@ -1673,6 +1689,9 @@ function DimensionContradictions({
                 data-testid={`${blockId}-question`}
                 data-question-id={question.findingId}
                 data-rule={question.rule}
+                // The tier the payload gave THIS question, on the same hook as the reported rows:
+                // `HIGH` while every question was HIGH, `MEDIUM` the day one travels here.
+                data-threat={question.threat}
               >
                 <span className="dimension__contradictions-message">{question.message}</span>
                 {/* Verbatim: the id the producer published, prefix and all, never recomposed. */}

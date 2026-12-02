@@ -3353,6 +3353,81 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
     expect(withToken.querySelector(".dimension__contradictions-token")?.textContent).toBe("res_9f2");
   });
 
+  /*
+    GAP A, PINNED: THE TIER A QUESTION CARRIES IS DRAWN, ON THE HOOK THE REPORTED ROW ALREADY WEARS.
+
+    `questions` was read as "one entry per HIGH" for so long that the row was written without a tier
+    and nothing showed it. The producer widened the list to every adjudicable finding, and a MEDIUM
+    travels in BOTH lists by design - so a MEDIUM question rendered as a question with no tier at
+    all, which is a fact the payload published and this block refused to show. The hook is the
+    reported row's own: same attribute, same class, one palette.
+  */
+  it("draws a HIGH question's own tier, on the hook the reported rows already wear", () => {
+    renderKg(parse(ONE_OF_EACH));
+
+    const question = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect(question.getAttribute("data-threat")).toBe("HIGH");
+    // The SAME class as the reported row beside it: the colour scheme stays one scheme.
+    expect(question.className).toBe(
+      screen.getByTestId("lint-dimension-contradictions-kg-reported").className,
+    );
+    expect(question.className).toBe("dimension__contradictions-row");
+  });
+
+  it("draws a MEDIUM question's tier, because a MEDIUM reaches this list too", () => {
+    renderKg(parse(MEDIUM_IN_BOTH_LISTS));
+
+    // The row the wire gave a MEDIUM says so, instead of borrowing no tier at all.
+    const question = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect(question.getAttribute("data-threat")).toBe("MEDIUM");
+    expect(question.textContent).toContain("kgf:install-ci");
+  });
+
+  it("leaves the reported row exactly as it was: its tier was never the question's problem", () => {
+    renderKg(parse(ONE_OF_EACH));
+
+    const reported = screen.getByTestId("lint-dimension-contradictions-kg-reported");
+    expect(reported.getAttribute("data-threat")).toBe("MEDIUM");
+    expect(reported.className).toBe("dimension__contradictions-row");
+    expect(screen.getAllByTestId("lint-dimension-contradictions-kg-reported")).toHaveLength(1);
+  });
+
+  it("does not turn the tier into a cap or a filter: every question is still drawn", () => {
+    /*
+      250 HIGH plus one MEDIUM. A `threat === "HIGH"` gate added here to "make room" for the tier
+      would drop the MEDIUM, and a cap would drop the rest: both are the same defect on this list,
+      which is why the tier and the no-cap rule are pinned together.
+    */
+    const questions = [
+      ...Array.from({ length: 250 }, (_, index) => ({
+        rule: "contradicts-command",
+        subject: "install",
+        message: `"a${index}" contradicts "b${index}"`,
+        threat: "HIGH" as const,
+        findingId: `kgf:${index}`,
+        token: `res_${index}`,
+      })),
+      {
+        rule: "contradicts-command",
+        subject: "install",
+        message: '"run npm ci" contradicts "run npm install"',
+        threat: "MEDIUM" as const,
+        findingId: "kgf:medium",
+      },
+    ];
+    renderKg({ status: "evaluated", questions, reported: [], omittedCount: 0 });
+
+    const rows = screen.getAllByTestId("lint-dimension-contradictions-kg-question");
+    expect(rows).toHaveLength(251);
+    expect(rows.map((row) => row.getAttribute("data-question-id"))).toEqual(
+      questions.map((question) => question.findingId),
+    );
+    // The tier rode along; it did not decide who is drawn.
+    expect(rows.map((row) => row.getAttribute("data-threat"))).toEqual(
+      questions.map((question) => question.threat),
+    );
+  });
+
   it("offers NO resolve action on a question that carries no handle", () => {
     renderKg(parse(MEDIUM_IN_BOTH_LISTS));
 
@@ -3366,6 +3441,30 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
     expect(
       (block as HTMLElement).querySelectorAll("button, a, input, select, textarea, form"),
     ).toHaveLength(0);
+  });
+
+  /*
+    NEGATIVE PIN: THIS BLOCK IS INERT BY DESIGN, AND THE REASON IS NOT A MEMORY.
+
+    A HIGH is a refusal whose ruling does NOT resume the run. `token` is a handle on a run that is
+    already over: no control here could continue it, and a control captioned "answer this and we
+    continue" would invent a producer that resumes on an answer. The block draws text and nothing
+    else today - and today is not evidence. The next author who sees a drawn token and infers a
+    door is stopped HERE, by a test, before the door ships.
+  */
+  it("draws no control at all: no element and no acting role may ever enter this block", () => {
+    // A fixture that DOES carry a token, so the pin stands exactly where the temptation is.
+    renderKg(parse(ONE_OF_EACH));
+
+    const block = blockOf();
+    expect(block).not.toBeNull();
+    const ACTING =
+      "button, a, input, select, textarea, form, " +
+      '[role="button"], [role="link"], [role="textbox"], [role="searchbox"], ' +
+      '[role="combobox"], [role="checkbox"], [role="radio"], [role="switch"], ' +
+      '[role="slider"], [role="spinbutton"], [role="menuitem"], [role="option"], ' +
+      "[contenteditable], [tabindex]";
+    expect((block as HTMLElement).querySelectorAll(ACTING)).toHaveLength(0);
   });
 });
 
