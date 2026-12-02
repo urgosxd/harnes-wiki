@@ -1440,6 +1440,10 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
           lint: lint({
             findingCount: 8,
             findingsByThreat: { HIGH: 8 },
+            // `unstampedCount: 0` is DECLARED so this sum is computable at all: an absent addend is
+            // its own `incomplete` (an unattributed five would explain the gap), and the subject
+            // here is the mismatch sentence, not the absence.
+            unstampedCount: 0,
             byDimension: { wiki: dim({ findingCount: 3, findingsByThreat: { HIGH: 3 } }), kg: dim() },
           }),
         })}
@@ -1475,14 +1479,16 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     expect(screen.queryByTestId("lint-dimension-mismatch")).toBeNull();
     relaxed.unmount();
 
-    // Without the field the same relationship is a MISMATCH: nothing in the payload explains
-    // the gap, so a bucket smaller than the job's is a contradiction and is declared.
+    // With a DECLARED zero the same relationship is a MISMATCH: nothing in the payload explains
+    // the gap, so a bucket smaller than the job's is a contradiction and is declared. (An ABSENT
+    // `unstampedCount` would answer `incomplete` instead - the gap could be the unattributed ones.)
     render(
       <IngestJobView
         job={job({
           lint: lint({
             findingCount: 5,
             findingsByThreat: { HIGH: 5 },
+            unstampedCount: 0,
             // The dimension's OWN sum has to close, or the total leg answers first and this case
             // would be testing that one instead of the bucket leg it is about.
             byDimension: {
@@ -1834,6 +1840,9 @@ describe("IngestJobView: an unchecked tier arithmetic is never drawn as a clean 
       findingsByThreat: { HIGH: 4 },
       findingCount: 4,
       blocked: false,
+      // `unstampedCount` is DECLARED here: it is not the subject of these cases, and an absent one
+      // is its own `incomplete` - the datum under test is `untieredCount`.
+      unstampedCount: 0,
       byDimension: { wiki: dim({ findingCount: 4, findingsByThreat: { HIGH: 4 } }) },
     };
   }
@@ -1864,8 +1873,8 @@ describe("IngestJobView: an unchecked tier arithmetic is never drawn as a clean 
     const rows = [...scopes.querySelectorAll("li")].map((row) => row.textContent ?? "");
     // Both scopes the payload left open, each with its own row: the job aggregate AND the wiki.
     expect(rows).toEqual([
-      ingestText("lintIncompleteScopeRow")("job"),
-      ingestText("lintIncompleteScopeRow")("wiki"),
+      ingestText("lintIncompleteScopeRow")("job", "untieredCount"),
+      ingestText("lintIncompleteScopeRow")("wiki", "untieredCount"),
     ]);
     // The datum is what is unknown, never the scope, and the word is on screen.
     expect(scopes.textContent ?? "").toContain("desconocido");
@@ -1910,6 +1919,10 @@ describe("IngestJobView: an unchecked tier arithmetic is never drawn as a clean 
             findingsByThreat: { HIGH: 4 },
             findingCount: 4,
             blocked: false,
+            // The unattributed addend is DECLARED so the bucket leg is computable: what this case
+            // proves is that a proven contradiction outranks a silence, and the silence is
+            // `untieredCount` here, not the attribution.
+            unstampedCount: 0,
             byDimension: { wiki: dim({ findingCount: 4, findingsByThreat: { HIGH: 3 } }) },
           },
         })}
@@ -3478,6 +3491,10 @@ describe("IngestJobView: absent members are declared, and a sentence names its o
           lint: lint({
             findingCount: 8,
             findingsByThreat: { HIGH: 8 },
+            // `unstampedCount: 0` is DECLARED: the subject here is the MISSING ENTRY, and without a
+            // published addend the sum is not computable at all - which is its own answer (`incomplete`)
+            // and would hide the box this case exists to read.
+            unstampedCount: 0,
             byDimension: { wiki: dim({ findingCount: 3, findingsByThreat: { HIGH: 3 } }) },
           }),
         })}
@@ -3493,5 +3510,66 @@ describe("IngestJobView: absent members are declared, and a sentence names its o
     expect(kg.textContent ?? "").toContain(ingestText("dimensionBoxTitle")("kg"));
     // And the entry that IS there is drawn: the picture is not withheld over an absence.
     expect(screen.getByTestId("lint-dimension-box-wiki")).toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A total that needed an addend the payload never published
+// ---------------------------------------------------------------------------
+
+/**
+ * THE RENDERED CONSEQUENCE OF AN ABSENT ADDEND.
+ *
+ * `unstampedCount` is the addend the total leg needs and the wire made optional. Substituting `0`
+ * for it produced a MISMATCH sentence the payload never supported - "las dimensiones suman 3,
+ * mientras que el trabajo informa 8" - when the five missing findings could perfectly well be the
+ * unattributed ones nobody counted. The pair below is the whole rule on screen: ABSENT is not
+ * computable, and a PRESENT `0` is a measurement that produces the same sentence it always did.
+ */
+describe("IngestJobView: never sums an addend the payload did not publish", () => {
+  function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
+    return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0);
+  }
+
+  /** 3 attributed of the 8 the job reports: the five missing could be the unattributed ones. */
+  function fiveShort(unstampedCount?: number): JobLintState {
+    return {
+      verdict: "proceed",
+      findingsByThreat: { HIGH: 8 },
+      findingCount: 8,
+      untieredCount: 0,
+      blocked: false,
+      byDimension: { wiki: dim({ findingCount: 3, findingsByThreat: { HIGH: 3 } }), kg: dim() },
+      ...(unstampedCount === undefined ? {} : { unstampedCount }),
+    };
+  }
+
+  it("states the uncomputable sum instead of a mismatch, and names the absent addend", () => {
+    render(<IngestJobView job={job({ lint: fiveShort() })} />);
+
+    // NOT the sum: no sentence claims what the dimensions add up to.
+    expect(screen.queryByTestId("lint-dimension-mismatch")).toBeNull();
+    const block = screen.getByTestId("lint-dimensions");
+    expect(block.textContent ?? "").not.toContain("suman");
+    expect(block.textContent ?? "").not.toContain("mientras que el trabajo informa");
+
+    // The third answer, in words, and the datum the arithmetic needed is NAMED.
+    expect(screen.getByTestId("lint-dimension-incomplete").textContent).toBe(
+      ingestText("lintIncompleteTiers"),
+    );
+    const rows = [...screen.getByTestId("lint-dimension-incomplete-scopes").querySelectorAll("li")].map(
+      (row) => row.textContent ?? "",
+    );
+    expect(rows).toContain(ingestText("lintIncompleteScopeRow")("job", "unstampedCount"));
+  });
+
+  it("proceeds exactly as before when the producer PUBLISHES that zero", () => {
+    render(<IngestJobView job={job({ lint: fiveShort(0) })} />);
+
+    // A published zero is a measurement: the sum is computable and the mismatch is evidence, so
+    // both numbers are stated - unchanged from before this rule existed.
+    const warned = screen.getByTestId("lint-dimension-mismatch");
+    expect(warned.textContent).toBe(ingestText("lintMismatchTotal")(3, 8));
+    expect(screen.queryByTestId("lint-dimension-incomplete")).toBeNull();
   });
 });

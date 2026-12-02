@@ -934,7 +934,16 @@ export type DimensionLintBox =
   | {
       readonly kind: "found-findings";
       readonly findingCount: number;
-      readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
+      /**
+       * This dimension's buckets, when the payload publishes a breakdown at all.
+       *
+       * Partial for the same reason the job's are, and OPTIONAL because the member itself can be
+       * absent: a dimension that reports `findingCount: 3` and no `findingsByThreat` has not told
+       * this build which tiers those three belong to. An absent member is NOT `{}` - `{}` is a
+       * published (empty) breakdown, while the missing key is a number the payload never published,
+       * and every sum that would need it is not computable.
+       */
+      readonly findingsByThreat?: Readonly<Partial<Record<Threat, number>>>;
       /**
        * Findings this dimension could NOT tier, when the payload carries the field.
        *
@@ -1153,7 +1162,16 @@ function readDimensionLintEntry(
         : {
             kind: "found-findings",
             findingCount,
-            findingsByThreat: buckets,
+            /*
+              AN ABSENT MEMBER STAYS ABSENT HERE, and the box says so by not carrying the field.
+
+              The loop above leaves out a bucket the payload did not report, so `{}` and "no member
+              at all" were the same shape once written - and a reader that summed them answered
+              `0 + 0 + 0`, a total nobody published. Keeping the key off is what lets
+              `lintReconciliation` answer `incomplete` for that dimension instead of a zero-sum
+              mismatch against the job's buckets.
+            */
+            ...(findingsByThreat === undefined ? {} : { findingsByThreat: buckets }),
             ...(untieredCount === undefined ? {} : { untieredCount }),
           },
     blocked,
@@ -1505,14 +1523,18 @@ export type LintReconciliationScope = "job" | DimensionName;
  *
  * This is what `incomplete` names: not a failed check and not a passed one, but a check the
  * payload never made possible. `field` exists so a surface can say WHICH number is missing
- * instead of "inconsistent", and `scope` so it can say whose number. Only `untieredCount` can be
- * missing today, because it is the only addend the producer made optional on the wire.
+ * instead of "inconsistent", and `scope` so it can say whose number.
+ *
+ * THREE fields, and the two that are not `untieredCount` are what an absent ADDEnd produces:
+ * `unstampedCount` (the unattributed total the job-level sum needs while the payload ships a
+ * per-dimension half) and `findingsByThreat` (a dimension that published its count and no
+ * breakdown, so every bucket sum would be a sum of substituted zeros).
  */
 export interface LintMissingDatum {
   /** The body of counts whose arithmetic is unchecked: the job aggregate, or one dimension. */
   readonly scope: LintReconciliationScope;
   /** The field the arithmetic needs and the payload does not carry. */
-  readonly field: "untieredCount";
+  readonly field: "untieredCount" | "unstampedCount" | "findingsByThreat";
 }
 
 /**
@@ -1634,6 +1656,14 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
   const unstamped = perDimension.unstampedCount;
   const jobState = aggregate.state;
 
+  /*
+    THE DATA THE PAYLOAD NEVER PUBLISHED, collected as the legs discover them.
+
+    Declared HERE because the very first leg can add to it: the addends are the fields the wire made
+    optional, and every one of them that is absent makes its sum NOT COMPUTABLE rather than zero.
+  */
+  const missing: LintMissingDatum[] = [];
+
   /** The buckets this payload actually published, summed: an absent one is skipped, never a zero. */
   const sumBuckets = (buckets: Readonly<Partial<Record<Threat, number>>>): number =>
     THREAT_ORDER.reduce((total, threat) => total + (buckets[threat] ?? 0), 0);
@@ -1641,31 +1671,76 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
   const counted = (threat: Threat): number =>
     entries.reduce(
       (total, entry) =>
-        total + (entry.box.kind === "found-findings" ? entry.box.findingsByThreat[threat] ?? 0 : 0),
+        total +
+        (entry.box.kind === "found-findings"
+          ? entry.box.findingsByThreat?.[threat] ?? 0
+          : 0),
       0,
     );
 
-  const computedTotal =
-    entries.reduce(
-      (total, entry) => total + (entry.box.kind === "found-findings" ? entry.box.findingCount : 0),
-      0,
-    ) + (unstamped ?? 0);
+  /** Dimensions that RAN and published a count but no breakdown at all. */
+  const unpublishedBreakdown = entries.filter(
+    (entry) => entry.box.kind === "found-findings" && entry.box.findingsByThreat === undefined,
+  );
+  for (const entry of unpublishedBreakdown) {
+    missing.push({ scope: entry.name, field: "findingsByThreat" });
+  }
 
-  // THE TOTAL LEG, unchanged and strictly equal in every case.
-  if (computedTotal !== jobState.findingCount) {
-    return {
-      kind: "mismatch",
-      component: "findings",
-      computed: computedTotal,
-      reported: jobState.findingCount,
-    };
+  const attributedTotal = entries.reduce(
+    (total, entry) => total + (entry.box.kind === "found-findings" ? entry.box.findingCount : 0),
+    0,
+  );
+
+  /*
+    THE TOTAL LEG, and the one substitution it may never make: `unstampedCount ?? 0`.
+
+    `unstampedCount` is the unattributed half of this sum and the wire made it OPTIONAL, so it
+    arrives ABSENT often. Substituting the zero is what made the panel say "las dimensiones suman 3"
+    about a job whose five missing findings could perfectly well be the unattributed ones: a sum the
+    payload never published, rendered as a mismatch. An absent addend does not license that, and it
+    does not license `ok` either - the two directions are not the same:
+ *
+    - a sum BELOW the reported total is NOT COMPUTABLE without the addend (any non-negative value
+      could close it), so it answers `incomplete` and names the field;
+    - a sum ABOVE the reported total is still PROVABLE: that addend can only ADD, so nothing it
+      could hold makes a larger dimension sum fit. That direction keeps its mismatch.
+ *
+    A PRESENT `0` is a measurement and takes the unchanged path: the sum is computable, and both
+    numbers are stated exactly as before. And `{}` (nothing measured) is exempt on purpose: there is
+    no per-dimension sum to add up, and the surface already states that fact in its own words.
+
+    DEFECT RECORD `DR-01` (in `odd/tasks/ingest-lint-ui.md`) is the entry to read before touching
+    this leg: what the substitution did, and what is still OPEN. The wording for a `findingCount`
+    that arrives AFTER settle is decided by the producer's settle answer, not here - until that
+    answer lands, this rendering is DELIBERATELY PROVISIONAL, and it says so there.
+  */
+  if (unstamped !== undefined || perDimension.kind !== "measured") {
+    const computedTotal = attributedTotal + (unstamped ?? 0);
+    if (computedTotal !== jobState.findingCount) {
+      return {
+        kind: "mismatch",
+        component: "findings",
+        computed: computedTotal,
+        reported: jobState.findingCount,
+      };
+    }
+  } else if (attributedTotal !== jobState.findingCount) {
+    // The two directions are NOT the same answer: over is provable, under is not computable.
+    if (attributedTotal > jobState.findingCount) {
+      return {
+        kind: "mismatch",
+        component: "findings",
+        computed: attributedTotal,
+        reported: jobState.findingCount,
+      };
+    }
+    missing.push({ scope: "job", field: "unstampedCount" });
   }
 
   /*
     THE AGGREGATE LEG, at the wire's own value. Collected first and only reported at the end, so a
     provable contradiction below still wins over an unknown number here.
   */
-  const missing: LintMissingDatum[] = [];
   if (jobState.untieredCount === undefined) {
     /*
       ABSENT IS UNKNOWN, BUT AN OVER-COUNT IS STILL PROVABLE. `untieredCount >= 0`, so
@@ -1710,6 +1785,12 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
   */
   for (const entry of entries) {
     if (entry.box.kind !== "found-findings") continue;
+    /*
+      A DIMENSION WITH NO PUBLISHED BREAKDOWN IS CHECKED NOWHERE: already recorded above, and its
+      own sum would be `0 + untieredCount` against its count - the same substituted zero one scope
+      down. Its count still feeds the total leg, which is the number the payload did publish.
+    */
+    if (entry.box.findingsByThreat === undefined) continue;
     const tieredOnly = sumBuckets(entry.box.findingsByThreat);
     if (entry.box.untieredCount === undefined) {
       // The same provable direction as the job's leg: an absent addend can only ADD to the buckets,
@@ -1738,11 +1819,32 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
     }
   }
 
-  for (const threat of THREAT_ORDER) {
-    const computed = counted(threat);
-    const reported = jobState.findingsByThreat[threat] ?? 0;
-    if (computed !== reported) {
-      return { kind: "mismatch", component: threat, computed, reported };
+  /*
+    THE BUCKET LEGS, on the same asymmetry as the total leg, and skipped entirely when a dimension
+    published no breakdown at all.
+
+    Unattributed findings may carry ANY tier, so a bucket sum BELOW the job's is exactly the gap that
+    addend would explain: with it absent the comparison is not computable (recorded above, answered
+    `incomplete` at the end), and with it positive the leg already abstains. A sum ABOVE the job's is
+    provable either way - that addend can only ADD - so the over direction keeps its mismatch in both
+    cases, and a DECLARED zero demands the exact comparison, unchanged.
+
+    A dimension with no published `findingsByThreat` makes every one of these sums a sum of
+    substituted zeros, so no bucket leg runs: the `incomplete` collected above is the honest answer.
+  */
+  if (unpublishedBreakdown.length === 0) {
+    for (const threat of THREAT_ORDER) {
+      const computed = counted(threat);
+      const reported = jobState.findingsByThreat[threat] ?? 0;
+      if (unstamped === undefined) {
+        if (computed > reported) {
+          return { kind: "mismatch", component: threat, computed, reported };
+        }
+        continue;
+      }
+      if (computed !== reported) {
+        return { kind: "mismatch", component: threat, computed, reported };
+      }
     }
   }
 

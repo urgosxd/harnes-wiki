@@ -1258,7 +1258,7 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
             >
               {incomplete.missing.map((datum) => (
                 <li key={`${datum.scope}:${datum.field}`} data-scope={datum.scope}>
-                  {ingestText("lintIncompleteScopeRow")(datum.scope)}
+                  {ingestText("lintIncompleteScopeRow")(datum.scope, datum.field)}
                 </li>
               ))}
             </ul>
@@ -1334,9 +1334,15 @@ function DimensionLintCard({
     `data-threat-zero` and `data-threat-count="0"` instead. So a zero cannot wear HIGH's red, and a
     later rule cannot hand it one by accident, because there is nothing on the element to key on.
   */
+  /*
+    A BOX THAT PUBLISHED NO BREAKDOWN DRAWS NO TIER ROWS, and `{}` is how this component says
+    "there are none to draw". The ABSENCE is not a measurement and it is not drawn as one: the
+    reconciliation answers `incomplete` for a dimension that published a count and no buckets, so
+    this branch is reached only for a box whose member is `{}` - a published, empty breakdown.
+  */
   const tiers =
     box.kind === "found-findings"
-      ? box.findingsByThreat
+      ? box.findingsByThreat ?? NO_PUBLISHED_BUCKETS
       : box.kind === "found-nothing"
         ? NOTHING_FOUND_BUCKETS
         : undefined;
@@ -1887,6 +1893,16 @@ const NOTHING_FOUND_BUCKETS: Readonly<Partial<Record<Threat, number>>> = Object.
   MEDIUM: 0,
   LOW: 0,
 });
+
+/**
+ * The same shape for a box that published an EMPTY breakdown, and NOT the same fact.
+ *
+ * A `found-findings` box whose `findingsByThreat` is `{}` reported findings and no per-tier
+ * distribution: zero rows to draw, and no tier claimed as zero. Frozen and built once for the same
+ * reason as the measured zeros above - and it must never be confused with them, which is why the
+ * measured zeros live in their own constant instead of being reused here.
+ */
+const NO_PUBLISHED_BUCKETS: Readonly<Partial<Record<Threat, number>>> = Object.freeze({});
 
 /**
  * The three reasons a dimension's LINT did not run, each in the operator's own terms.

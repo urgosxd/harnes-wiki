@@ -1531,11 +1531,15 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
   });
 
   it("reports the two numbers when the total does not close", () => {
+    // `unstampedCount: 0` is DECLARED, and it is what makes this sum computable at all: an absent
+    // one is its own `incomplete` (see the pair below), because five unattributed findings would
+    // explain the gap this case is about. The subject here is the total leg, not the absence.
     expect(
       lintReconciliation(
         jobLint({
           findingCount: 8,
           findingsByThreat: { HIGH: 8 },
+          unstampedCount: 0,
           byDimension: { wiki: dimension(3, { HIGH: 3 }), kg: dimension(0) },
         }),
       ),
@@ -1571,11 +1575,14 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
   it("requires a bucket leg to close EXACTLY when nothing is reported as unattributed", () => {
     // The total closes (5 = 5) while the HIGH bucket does not (2 of 5): nothing in the payload
     // says where the other three went, so the bucket leg is a contradiction, not a remainder.
+    // `unstampedCount: 0` is DECLARED so the leg is computable: an absent addend would answer
+    // `incomplete` for the bucket sums too, and this case is about the exact comparison itself.
     expect(
       lintReconciliation(
         jobLint({
           findingCount: 5,
           findingsByThreat: { HIGH: 5 },
+          unstampedCount: 0,
           byDimension: { wiki: dimension(5, { HIGH: 2 }), kg: dimension(0) },
         }),
       ),
@@ -1614,13 +1621,14 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
     ).toEqual({ kind: "ok" });
   });
 
-  it("requires EXACT buckets when `unstampedCount` is absent, and reports the gap", () => {
+  it("requires EXACT buckets once the payload declares its unattributed findings", () => {
     expect(
       lintReconciliation(
         jobLint({
           findingCount: 3,
           findingsByThreat: { HIGH: 2, LOW: 1 },
           untieredCount: 0,
+          unstampedCount: 0,
           byDimension: {
             wiki: dimension(3, { HIGH: 2, LOW: 1 }, 0),
             kg: dimension(0),
@@ -1634,6 +1642,7 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
         jobLint({
           findingCount: 3,
           findingsByThreat: { HIGH: 3, LOW: 0 },
+          unstampedCount: 0,
           byDimension: { wiki: dimension(3, { HIGH: 2, LOW: 1 }), kg: dimension(0) },
         }),
       ),
@@ -1845,6 +1854,91 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
         }),
       ),
     ).toEqual({ kind: "incomplete", missing: [{ scope: "wiki", field: "untieredCount" }] });
+  });
+
+  /*
+    THE ADDEND THAT WAS NEVER PUBLISHED.
+
+    `unstampedCount` is the unattributed half of the total leg and the wire made it OPTIONAL, so it
+    arrives ABSENT often. The client used to substitute `0` for it and then RENDER the result: the
+    panel said "las dimensiones suman 3" about a payload that never said what the unattributed count
+    was. An absent addend licenses neither a mismatch nor `ok` in the direction it hides, and a
+    PRESENT `0` is a measurement that leaves the arithmetic exactly as it was. That asymmetry is the
+    whole rule: absent is unknown, zero is measured.
+  */
+  const threeOfEight = (unstampedCount?: number) =>
+    jobLint({
+      findingCount: 8,
+      findingsByThreat: { HIGH: 8 },
+      unstampedCount: unstampedCount as number,
+      byDimension: { wiki: dimension(3, { HIGH: 3 }, 0), kg: dimension(0) },
+    });
+
+  it("answers `incomplete`, never a substituted sum, when the addend is ABSENT", () => {
+    // 3 attributed against 8 reported: the five missing findings could be the unattributed ones, so
+    // the sum this leg would render is not computable. The field that is missing is NAMED.
+    const answer = lintReconciliation(threeOfEight());
+    expect(answer.kind).toBe("incomplete");
+    expect(answer.kind === "incomplete" ? answer.missing : []).toContainEqual({
+      scope: "job",
+      field: "unstampedCount",
+    });
+  });
+
+  it("proceeds exactly as today when that same addend is a PRESENT zero", () => {
+    // The asymmetry in one assertion: the payload is identical except that the producer PUBLISHED
+    // the zero, and a published zero is a measurement - the sum is computable, both numbers are
+    // stated, and nothing about the arithmetic changed.
+    expect(lintReconciliation(threeOfEight(0))).toEqual({
+      kind: "mismatch",
+      component: "findings",
+      computed: 3,
+      reported: 8,
+    });
+  });
+
+  it("never states a bucket SUM as a mismatch when the unattributed addend is absent", () => {
+    // The same payload's bucket leg: with the addend absent, "los recuentos de HIGH suman 3" is a
+    // claim the payload never made, so the over/under asymmetry decides it - under is not
+    // computable, over is provable.
+    expect(lintReconciliation(threeOfEight()).kind).toBe("incomplete");
+
+    // OVER is still provable: the job publishes no HIGH bucket at all, and a dimension reports two.
+    // That addend can only ADD to the job's buckets, so nothing it could hold explains a larger sum.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 2,
+          findingsByThreat: { MEDIUM: 2 },
+          byDimension: { wiki: dimension(2, { HIGH: 2 }, 0), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "HIGH", computed: 2, reported: 0 });
+  });
+
+  it("answers `incomplete` when a dimension published no `findingsByThreat` at all", () => {
+    // The dimension reports its count and no breakdown: summing its absent member as zero would
+    // render "los recuentos de HIGH suman 0" - a zero nobody published, beside a job that says 2.
+    // The wire type forbids the shape and a payload can still send it, so the cast lives here.
+    const byDimension = {
+      wiki: { findingCount: 2, blocked: false },
+      kg: dimension(0),
+    } as unknown as NonNullable<JobLintState["byDimension"]>;
+
+    const answer = lintReconciliation(
+      jobLint({
+        findingCount: 2,
+        findingsByThreat: { HIGH: 2 },
+        unstampedCount: 0,
+        untieredCount: 0,
+        byDimension,
+      }),
+    );
+    expect(answer.kind).toBe("incomplete");
+    expect(answer.kind === "incomplete" ? answer.missing : []).toContainEqual({
+      scope: "wiki",
+      field: "findingsByThreat",
+    });
   });
 
   it("reports ok when there is no readable lint to compute against", () => {

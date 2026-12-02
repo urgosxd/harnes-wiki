@@ -948,9 +948,14 @@ export const INGEST_TEXTS = {
      * `sin tier` is the declared bucket's name (`untieredRow`), so a reader can match this row against
      * the strip's own heading; `desconocido` says the COUNT is what the payload never published. A
      * scope this build cannot name keeps the wire's token instead of an invented label.
+     *
+     * `field` DECIDES THE SECOND HALF, because the datum that is missing decides what the reader has
+     * to go and ask for: an untiered count, an unattributed count, or a dimension's whole breakdown.
+     * One sentence for all three would name the wrong field - "recuento sin tier" beside a missing
+     * `unstampedCount` is a claim about which number is unknown.
      */
-    lintIncompleteScopeRow: (scope: string): string =>
-      `${INCOMPLETE_SCOPE_WORDS[scope] ?? scope}: recuento sin tier desconocido`,
+    lintIncompleteScopeRow: (scope: string, field: string): string =>
+      `${INCOMPLETE_SCOPE_WORDS[scope] ?? scope}: ${INCOMPLETE_FIELD_WORDS[field] ?? field}`,
 
     // -----------------------------------------------------------------------
     // The CORPUS lint: whole-corpus, on demand, stamped
@@ -1201,6 +1206,24 @@ const RUN_SCOPE_WORDS: Readonly<Record<string, string>> = {
  */
 const INCOMPLETE_SCOPE_WORDS: Readonly<Record<string, string>> = {
   job: INGEST_TEXTS.es.lintIncompleteScopeJob,
+};
+
+/**
+ * The second half of a row, one wording per field `missing` can name.
+ *
+ * The three addends the wire made optional, and what a reader has to chase for each:
+ *
+ *  - `untieredCount`: the scope reported findings and its tiers do not close, so its untiered count
+ *    is the number nobody published;
+ *  - `unstampedCount`: the job ships a per-dimension half and never says how many findings carry no
+ *    attribution, so no total can be added up;
+ *  - `findingsByThreat`: a dimension published its count and no breakdown at all, so every bucket
+ *    sum would be a sum of zeros nobody measured.
+ */
+const INCOMPLETE_FIELD_WORDS: Readonly<Record<string, string>> = {
+  untieredCount: "recuento sin tier desconocido",
+  unstampedCount: "recuento sin procedencia desconocido",
+  findingsByThreat: "recuento por tier no publicado",
 };
 
 /** The locales this build ships. Derived from the map, so it cannot list a locale that is not one. */

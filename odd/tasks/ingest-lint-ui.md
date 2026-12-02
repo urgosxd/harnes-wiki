@@ -1702,3 +1702,64 @@ exacta de `omittedQuestions`. Un lector probado contra una paráfrasis es el def
 Cambio solo de documentación en `odd/tasks/ingest-lint-ui.md`, sin código y sin tests nuevos: no hay
 comportamiento que fijar, y la evidencia de la sonda es del productor/lead, no reproducida en esta
 escritura.
+
+L33 — DOS COMMITS CERRARON TRES DEFECTOS DE AUSENCIA Y LA SUMA CON UN CERO QUE NADIE PUBLICÓ
+(`d68b6e0` y el commit de esta entrada, sobre `71a1e54`).
+
+1. `d68b6e0` — LA FRANJA LEE EL LINT POR SU GUARDA, Y LA FRASE NOMBRA SU SUJETO. Tres defectos
+   confirmados por la auditoría de 19 miembros: (a) `IngestJobView.tsx:942` leía los recuentos de
+   `job.lint` CRUDO, así que un payload con `findingCount > 0` y sin `findingsByThreat` rompía el
+   render con `TypeError: Cannot read properties of undefined (reading 'HIGH')` y vaciaba el panel
+   entero; ahora todo pasa por `readJobLint`; (b) `mismatchSentence` descartaba `failure.scope`, y
+   una suma de UNA dimensión se anunciaba con el TRABAJO como sujeto; (c) con `byDimension.kg`
+   ausente, la reconciliación aritmetizaba la entrada faltante como 0 y producía una sentencia de
+   mismatch que ADEMÁS suprime todas las cajas, así que `No hay entrada para esta dimensión` era
+   inalcanzable. Cuatro tests nuevos, uno por caso, y tres mutaciones con su línea restaurada.
+
+2. El commit de esta entrada — NUNCA SUMAR UN SUMANDO QUE EL PAYLOAD NO PUBLICÓ. Ver `DR-01`.
+
+DR-01 — REGISTRO DE DEFECTO: `(unstamped ?? 0)` SOBRE UN SUMANDO NO PUBLICADO, EN UN TOTAL QUE SE
+DIBUJA. Estado: PARCIALMENTE CERRADO, con un condicionante ABIERTO que decide el productor.
+
+  QUÉ ESTABA MAL. `lintReconciliation` (`web/src/lib/ingest.ts`, pata del total) sumaba los
+  `findingCount` de `byDimension` y, cuando `unstampedCount` venía AUSENTE, sustituía `0` y
+  comparaba. El resultado se RENDERIZABA: con 3 findings atribuidos y 8 informados por el trabajo, el
+  panel decía "las dimensiones más los findings sin procedencia suman 3, mientras que el trabajo
+  informa 8". La mitad "más los findings sin procedencia" era una suma que el payload nunca publicó:
+  nadie dijo cuántos findings no tienen procedencia. Lo mismo en la pata de buckets ("los recuentos
+  por dimensión suman 3") y en una dimensión que informa su `findingCount` y omite
+  `findingsByThreat` por completo (sumada como `0 + 0 + 0`). Un `0` publicado es una MEDICIÓN; uno
+  sustituido es una invención, y la diferencia entre "no hay" y "no me dijeron" es la misma que esta
+  pantalla ya hace entre `clean`, `not-run` y `unreadable`.
+
+  DÓNDE ESTABA. `web/src/lib/ingest.ts`: `attributedTotal + (unstamped ?? 0)` en la pata del total,
+  `entry.box.findingsByThreat[threat] ?? 0` en la pata de buckets, y `sumBuckets` sobre un
+  `findingsByThreat` que la guarda normalizaba a `{}` tanto para "publicado y vacío" como para
+  "ausente".
+
+  QUÉ CAMBIÓ. Un sumando AUSENTE ya no produce una suma: la pata del total y la de buckets distinguen
+  las DOS direcciones. Por DEBAJO de lo informado la suma NO ES COMPUTABLE (cualquier valor no
+  negativo podría cerrarla) → `incomplete` nombrando el campo (`unstampedCount`, o `findingsByThreat`
+  y su dimensión). Por ENCIMA sigue siendo PROBABLE (el sumando solo puede sumar) → `mismatch` como
+  antes. Un `0` PRESENTE conserva el camino de siempre, y `{}` (nada medido) queda exento porque no
+  hay suma por dimensión que sumar y la superficie ya lo dice con sus propias palabras. La guarda
+  conserva la AUSENCIA del miembro en la caja (`findingsByThreat?`), que es lo que hace la distinción
+  posible. Tests: el par de asimetría (ausente → `incomplete`; `0` presente → la aritmética de
+  siempre), el bucket sin suma, y la dimensión sin desglose.
+
+  CONDICIONANTE ABIERTO — QUÉ LO LEVANTA. La REDACCIÓN FINAL para un `findingCount` que llega TARDE
+  (después de que el trabajo settleó) NO está decidida acá: la decide la RESPUESTA DE SETTLE del
+  productor — si el `findingCount` del KG llega EN el settle o DESPUÉS de él. Si llega después, el
+  total que hoy se informa puede ser el de una ejecución incompleta, y entonces ni `incomplete` ni
+  `mismatch` son la frase final: hará falta una tercera que diga que el número todavía se está
+  completando. Hasta que esa respuesta llegue, este render es DELIBERADAMENTE PROVISIONAL, y
+  provisional quiere decir con fecha de revisión, no "ya está": el levantamiento del condicionante es
+  la respuesta de settle del productor, no una decisión de este lado. La marca vive también en el
+  código, en el comentario de la pata del total (`DR-01`), para que quien edite esa rama la lea ANTES
+  de tocar el sumando.
+
+  NOTA DE MÉTODO. Cinco fixtures existentes tuvieron que DECLARAR `unstampedCount: 0` para conservar
+  su sujeto (una suma computable), y una conservó su aserción sin cambios: la ausencia que antes se
+  leía como cero ahora es su propio `incomplete`, y dejar esos fixtures como estaban habría hecho que
+  probaran la regla nueva sin decirlo. Un fixture que cambia de significado en silencio es
+  indistinguible de un test debilitado.
