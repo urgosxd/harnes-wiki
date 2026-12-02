@@ -1878,8 +1878,48 @@ que un dato declarado en un fixture puede tener.
 
 BASE MEDIDA, NO IMPRESIÓN. Setenta y un fixtures declaran `unstampedCount: 0`. Una muestra
 independiente de catorce encontró que cada uno era **justificado** o **inerte**, y ninguno
-**fabricado**. Doce fixtures son el caso **inerte** (`ingest-lint-view.test.tsx`, alrededor de L179,
-213, 226, 258, 278, 346, 432, 653, 870, 896, 919 y 1204 en la numeración previa a la corrección).
+**fabricado**. Doce fixtures son el caso **inerte**. El nombre que se les da es el TÍTULO del test,
+no su línea, y todos comparten la misma razón de fondo: el fixture fija `findingCount` a través del
+helper `lint()` y NO construye la mitad por dimensión, así que `lintReconciliation` responde `ok`
+antes de que la pata del total llegue a correr y el `unstampedCount: 0` heredado del helper NUNCA se
+lee. Los doce, en `web/src/components/ingest-lint-view.test.tsx`, con lo que cada uno construye:
+
+1. `reports the total and the threats that are actually present` — `lint({ findingCount: 3,
+   findingsByThreat: { HIGH: 2, LOW: 1 } })`, sin `byDimension`; el sujeto es el total y los buckets.
+2. `says the ingest was blocked when the lint blocked it` — `lint({ findingCount: 1, blocked: true })`,
+   sin `byDimension`; el sujeto es la oración de bloqueo.
+3. `says where the per-rule detail IS, without linking anywhere` — `lint({ findingCount: 1 })`, sin
+   `byDimension`; el sujeto es la nota de dónde vive el detalle.
+4. ``titles the strip `Decisión de lint`, in those exact words`` — `lint({ findingCount: 77 })` más las
+   `dimensions` del wire, que no son el `byDimension` del lint; el sujeto es el título.
+5. `says the decision is over THIS job's findings, and that only the KG can block` —
+   `lint({ findingCount: 77, findingsByThreat: { HIGH: 2 } })`, sin `byDimension`; el sujeto es el
+   alcance de la decisión.
+6. `names no dimension and claims no per-dimension coverage, in any of the five states` — cinco
+   estados y NINGUNO con `byDimension`; el sujeto es la ausencia de cobertura por dimensión.
+7. `is still exactly ONE strip for the whole job, never one per dimension` — `lint({ findingCount: 2,
+   findingsByThreat: { HIGH: 2 } })` y dos `dimensions` del wire; el sujeto es cuántos strips hay.
+8. `keeps the lint out of the cards entirely` — `lint({ findingCount: 2, verdict: "dismiss" })`, sin
+   `byDimension`; el sujeto es lo que dicen las tarjetas de dimensión.
+9. `renders the lint strip AFTER the compile it comments on` — `lint({ findingCount: 1 })`, sin
+   `byDimension`; el sujeto es el orden en el DOM.
+10. `keeps no lint history: a replaced lint replaces the strip` — dos renders, el segundo con
+    `lint({ findingCount: 0 })`, ninguno con `byDimension`; el sujeto es que no hay historia.
+11. `issues no request while drawing every state it knows` — `lint({ findingCount: 3 })` más las
+    `dimensions` del wire; el sujeto es el espía de `fetch`.
+12. ``draws NO block when the build does not carry `byDimension` at all`` — el sujeto es justamente la
+    AUSENCIA de `byDimension`, con `lint({ findingCount: 3 })`: el caso más inerte de los doce.
+
+CITA RESOLUBLE O NADA. Toda cita `path:line` de esta bitácora tiene que resolver en la revisión en la
+que se lee: una cita que apunta a otra cosa es peor que ninguna, porque el próximo lector sigue el
+número, encuentra otro fixture y concluye que la afirmación es falsa —o, peor, que es verdadera por el
+test equivocado—. Por eso los doce se nombran por título y no por línea: los títulos envejecen mejor
+que los números, que se corren con cada edición del archivo. La prueba está en la lista que esta
+entrada usaba antes —alrededor de L179, 213, 226, 258, 278, 346, 432, 653, 870, 896, 919 y 1204—: esos
+números ya no resuelven, y no por un corrimiento del archivo sino porque nunca fueron exactos. En el
+archivo actual L213 y L870 son líneas en blanco (L870 cae justo antes del `describe`), L226 y L258 son
+comentarios dentro de tests vecinos, L346 y L278 caen dentro del cuerpo del test anterior, L896 es el
+cierre de un `it` ajeno y L919 un `try`. Una lista así obliga a adivinar cuál era el fixture.
 
 LA REGLA QUE SE SIGUE, Y ES LA QUE JUSTIFICA LA MUESTRA. Un dato declarado y un dato supuesto se ven
 idénticos en un diff; lo único que los distingue es la CONSTRUCCIÓN. Por eso la muestra —y no la
@@ -1888,3 +1928,8 @@ aserción no puede saber si el cero se lee, y el fixture solo lo dice si alguien
 
 SUITE AL CERRAR ESTA ENTRADA. `cd web && npx vitest run` → 27 archivos, 788 tests, 788 passed
 (14.96s). Sin cambios de código en este commit: la entrada documenta una taxonomía ya adoptada.
+
+CORRECCIÓN DE LAS DOCE CITAS (commit doc-only). `cd web && npx vitest run` en el árbol corregido →
+27 archivos, 788 tests, 788 passed (14.77s). Los doce títulos se verificaron inertes contra el archivo
+actual, que es byte a byte igual al de la base medida (`3e5639c`): ningún fixture cambió de estado, así
+que lo único que se reescribió es la forma de nombrarlos.
