@@ -117,6 +117,24 @@ import { SpacedParts } from "./spaced-parts.tsx";
 export const DIMENSION_FINDINGS_TESTID = "lint-dimension-findings";
 
 /**
+ * THE TOGGLE'S TEST ID, AND IT IS EXPORTED BECAUSE IT IS A CROSS-COMPONENT CONTRACT.
+ *
+ * The control lives in this file, but it is RESOLVED from another one: the KG's index opens a
+ * collapsed section through that section's own control (`IngestJobView`, `revealThroughControl`),
+ * and it has to find the control by a STABLE IDENTITY rather than by a loose `[aria-expanded]`
+ * attribute - any future collapsible control rendered inside the section would match the attribute
+ * too, and being clicked instead would look like an anchor that does nothing.
+ *
+ * Once the selector is a test id, the string lives on two sides, and a bare literal written in both
+ * would be the same lax coupling one level down - except it would fail at RUNTIME, on a click,
+ * instead of at the compiler. So there is ONE declaration and both sides import it: renaming or
+ * reshaping this id must break `tsc`, never a click.
+ */
+export function dimensionFindingsToggleTestId(dimension: DimensionName): string {
+  return `${DIMENSION_FINDINGS_TESTID}-${dimension}-toggle`;
+}
+
+/**
  * The fields of a finding this section DRAWS. `severity` is not among them, by design.
  *
  * THE TIER IS TWO FIELDS, because the wire has THREE distinct facts here and not two: a threat this
@@ -321,7 +339,7 @@ export function DimensionFindings({
       <button
         type="button"
         className="button button--small lint-findings__toggle"
-        data-testid={testId(`${dimension}-toggle`)}
+        data-testid={dimensionFindingsToggleTestId(dimension)}
         aria-expanded={open}
         aria-controls={listId(dimension)}
         onClick={() => setOpen((current) => !current)}

@@ -4189,6 +4189,54 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     expect(screen.getAllByTestId("lint-dimension-findings-row")).toHaveLength(1);
   });
 
+  /*
+    THE ANCHOR BINDS THE SECTION'S CONTROL BY IDENTITY, NOT BY ATTRIBUTE.
+
+    `revealThroughControl` used to resolve the control with `[aria-expanded="false"]`, which is a
+    dependency on DOM neighbours the anchor does not own: the first collapsible control anyone
+    rendered inside that section would be the one activated, and the symptom - "the anchor does
+    nothing" - names neither the row nor the decoy. This fixture puts exactly such a control inside
+    the section and FIRST in document order, so the loose attribute selector resolves to it.
+
+    THE THREE FACTS ARE READ IN THE ONLY ORDER THAT MEANS ANYTHING, and they are asserted together:
+    the section's control opened, the decoy did NOT, and the detail the row promises is present with
+    the key the row declared. (1) is what makes (2) a fact rather than an absence - "the decoy was
+    not clicked" would also pass if the anchor had clicked nothing at all, which is the dead link
+    this whole fix exists to prevent.
+  */
+  it("clicks the section's own control, not a decoy inside it that also declares aria-expanded", () => {
+    renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
+
+    const section = document.getElementById("lint-dimension-page-findings-kg") as HTMLElement;
+    expect(section).not.toBeNull();
+    const decoy = document.createElement("button");
+    decoy.setAttribute("type", "button");
+    decoy.setAttribute("aria-expanded", "false");
+    decoy.setAttribute("data-testid", "decoy-collapsible");
+    decoy.addEventListener("click", () => decoy.setAttribute("aria-expanded", "true"));
+    section.prepend(decoy);
+
+    const row = indexRows().find((indexed) => indexed.getAttribute("data-source") === "findings");
+    expect(row).toBeDefined();
+    const link = within(row as HTMLElement).getByTestId("lint-kg-index-kg-link");
+    fireEvent.click(link);
+
+    // (1) THE SECTION'S OWN CONTROL opened: the anchor went through the only owner of that state.
+    expect(screen.getByTestId("lint-dimension-findings-kg-toggle").getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    // (2) THE DECOY IS UNTOUCHED, read off the decoy's own attribute and not off a spy.
+    expect(decoy.getAttribute("aria-expanded")).toBe("false");
+    // (3) AND THE LANDING IS REAL: the detail node exists and carries the row's own match key.
+    const detail = document.getElementById((link.getAttribute("href") ?? "").slice(1));
+    expect(detail).not.toBeNull();
+    expect(detail?.getAttribute("data-detail-key")).toBe(
+      (row as HTMLElement).getAttribute("data-detail-key"),
+    );
+    // The door really opened: what it was hiding is drawn now.
+    expect(screen.getAllByTestId("lint-dimension-findings-row")).toHaveLength(1);
+  });
+
   it("marks a row whose detail is collapsed, and stops marking it once the section is open", async () => {
     renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
 

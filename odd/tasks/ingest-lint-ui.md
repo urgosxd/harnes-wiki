@@ -2663,3 +2663,54 @@ GATES (sobre el índice del commit, `git checkout-index -a` a un directorio temp
 `node_modules` symlinkado): `npx tsc --noEmit` → exit 0; `npx vitest run` → `Test Files 27 passed
 (27)`, `Tests 828 passed (828)`; `npm run build` → built (302 modules, `dist/assets`)
 escrito. Sin push, sin amend, sin stash.
+
+L49 — EL ANCLA ATA EL CONTROL DE SU SECCIÓN POR IDENTIDAD, NO POR ATRIBUTO, Y UN SEÑUELO LO PRUEBA
+(`web/src/components/IngestJobView.tsx`, `web/src/components/dimension-findings.tsx`,
+`web/src/components/ingest-lint-view.test.tsx` y este documento).
+
+CORRECCIÓN A L48: el ancla ya NO busca el control con `[aria-expanded="false"]`. Ese selector era una
+dependencia de vecinos del DOM que el ancla no posee: cualquier control colapsable que alguien renderice
+más adelante dentro de la sección —y lo va a haber— se come el clic, y el síntoma que se reporta es «el
+ancla no hace nada», que no nombra ni la fila ni el señuelo. Un selector laxo no falla: elige otra cosa y
+se disfraza de enlace muerto. Ahora el ancla resuelve el control por su test id
+(`dimensionFindingsToggleTestId`), o sea por la identidad del control y no por un atributo que cualquiera
+puede llevar.
+
+SIGUE HABIENDO UNA SOLA FUENTE DE VERDAD, y ahora es literalmente el mismo resolutor: `sectionControl`
+busca ese control y lo usan LAS DOS MITADES —`revealThroughControl` lo activa, `useSectionOpen` lee su
+`aria-expanded`—, así que no hay un segundo booleano de «está abierto» ni dos selectores que puedan
+divergir. «Ya está abierto» sigue siendo un no-op, pero ahora la guarda es el `aria-expanded` DEL PROPIO
+CONTROL: activar un control abierto lo cerraría, y un `[aria-expanded="false"]` que no encuentra nada ya
+no es lo que decide.
+
+EL TEST ID ES UN CONTRATO ENTRE DOS ARCHIVOS, ASÍ QUE TIENE UNA SOLA CASA. El control lo dibuja
+`dimension-findings.tsx` y lo resuelve `IngestJobView.tsx`: un literal en ambos lados sería el mismo
+acoplamiento laxo una capa más abajo, sólo que fallaría en RUNTIME, en un clic, en vez de en el
+compilador. Se exporta `dimensionFindingsToggleTestId(dimension)` desde el archivo que dibuja el control,
+los dos lados la importan, y la declaración dice que renombrarla tiene que romper `tsc` y nunca un clic.
+
+EL TEST DEL SEÑUELO, Y POR QUÉ EXISTE. El fixture mete un `<button aria-expanded="false">` POSTIZO dentro
+de la sección, PRIMERO en orden de documento (o sea, es exactamente a quien resuelve el selector viejo), y
+afirma las TRES cosas juntas, en el único orden que significa algo: (1) el control de la sección lee
+`aria-expanded="true"`, (2) el señuelo sigue en `"false"` —leído de su propio atributo, no de un spy— y
+(3) el nodo de detalle de esa fila existe y lleva el `data-detail-key` que la fila declara. La (1) es lo
+que convierte la (2) en un hecho en vez de una ausencia: «no se clickeó el señuelo» también pasaría si el
+ancla no hubiera clickeado NADA, que es justo el enlace muerto que este arreglo evita. El test existe
+porque un selector laxo rompe en silencio y se lee como «el link no anda».
+
+ROJOS POR MUTACIÓN. (i) Vuelto el lookup al selector por atributo
+(`section.querySelector('[aria-expanded="false"]')?.click()`, lanzado desde la copia de descarte):
+`× clicks the section's own control, not a decoy inside it that also declares aria-expanded` →
+`AssertionError: expected 'false' to be 'true'`; restaurado el lookup por identidad, verde otra vez.
+(ii) Renombrada la constante en UN solo lado (`dimensionFindingsToggleId` en `dimension-findings.tsx`,
+import intacto en `IngestJobView.tsx`): `tsc --noEmit` falla con
+`src/components/IngestJobView.tsx(34,29): error TS2724: '"./dimension-findings.tsx"' has no exported
+member named 'dimensionFindingsToggleTestId'` — el contrato rompe en el compilador, no en el clic.
+
+LOS PINS PREVIOS SIGUEN VERDES: el ancla expande su sección y aterriza; el marcador desaparece al abrir,
+tanto por el ancla como por el control; una fila con el detalle ya visible no lleva marcador y el clic
+igual aterriza.
+
+GATES (sobre el índice del commit): `npx tsc --noEmit` → exit 0; `npx vitest run` → `Test Files 27
+passed (27)`, `Tests 829 passed (829)`; `npm run build` → built (302 módulos, `dist/assets`). Sin push,
+sin amend, sin stash.

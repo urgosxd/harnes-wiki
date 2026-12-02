@@ -31,7 +31,7 @@ import {
   type Threat,
 } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
-import { DimensionFindings } from "./dimension-findings.tsx";
+import { DimensionFindings, dimensionFindingsToggleTestId } from "./dimension-findings.tsx";
 import { LintRuns } from "./lint-runs.tsx";
 import { SpacedParts } from "./spaced-parts.tsx";
 
@@ -1660,7 +1660,7 @@ function KgFindingsIndex({
   // The section's own state, OBSERVED and never owned here (see `useSectionOpen`), and the per-source
   // breakdown of the count the header states. Both are read before the early return below, because a
   // hook may not be skipped by a branch.
-  const sectionOpen = useSectionOpen(pageSectionId);
+  const sectionOpen = useSectionOpen(pageSectionId, dimension);
   const sourceCounts = kgIndexSourceCounts(rows);
 
   // Nothing to index: a box whose KG published nothing draws no section, not an empty one.
@@ -1759,7 +1759,7 @@ function KgFindingsIndex({
                 className="kg-index__link"
                 href={`#${row.detailId}`}
                 data-testid={`lint-kg-index-${dimension}-link`}
-                onClick={() => revealThroughControl(row, pageSectionId)}
+                onClick={() => revealThroughControl(row, pageSectionId, dimension)}
               >
                 {row.identity}
               </a>
@@ -1870,10 +1870,13 @@ function kgIndexSourceCounts(
  * AN OBSERVER AND NOT A CLICK LISTENER. A click on the control is only one of the ways the attribute
  * changes - a keyboard activation, a programmatic `.click()` from an anchor, and any future control
  * all reach the same commit - and listening for clicks would have covered exactly one of them.
+ * The attribute is observed on the SECTION, but the control it is read FROM is resolved by identity
+ * (`sectionControl`), so a second collapsible control inside the section can never be mistaken for
+ * the owner of this state.
  * Not observing `childList` is deliberate: the rows appearing inside the section are not a change of
  * "is it open", and observing them would re-render this index on every unrelated commit below it.
  */
-function useSectionOpen(sectionId: string): boolean {
+function useSectionOpen(sectionId: string, dimension: DimensionName): boolean {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -1883,7 +1886,7 @@ function useSectionOpen(sectionId: string): boolean {
     if (section === null) return undefined;
 
     const read = (): void => {
-      const control = section.querySelector("[aria-expanded]");
+      const control = sectionControl(section, dimension);
       setOpen(control?.getAttribute("aria-expanded") === "true");
     };
 
@@ -1895,9 +1898,30 @@ function useSectionOpen(sectionId: string): boolean {
       subtree: true,
     });
     return () => observer.disconnect();
-  }, [sectionId]);
+  }, [sectionId, dimension]);
 
   return open;
+}
+
+/**
+ * THE SECTION'S OWN CONTROL, FOUND BY IDENTITY AND NEVER BY ITS ATTRIBUTE.
+ *
+ * The section owns exactly one thing this index cares about - whether it is open - and it says so
+ * on ONE control whose test id is a shared contract (`dimensionFindingsToggleTestId`, imported from
+ * the file that draws it). The attribute was the tempting selector and the wrong one: a loose
+ * `[aria-expanded]` makes the anchor depend on DOM neighbours it does not own, so the first
+ * collapsible control anyone renders inside the section would be the one activated, and the symptom
+ * would be reported as "the anchor does nothing". A test id names the control itself, so a decoy
+ * cannot capture either half of this pair.
+ *
+ * BOTH HALVES GO THROUGH HERE ON PURPOSE. `revealThroughControl` activates this control and
+ * `useSectionOpen` reads its state; resolving it twice with two selectors is how the two would drift
+ * apart into two opinions about the same section.
+ */
+function sectionControl(section: HTMLElement, dimension: DimensionName): HTMLElement | null {
+  return section.querySelector<HTMLElement>(
+    `[data-testid="${dimensionFindingsToggleTestId(dimension)}"]`,
+  );
 }
 
 /**
@@ -1908,18 +1932,23 @@ function useSectionOpen(sectionId: string): boolean {
  * opening a second source of truth beside it. A boolean of our own that the section never reads would
  * be a second truth with a scroll on top.
  *
- * ALREADY OPEN IS A NO-OP, and so is a row whose detail is drawn unconditionally: the selector asks for
- * a control that says `aria-expanded="false"` and finds nothing in either case, which is why the
- * already-visible rows need no branch of their own. The scroll runs AFTER the click so that it lands on
- * a node whose content exists by then - the target itself is the section's wrapper, which is in the DOM
- * either way, and the rows that fill it arrive with the same commit.
+ * ALREADY OPEN IS A NO-OP, and so is a row whose detail is drawn unconditionally: the control is now
+ * found by identity and its own state decides, so the guard is `aria-expanded="false"` ON THAT
+ * CONTROL - an already-open section is left open, and a row with no `behindControl` never gets here.
+ * The scroll runs AFTER the click so that it lands on a node whose content exists by then - the target
+ * itself is the section's wrapper, which is in the DOM either way, and the rows that fill it arrive
+ * with the same commit.
  */
-function revealThroughControl(row: KgIndexRow, sectionId: string): void {
+function revealThroughControl(row: KgIndexRow, sectionId: string, dimension: DimensionName): void {
   if (!row.behindControl) return;
 
   const section = document.getElementById(sectionId);
   if (section === null) return;
-  section.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+  // FOUND BY IDENTITY (see `sectionControl`), so nothing else inside the section can be clicked on
+  // this row's behalf. The guard asks the control itself and not a remembered flag: clicking a
+  // control that is already open would CLOSE it, so "already open" stays a no-op.
+  const control = sectionControl(section, dimension);
+  if (control?.getAttribute("aria-expanded") === "false") control.click();
 
   const detail = document.getElementById(row.detailId);
   if (detail !== null && typeof detail.scrollIntoView === "function") {
