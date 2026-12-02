@@ -38,6 +38,14 @@ finding HIGH aquí no puede rechazar un trabajo.`) se renderiza solo con `blocke
 `decisión de lint`— porque el mismo concepto tenía dos nombres en la misma pantalla; la afirmación, la
 condición y el acoplamiento no se tocaron.)
 
+Nota de método, sobre las citas `path:line` de este documento (no es un `S#`): una cita puede estar en
+tres estados y no en dos. RESUELVE cuando al abrir la revisión leída la línea contiene la
+construcción que la oración nombra. RESOLVIÓ en otra revisión y hoy no: es **stale**, y es un
+problema de MANTENIMIENTO — la evidencia existió y se puede recuperar del historial. NUNCA RESOLVIÓ:
+nació falsa y es un problema de ORIGEN — no hay revisión que la haga verdadera, así que no se
+"actualiza", se reemplaza por la línea real o se borra. Las citas a archivos de OTRO repositorio no
+son ninguno de los tres estados: no son verificables desde acá y se marcan así, una por una.
+
 S12 — Cada caja se nombra por lo que la PRODUCE, nunca por la dimensión sola: la del KG es `Linter de KG` y la del wiki es `Comprobación de citas malformadas (wiki)`, con una línea adentro que dice `Las 26 reglas de lint de wiki no se ejecutan durante la ingesta: se ejecutan sobre el corpus completo.` Un nombre de dimensión que este build no sabe describir se renderiza crudo, tal como lo manda el wire. (Decisión del owner: el número no cambia —KG 118, wiki 0—; solo el nombre y una oración de alcance, porque la ingesta corre UNA sola regla de wiki y el título `wiki` reclamaba el linter de 26 reglas.)
 
 ## Contract
@@ -202,7 +210,7 @@ la hora de ingestar es **UNA regla**, `classifyDocumentThreats → checkPageMalf
 (`classify-document.ts:58-60`). **Ninguna de las 26 reglas del wiki-linter corre en la ingesta**:
 esas corren solo vía `lint()` sobre el corpus completo. Esa cita vive en el árbol del compilador y no
 se puede abrir desde acá; se toma como evidencia del owner, igual que
-`blocking-eligibility.ts:40`.
+`blocking-eligibility.ts:40`, cita que tampoco es verificable desde acá.
 
 LA CONSECUENCIA ERA DE COPIA, NO DE NÚMEROS. Los conteos están bien —KG 118, wiki 0— y ninguna
 lógica cambió. Lo que estaba mal era el NOMBRE: una caja titulada `wiki` se lee como el veredicto
@@ -1252,7 +1260,9 @@ reports the real message`). El árbol `server/` está intacto respecto de `0da91
 esta entrega; no se tocó ni un archivo del server.
 
 L17 — P0 DE FORMA: EL LECTOR LEÍA UNA CODIFICACIÓN QUE INVENTAMOS (S15, S15.1, F18). (a) EL SÍNTOMA,
-en pantalla: `El lint por dimensión de este payload no se pudo leer` (`IngestJobView.tsx:1021-1023`)
+en pantalla: `El lint por dimensión de este payload no se pudo leer` (la oración vive en
+`web/src/lib/ingest-texts.ts:440` y la dibuja `IngestJobView.tsx:1215`; la cita anterior apuntaba a
+la fila por tier de la franja, que no es de dónde sale la oración)
 sobre payloads legales. (b) EL PAYLOAD REAL, el que el productor publica: el wiki con
 `{"status":"not-measured","reason":"lint-timeout","detail":"…"}` y `findingCount: 889`, el kg con
 `{"status":"complete"}` y `findingCount: 200`. (c) EL PUNTO DE RECHAZO, exacto: `readMeasurement`
@@ -1274,7 +1284,7 @@ transporta y no se dibuja, y las contradicciones se declaran `unreadable` en vez
 `not-run`, una `reason` vacía o no-string, un `detail` no-string). (f) LOS NUEVE FIXTURES DE
 `ingest.test.ts` QUE FIJABAN LA INVENCIÓN se movieron a la forma real y el resto se reemplazó por los
 casos del registro (los tres `status`, el `detail` transportado, las contradicciones); el fixture
-equivalente de `dimension-findings.test.tsx:770` —autorizado por el owner como "esa línea y nada
+equivalente de `dimension-findings.test.tsx:1208` —autorizado por el owner como "esa línea y nada
 más", porque es el MISMO defecto— pasó a `measurement: { status: "complete" }` con su sujeto intacto
 (el singular dentro de una frase exacta). (g) RED/GREEN observados, en el árbol de trabajo:
 `npx vitest run src/lib/ingest.test.ts src/components/ingest-lint-view.test.tsx` → antes del arreglo
@@ -1339,7 +1349,7 @@ otra aserción previa se tocó. (f) LO QUE NO SE TOCÓ, y por qué: `ingest.ts` 
 wire NO trae un bucket untiered por dimensión, así que `Σ dimensiones + unstamped = findingCount` y las
 patas por tier siguen exactamente como están; un cuarto bucket del lado del wire sería inventar un
 campo. Tampoco se tocaron `lint-runs.tsx`, el `IngestJobView.tsx` ni la declaración de las 26 reglas
-(`ingest-texts.ts:508`). (g) GATES OBSERVADOS sobre un árbol que es HEAD más SOLO los cinco archivos de
+(`ingest-texts.ts:509`). (g) GATES OBSERVADOS sobre un árbol que es HEAD más SOLO los cinco archivos de
 esta unidad (`git archive HEAD` a un `mktemp -d` con `web/node_modules` enlazado; el worker no stagea
 ni commitea, así que exportar el índice era imposible sin tocar el índice real, y esta copia reproduce
 el árbol del commit): `tsc --noEmit` limpio, **683 tests en 27 archivos, 0 fallos** (base 670; +13 es la
@@ -1474,8 +1484,8 @@ pin de regresión no tiene RED), así que se midieron por MUTACIÓN sobre una ex
 dos pines previos incluidos — con el archivo de producción restaurado intacto. (g) GATES observados
 sobre el índice propio: `12161c4` → tsc limpio, 27 archivos / 755 tests, build OK; `3b770e2` → tsc
 limpio, 27 archivos / 759 tests, build OK. (h) LO QUE ESTA UNIDAD NO ESCRIBIÓ, y por qué: el pedido de
-"tarjetas de dimensiones durante el compile" YA ESTABA SATISFECHO — `IngestJobView.tsx:283` gatea solo
-en `breakdown.length > 0`, y `ingest-dimensions.test.tsx:212` renderiza un payload con
+"tarjetas de dimensiones durante el compile" YA ESTABA SATISFECHO — `IngestJobView.tsx:312` gatea solo
+en `breakdown.length > 0`, y `ingest-dimensions.test.tsx:212-213` renderiza un payload con
 `compile.status: "running"` y sus tarjetas — así que no se escribió código para eso y no hay defecto
 que registrar. Lo abierto no es técnico: si el humano NO VE las tarjetas o las encuentra poco
 prominentes, es un pedido de diseño y necesita su propia unidad.
@@ -1540,7 +1550,7 @@ sesión no asuma ninguna de las dos cosas por su cuenta.
    éxito limpio. Su RED es que **hoy sí lo hace**.
 
 4. DOS HECHOS A COMPROBAR CUANDO SE ESCRIBA EL PIN, anotados ahora para no asumir ninguno de los dos:
-   (a) `dimensions[].status` YA se dibuja hoy como `StatusBadge` por tarjeta (`IngestJobView.tsx:373`),
+   (a) `dimensions[].status` YA se dibuja hoy como `StatusBadge` por tarjeta (`IngestJobView.tsx:475`),
    así que el fallo YA es parcialmente visible a nivel de tarjeta; (b) lo que falta es la DERIVACIÓN DE
    NIVEL JOB — si la superficie de nivel job sigue presentando un éxito limpio mientras una dimensión
    falló. La aserción exacta del pin depende de cómo el spec defina 'foreground', así que no se escribe
@@ -1650,19 +1660,19 @@ L31 — LIMITACIÓN CONOCIDA CON DEPENDENCIA ACEPTADA: `questions` SE ENSANCHA, 
    que se ensancha es QUÉ HALLAGOS ENTRAN en `questions`, no qué tokens existen.
 2. VERIFICADO DE ESTE LADO POR SONDA DE COMPORTAMIENTO, NO POR LECTURA: NO existe ninguna compuerta
    `threat === "HIGH"` en el camino de `questions`. El lector valida `threat` contra `THREAT_ORDER` sin
-   estrechar (`ingest.ts:350`, `:1274-1289`, `:1288-1307`), y la vista dibuja `questions` con
+   estrechar (`ingest.ts:350`, `:1300`, `:1302`), y la vista dibuja `questions` con
    `questions.length > 0` y `.map`, sin condición de `threat` y sin filtro
-   (`IngestJobView.tsx:1600-1625`). Una entrada `MEDIUM` se renderiza igual que una `HIGH`, con el
+   (`IngestJobView.tsx:1660-1666`). Una entrada `MEDIUM` se renderiza igual que una `HIGH`, con el
    mismo `data-testid`. El cambio es, entonces, COMPATIBLE EN PANTALLA: el mismo componente, más
    entradas.
 3. LA LIMITACIÓN CONOCIDA, y su dependencia aceptada: un `threat` FUERA de la unión cerrada hace que el
-   lector devuelva `unreadable` y DESAPARECE la entrada de dimensión COMPLETA (`ingest.ts:1134`) —
+   lector devuelva `unreadable` y DESAPARECE la entrada de dimensión COMPLETA (`ingest.ts:1133`) —
    counts, caja y `questions`, no solo la fila ofensora. Eso es aceptable SOLO mientras la unión siga
    cerrada, y el productor está fijando ese cierre de su lado (todo `threat` emitido debe pertenecer a
    la unión), así que el rojo salta en su suite antes de llegar a este panel.
 4. LO QUE REABRE ESTO: si la unión se abre alguna vez, `questions` necesita el mismo tratamiento que la
    lista de findings ya tiene para `sin tier` — un grupo DECLARADO que cargue el token desconocido,
-   nunca `unreadable` para la entrada entera (`IngestJobView.tsx:1394-1401`,
+   nunca `unreadable` para la entrada entera (`IngestJobView.tsx:1400-1401`,
    `lint-dimension-untiered-<name>`). Un token que nadie declaró no puede matar una lista. El productor
    acordó avisar a este lado ANTES de que un cambio así aterrice.
 5. NO HAY NADA QUE CONSTRUIR AHORA: ningún cambio de renderer, ningún grupo nuevo.
@@ -1675,17 +1685,18 @@ cerrar la entrada es la certificación del productor y el TIPO PUBLICADO de `lin
 exacta de `omittedQuestions`. Un lector probado contra una paráfrasis es el defecto P0.
 
 1. UNA LISTA `questions` CAPEADA SE DIBUJARÍA COMO COMPLETA. `omittedCount` aplica SOLO a `reported`
-   (`web/src/lib/ingest-texts.ts:851`; emitido en `web/src/components/IngestJobView.tsx:1635-1650`), y
+   (`web/src/lib/ingest-texts.ts:851`; emitido en `web/src/components/IngestJobView.tsx:1700-1708`), y
    el bloque de preguntas dibuja `questions: N` sin ninguna vía declarada de omisiones
-   (`IngestJobView.tsx:1600-1633`); el comentario de `:1491` afirma que `questions` nunca se pagina, y
-   `omittedQuestions` tiene 0 ocurrencias en el repo. Sonda: 3 questions + `omittedQuestions: 40` →
+   (`IngestJobView.tsx:1660-1666` para el render, y el encabezado sale de
+   `web/src/lib/ingest-texts.ts:846`); el comentario de `IngestJobView.tsx:1551` afirma que `questions`
+   nunca se pagina, y `omittedQuestions` tiene 0 ocurrencias en el repo. Sonda: 3 questions + `omittedQuestions: 40` →
    `questions: 3`, tres filas, y NADA en el documento menciona las 40. El productor está agregando un
    cap MEDIUM a `questions`, así que esto se vuelve una mentira en el momento en que aterrice. DOS
    CAPS, DOS NÚMEROS, DOS FRASES: el aviso de `reported` no se reusa jamás para `questions`.
 2. UN LINT DE KG NO EJECUTADO SE DIBUJA COMO LIMPIO, Y CON `measurement.complete` COMO UN CERO MEDIDO.
    `readJobLint` (`web/src/lib/ingest.ts:869-920`) nunca lee `lint.steps` (0 ocurrencias de `steps` en
    ese módulo), y la franja del job elige su frase por `findingCount`
-   (`IngestJobView.tsx:925`). Sonda con `steps.kg = {status:"no-ejecutado", reason:"compile-failed",
+   (`IngestJobView.tsx:918`). Sonda con `steps.kg = {status:"no-ejecutado", reason:"compile-failed",
    detail}` e `ingest.status: succeeded`: `byDimension` sin `kg` → la franja dice **`El lint se ejecutó
    y no encontró nada que informar.`** (la caja de KG es honesta, la FRANJA miente); con
    `kg.findingCount: 0` + `measurement:{status:"complete"}` → la caja de KG dice `Medición completa` y
@@ -1707,8 +1718,9 @@ L33 — DOS COMMITS CERRARON TRES DEFECTOS DE AUSENCIA Y LA SUMA CON UN CERO QUE
 (`d68b6e0` y el commit de esta entrada, sobre `71a1e54`).
 
 1. `d68b6e0` — LA FRANJA LEE EL LINT POR SU GUARDA, Y LA FRASE NOMBRA SU SUJETO. Tres defectos
-   confirmados por la auditoría de 19 miembros: (a) `IngestJobView.tsx:942` leía los recuentos de
-   `job.lint` CRUDO, así que un payload con `findingCount > 0` y sin `findingsByThreat` rompía el
+   confirmados por la auditoría de 19 miembros: (a) la franja leía los recuentos de
+   `job.lint` CRUDO —el defecto y su razón están escritos en `IngestJobView.tsx:940-946`, y hoy `:939`
+   pasa por `jobLintPresence`—, así que un payload con `findingCount > 0` y sin `findingsByThreat` rompía el
    render con `TypeError: Cannot read properties of undefined (reading 'HIGH')` y vaciaba el panel
    entero; ahora todo pasa por `readJobLint`; (b) `mismatchSentence` descartaba `failure.scope`, y
    una suma de UNA dimensión se anunciaba con el TRABAJO como sujeto; (c) con `byDimension.kg`
@@ -1799,7 +1811,7 @@ L35 — LA PATA DEL TOTAL NO DEDUCE EL SUMANDO QUE LE FALTA, NI SIQUIERA CUANDO 
 (base `1f8296e`).
 
 QUÉ ESTABA MAL, Y POR QUÉ NO ERA UNA SIMETRÍA SINO UN ATAJO. `lintReconciliation`
-(`web/src/lib/ingest.ts:1727`) aplicaba la regla correcta a `A < T` (no computable → `incomplete`) y
+(`web/src/lib/ingest.ts:1647`) aplicaba la regla correcta a `A < T` (no computable → `incomplete`) y
 a `A > T` (probable → `mismatch`), pero dejaba pasar sin veredicto el caso `A === T` con
 `unstampedCount` AUSENTE: la pata caía hasta el `ok` final y el panel informaba como VERIFICADA una
 suma que nunca se pudo cerrar. Con `A = T = 8` y `U = 1` el resultado sería `mismatch`, así que el
