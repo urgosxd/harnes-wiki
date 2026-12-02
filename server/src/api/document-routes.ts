@@ -281,9 +281,12 @@ export function registerDocumentRoutes(router: Router, deps: DocumentRouteDeps):
 
     const retraction = deps.retraction;
     if (!retraction) {
+      // Its own code, additively: "this deployment wired no retraction" is a different
+      // fact from "the wiki lists no source for these bytes", and the two used to share
+      // `source_retraction_unavailable`. The sentence stays true of THIS cause.
       throw new HttpError(
         503,
-        "source_retraction_unavailable",
+        "retraction_not_configured",
         "this deployment cannot retract sources: it has no ingest service configured",
       );
     }

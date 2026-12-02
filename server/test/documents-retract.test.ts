@@ -78,12 +78,18 @@ const skip = canRun ? false : "needs Postgres";
 describe("POST /documents/:id/retract removes the compiled source from the wiki", { skip }, () => {
   let db: Database;
   let store: DocumentStore;
-  /** The gateway as a deployment ships it: retraction enabled. */
-  let enabled: Server;
-  /** The same routes with `SOURCE_RETRACTION_ENABLED` off. */
-  let disabled: Server;
+  /**
+   * The same routes in the four deployment shapes a `503` can come from.
+   *
+   * One gateway per CAUSE, because the whole point of the split is that an operator and a
+   * client can tell them apart: wired-and-enabled, wired-but-flagged-off, wired-but-with
+   * no service to call, and not wired at all. A single `503` for all four is what this file
+   * now proves is gone.
+   */
+  type Gateway = "enabled" | "disabled" | "noClient" | "unconfigured";
+  const gatewayUrls = new Map<Gateway, string>();
+  const gatewayServers: Server[] = [];
   let enabledUrl: string;
-  let disabledUrl: string;
   let upstream: Server;
 
   /** What the wiki lists per Stack, and what it answers a DELETE with. */
@@ -158,9 +164,14 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const upstreamBase = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
 
     const client = new IngestClient({ baseUrl: upstreamBase, timeoutMs: 2000 });
-    const gateways = [
-      { enabled: true, url: (value: string) => (enabledUrl = value) },
-      { enabled: false, url: (value: string) => (disabledUrl = value) },
+    const gateways: { kind: Gateway; retraction: DocumentRetraction | undefined }[] = [
+      { kind: "enabled", retraction: new DocumentRetraction({ client, ingests: store, enabled: true }) },
+      { kind: "disabled", retraction: new DocumentRetraction({ client, ingests: store, enabled: false }) },
+      // The adapter is absent while the flag is on: the deployment has no
+      // `INGEST_API_BASE_URL`, which is a different absence from a disabled flag.
+      { kind: "noClient", retraction: new DocumentRetraction({ client: undefined, ingests: store, enabled: true }) },
+      // Nothing wired into the router at all: the route answers before any of the above.
+      { kind: "unconfigured", retraction: undefined },
     ];
     for (const gateway of gateways) {
       const router = createRouter({
@@ -169,16 +180,13 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
       registerDocumentRoutes(router, {
         documents: store,
         publicBaseUrl: "http://agentdoc-server:8080",
-        retraction: new DocumentRetraction({
-          client,
-          ingests: store,
-          enabled: gateway.enabled,
-        }),
+        retraction: gateway.retraction,
       });
       const server = await router.listen(0, "127.0.0.1");
-      gateway.url(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
-      if (gateway.enabled) enabled = server;
-      else disabled = server;
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      gatewayUrls.set(gateway.kind, url);
+      gatewayServers.push(server);
+      if (gateway.kind === "enabled") enabledUrl = url;
     }
   });
 
@@ -186,8 +194,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     // Every row here hangs off a document this file created and both foreign keys
     // cascade, so removing the documents leaves the shared database as it was found.
     await db?.query("DELETE FROM documents WHERE user_id = ANY($1)", [[USER, OTHER]]);
-    enabled?.close();
-    disabled?.close();
+    for (const server of gatewayServers) server.close();
     if (upstream) await new Promise<void>((resolve) => upstream.close(() => resolve()));
     await db?.close();
   });
@@ -237,7 +244,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
   const retract = async (
     documentId: string,
     options: {
-      server?: "enabled" | "disabled";
+      server?: Gateway;
       stackId?: string | null;
       token?: string;
       userId?: string;
@@ -245,7 +252,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     } = {},
   ): Promise<{ status: number; body: unknown }> => {
     const before = { listings: [...listingCalls], deletes: [...deleteCalls] };
-    const base = options.server === "disabled" ? disabledUrl : enabledUrl;
+    const base = gatewayUrls.get(options.server ?? "enabled")!;
     const res = await fetch(`${base}/documents/${documentId}/retract`, {
       method: "POST",
       headers: headers({
@@ -308,7 +315,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
   });
 
-  test("with SOURCE_RETRACTION_ENABLED off it answers 503 and performs nothing", async () => {
+  test("with SOURCE_RETRACTION_ENABLED off it answers 503 retraction_disabled and performs nothing", async () => {
     const stackId = freshStack("disabled");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
@@ -318,9 +325,41 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
 
     assert.equal(res.status, 503);
     const body = res.body as { error: string; message: string };
-    assert.equal(body.error, "source_retraction_unavailable");
+    // Its OWN code, additively: a flag an operator can turn on is not the wiki holding
+    // nothing, and one code for both would make a client branch on a fact nobody checked.
+    assert.equal(body.error, "retraction_disabled");
     assert.match(body.message, /SOURCE_RETRACTION_ENABLED/, "the message must name the variable");
+    assert.doesNotMatch(body.message, /lists no source/i, "a flag is not a statement about the wiki");
     // A disabled deployment must not pretend a retraction happened.
+    assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
+  });
+
+  test("with no INGEST_API_BASE_URL it answers 503 retraction_not_configured, naming the variable", async () => {
+    const stackId = freshStack("noclient");
+    const documentId = await upload(INGESTED_BYTES);
+    await record(documentId, stackId);
+
+    const res = await retract(documentId, { stackId, server: "noClient", upstream: false });
+
+    assert.equal(res.status, 503);
+    const body = res.body as { error: string; message: string };
+    assert.equal(body.error, "retraction_not_configured");
+    assert.match(body.message, /INGEST_API_BASE_URL/, "the message must name the variable");
+    assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
+  });
+
+  test("with no retraction wired at all: 503 retraction_not_configured, and nothing performed", async () => {
+    const stackId = freshStack("unwired");
+    const documentId = await upload(INGESTED_BYTES);
+    await record(documentId, stackId);
+
+    const res = await retract(documentId, { stackId, server: "unconfigured", upstream: false });
+
+    assert.equal(res.status, 503);
+    assert.deepEqual(res.body, {
+      error: "retraction_not_configured",
+      message: "this deployment cannot retract sources: it has no ingest service configured",
+    });
     assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
   });
 
@@ -413,7 +452,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
 
     assert.equal(res.status, 503);
     const body = res.body as { error: string; message: string };
-    assert.equal(body.error, "source_retraction_unavailable");
+    assert.equal(body.error, "retraction_route_not_served");
     // The operator has to be able to act on it: the variable is the switch, and the
     // sentence states what this deployment does NOT do rather than mutating our data story.
     assert.match(body.message, /SOURCE_RETRACTION_ENABLED/, "the message must name the variable");
@@ -452,7 +491,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     );
   });
 
-  test("no wiki row holds our content hash: 503, and no identity is guessed", async () => {
+  test("no wiki row holds our content hash: 503 source_retraction_unavailable, and no identity is guessed", async () => {
     const stackId = freshStack("nohash");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
@@ -474,9 +513,128 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const res = await retract(documentId, { stackId, upstream: true });
 
     assert.equal(res.status, 503);
-    assert.equal((res.body as { error: string }).error, "source_retraction_unavailable");
+    const body = res.body as { error: string; message: string };
+    // CAUSE 4 of the split: the listing WAS read, and it holds no source for our bytes.
+    // This is the ONE cause where that sentence is a fact rather than a guess.
+    assert.equal(body.error, "source_retraction_unavailable");
+    assert.match(
+      body.message,
+      /lists no source in Stack .* that holds the content of document/,
+      "the sentence is earned here, and only here",
+    );
     assert.equal(deleteCalls.length, before, "no identity, no request");
     assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
+  });
+
+  test("a wiki row with a `sha256:` prefixed hash does NOT match: the refusal is pinned, not guessed", async () => {
+    const stackId = freshStack("prefixed");
+    const documentId = await upload(INGESTED_BYTES);
+    await record(documentId, stackId);
+    // THE SAME BYTES, the same hex, and the wiki's own spelling with its algorithm prefix.
+    // Stripping the prefix would make this match and the retraction would "succeed" — by a
+    // rule this side invented. That is why the comparison is left exactly as it is: the
+    // durable fix is a PUBLISHED identity both sides agree on, not a smarter guess here, and
+    // a guess that succeeds looks exactly like an identity on every screen that reads it.
+    wikiListings.set(stackId, {
+      status: 200,
+      body: listingBody([
+        { source_hash: `sha256:${INGESTED_HASH}`, ingested_at: null, storage_path: STORAGE_PATH },
+      ]),
+    });
+    const before = deleteCalls.length;
+
+    const res = await retract(documentId, { stackId, upstream: true });
+
+    assert.equal(res.status, 503, "no normalisation: the prefixed hash is not an identity we hold");
+    const body = res.body as { error: string; message: string };
+    assert.equal(body.error, "source_retraction_unavailable");
+    assert.match(body.message, /lists no source in Stack/, "absence is what we report");
+    assert.equal(deleteCalls.length, before, "nothing was deleted on a guessed identity");
+    assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
+  });
+
+  test("an EMPTY listing (cause 3) answers 503 source_retraction_unavailable, and says it is empty", async () => {
+    const stackId = freshStack("empty");
+    const documentId = await upload(INGESTED_BYTES);
+    await record(documentId, stackId);
+    // The wiki answered 200 with no rows at all: the Stack really holds nothing.
+    wikiListings.set(stackId, { status: 200, body: listingBody([]) });
+    const before = deleteCalls.length;
+
+    const res = await retract(documentId, { stackId, upstream: true });
+
+    assert.equal(res.status, 503);
+    const body = res.body as { error: string; message: string };
+    assert.equal(body.error, "source_retraction_unavailable");
+    assert.match(body.message, /lists no source in Stack .* that holds the content of document/);
+    assert.doesNotMatch(body.message, /NOT established/);
+    assert.equal(deleteCalls.length, before, "no identity, no request");
+  });
+
+  test("the wiki call FAILS (cause 1): 503 source_listing_unreachable, and absence is NOT claimed", async () => {
+    const stackId = freshStack("unreachable");
+    const documentId = await upload(INGESTED_BYTES);
+    await record(documentId, stackId);
+    // The transport dies: nothing was read, so nothing about the wiki's contents is known.
+    wikiListings.set(stackId, "explode");
+    const before = deleteCalls.length;
+
+    const res = await retract(documentId, { stackId, upstream: true });
+
+    assert.equal(res.status, 503);
+    const body = res.body as { error: string; message: string };
+    // Its own code, because this is a different fact from "the listing holds nothing".
+    assert.equal(body.error, "source_listing_unreachable");
+    // The sentence may only describe what WE did not get, and must say the absence is not
+    // established — the whole defect was a sentence claiming the wiki lists nothing.
+    assert.match(body.message, /could not reach/i);
+    assert.match(body.message, /NOT established/);
+    assert.doesNotMatch(body.message, /lists no source|no source in Stack|nothing to retract/i);
+    assert.equal(deleteCalls.length, before, "no identity, no request");
+    assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
+  });
+
+  test("the listing ANSWER cannot be read (cause 2): 503 source_listing_unreadable, and absence is NOT claimed", async () => {
+    const stackId = freshStack("unreadable");
+    const documentId = await upload(INGESTED_BYTES);
+    await record(documentId, stackId);
+    // A 200 whose body carries no collection this reader recognises: the answer arrived and
+    // said nothing we can use, which is not an empty Stack.
+    wikiListings.set(stackId, { status: 200, body: { unexpected: "shape" } });
+    const before = deleteCalls.length;
+
+    const res = await retract(documentId, { stackId, upstream: true });
+
+    assert.equal(res.status, 503);
+    const body = res.body as { error: string; message: string };
+    assert.equal(body.error, "source_listing_unreadable");
+    assert.match(body.message, /could not be read as sources/i);
+    assert.match(body.message, /NOT established/);
+    // And the status it answered is carried, because it is all we actually know.
+    assert.match(body.message, /answered 200/);
+    assert.doesNotMatch(body.message, /lists no source|no source in Stack|nothing to retract/i);
+    assert.equal(deleteCalls.length, before, "no identity, no request");
+  });
+
+  test("a row that HOLDS our bytes but names no storage path: no identity, and no false claim", async () => {
+    const stackId = freshStack("nopath");
+    const documentId = await upload(INGESTED_BYTES);
+    await record(documentId, stackId);
+    wikiListings.set(stackId, {
+      status: 200,
+      body: listingBody([{ source_hash: INGESTED_HASH, ingested_at: null, storage_path: null }]),
+    });
+    const before = deleteCalls.length;
+
+    const res = await retract(documentId, { stackId, upstream: true });
+
+    assert.equal(res.status, 503);
+    const body = res.body as { error: string; message: string };
+    assert.equal(body.error, "source_retraction_unavailable");
+    // The source IS listed: an empty path segment would name a collection, not a source.
+    assert.match(body.message, /lists a source in Stack .* holding the content of document/);
+    assert.match(body.message, /names no storage path/);
+    assert.equal(deleteCalls.length, before, "no identity, no request");
   });
 
   test("re-ingesting a retracted document resets its state: no tombstone survives", async () => {

@@ -30,10 +30,26 @@
  * ## The enable flag
  *
  * The upstream deletion is E7, which this deployment cannot assume exists. With
- * `SOURCE_RETRACTION_ENABLED` off, the endpoint answers `503
- * source_retraction_unavailable` naming that variable, before any identity is resolved and
- * without a single upstream call. A disabled deployment must never record a retraction it
- * did not perform.
+ * `SOURCE_RETRACTION_ENABLED` off, the endpoint answers `503 retraction_disabled` naming
+ * that variable, before any identity is resolved and without a single upstream call. A
+ * disabled deployment must never record a retraction it did not perform.
+ *
+ * ## One code per cause, because one code carried four sentences
+ *
+ * Every `503` here used to be `source_retraction_unavailable`, and the identity-reading
+ * path used ONE sentence for four different causes: the wiki call failed, its answer could
+ * not be read, the Stack listed nothing, or the listing carried no row for our bytes. In
+ * the first two of those the sentence — "the wiki lists no source in Stack … that holds
+ * the content of document …" — is a claim about a listing **we may never have read**, and
+ * it was false. A user told "the wiki holds no source for your content" when we never got
+ * an answer was told a fact about another service that nothing established.
+ *
+ * So the codes are ADDITIVE (nothing was renamed away) and each one is true of its own
+ * cause. `source_retraction_unavailable` survives with exactly the meaning it earns: the
+ * listing WAS read, and it holds no source for this content. The two causes that never
+ * reached the listing answer with codes that say so, and their sentences state what WE
+ * know — we could not reach it / could not read its answer — and say explicitly that the
+ * ABSENCE OF A SOURCE IS NOT ESTABLISHED, which is a different fact from "absent".
  */
 
 import { HttpError } from "../http/router.ts";
@@ -79,8 +95,36 @@ export interface DocumentRetractionOptions {
 /**
  * The one code for "there was nothing to retract", whether we knew it before the call or
  * the wiki told us so. Two codes for one fact would make every client branch twice.
+ *
+ * Scoped to the LOCAL and the WIKI-TOLD-US facts: "we recorded no ingest" and "the wiki
+ * said the source is gone" are the same client-visible answer.
  */
 const NOTHING_TO_RETRACT = "document_not_ingested";
+
+/**
+ * Every `503` code this module answers with, one per cause.
+ *
+ * Grouped in one object so the additive rule above is visible in a single read: the last
+ * entry is the only one that asserts anything about the wiki's contents, and the six
+ * before it are all about a capability or an answer we did not get.
+ */
+const CODE = {
+  /** This deployment consumes no ingest service at all, so it has nothing to call. */
+  notConfigured: "retraction_not_configured",
+  /** The service exists, and `SOURCE_RETRACTION_ENABLED` has not cleared it to mutate. */
+  disabled: "retraction_disabled",
+  /** The wiki does not serve the source deletion: E7 is not deployed here. */
+  routeMissing: "retraction_route_not_served",
+  /** The listing call never produced an answer (transported failure, timeout, throw). */
+  listingUnreachable: "source_listing_unreachable",
+  /** It answered, and the answer could not be read as a listing of sources. */
+  listingUnreadable: "source_listing_unreadable",
+  /**
+   * The listing WAS read and holds no source for this content. The one cause the original
+   * sentence was ever true of, so the code keeps it.
+   */
+  noSourceForContent: "source_retraction_unavailable",
+} as const;
 
 export class DocumentRetraction {
   private readonly client: RetractionClient | undefined;
@@ -162,9 +206,12 @@ export class DocumentRetraction {
             `Document "${documentId}" has no compiled source in Stack "${stackId}" to retract`,
         );
       }
+      // Not the flag's fact and not the listing's: the SERVICE does not have the route. It
+      // gets its own code for the same reason the listing causes do — one code, one cause,
+      // one sentence that is true of it.
       throw new HttpError(
         503,
-        "source_retraction_unavailable",
+        CODE.routeMissing,
         "this deployment does not offer source retraction: the ingest service answered 404 to the " +
           "source deletion without saying the source is missing, so the route it addresses is not " +
           "served here. Set SOURCE_RETRACTION_ENABLED=true once the ingest service carries it",
@@ -204,7 +251,7 @@ export class DocumentRetraction {
     if (!client) {
       throw new HttpError(
         503,
-        "source_retraction_unavailable",
+        CODE.notConfigured,
         "this deployment has no INGEST_API_BASE_URL, so it cannot retract a source: " +
           "SOURCE_RETRACTION_ENABLED alone does not give it one",
       );
@@ -212,7 +259,7 @@ export class DocumentRetraction {
     if (!this.enabled) {
       throw new HttpError(
         503,
-        "source_retraction_unavailable",
+        CODE.disabled,
         "source retraction is not enabled in this deployment: set SOURCE_RETRACTION_ENABLED=true " +
           "to let the wiki delete a compiled source and recompile without it",
       );
@@ -225,9 +272,14 @@ export class DocumentRetraction {
    *
    * Read fresh, from the Stack's listing, with no cache: a retraction is the operation
    * right after a compile, and a listing reused from five seconds ago may not carry the
-   * source it has just written. A listing that cannot be read, a body this reader does not
-   * recognise, or no row matching our hash all land in the same answer — `503`, no request
-   * sent — because the alternative is addressing a source nobody named.
+   * source it has just written.
+   *
+   * FOUR causes refuse here, and they are kept APART. Two of them never obtained a listing
+   * at all, so nothing may be said about what the wiki holds — the sentence says what WE
+   * know and that absence is not established. The other two read the listing and found no
+   * identity for our bytes, which is the only case where "the wiki lists no source" is a
+   * fact we can state. Nothing is sent in any of the four: the alternative is addressing a
+   * source nobody named.
    */
   private async sourceIdentity(
     client: RetractionClient,
@@ -236,8 +288,11 @@ export class DocumentRetraction {
     documentId: string,
   ): Promise<string> {
     let rows: WikiSourceRow[] | undefined;
+    /** The status the listing answered, when it answered at all. */
+    let answered: number | undefined;
     try {
       const response = await client.listStackDocuments(stackId);
+      answered = response.status;
       // Only a 200 is a statement about what the wiki holds; anything else is it saying
       // it could not answer, which is not an empty Stack.
       if (response.status === 200) rows = readWikiRows(response.body);
@@ -245,13 +300,48 @@ export class DocumentRetraction {
       rows = undefined;
     }
 
-    const identity = matchingWikiSource(contentHash, rows ?? [])?.storagePath?.trim();
+    if (!rows && answered === undefined) {
+      // CAUSE 1: the call itself failed. We never obtained an answer, so the absence of a
+      // source is NOT established — and saying otherwise is the defect this sentence fixes.
+      throw new HttpError(
+        503,
+        CODE.listingUnreachable,
+        `we could not reach the ingest service to list the sources in Stack "${stackId}", so ` +
+          `whether it holds a source for the content of document "${documentId}" is NOT ` +
+          "established: a listing we never received is not an empty one",
+      );
+    }
+
+    if (!rows) {
+      // CAUSE 2: it answered (a non-200, or a 200 whose body this reader could not read as
+      // sources). Still not a statement about the wiki's contents: an unread answer is not
+      // an absence, and the status is reported because it is all we actually know.
+      throw new HttpError(
+        503,
+        CODE.listingUnreadable,
+        `the ingest service answered ${answered} to the source listing for Stack ` +
+          `"${stackId}", and that answer could not be read as sources, so whether it holds a ` +
+          `source for the content of document "${documentId}" is NOT established: an unread ` +
+          "answer is not an absence",
+      );
+    }
+
+    // CAUSES 3 and 4: the listing WAS read. From here on a sentence about what it holds is
+    // earned, and these are the only two branches that earn one.
+    const matched = matchingWikiSource(contentHash, rows);
+    const identity = matched?.storagePath?.trim();
     if (!identity) {
       throw new HttpError(
         503,
-        "source_retraction_unavailable",
-        `the wiki lists no source in Stack "${stackId}" that holds the content of document ` +
-          `"${documentId}", so there is no source to retract`,
+        CODE.noSourceForContent,
+        matched
+          ? // A row DOES hold these bytes and names no handle: the identity is missing, not
+            // the source. Saying "the wiki lists no source" here would be the same false
+            // claim in the other direction.
+            `the wiki lists a source in Stack "${stackId}" holding the content of document ` +
+              `"${documentId}" but names no storage path for it, so there is no identity to delete`
+          : `the wiki lists no source in Stack "${stackId}" that holds the content of document ` +
+              `"${documentId}", so there is no source to retract`,
       );
     }
     return identity;

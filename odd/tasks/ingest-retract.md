@@ -64,6 +64,59 @@ S8 — Un documento, N estados de ingesta, uno por stack. (Decision humana, L2.)
 
 ## Log
 
+L12 (fix agent, Judgment Day round 1 of 2): THE FALSE SENTENCES ARE THE DEFECT, not the
+  missing codes, and this entry records each one that stopped lying.
+  THE SPLIT. `POST /documents/:id/retract` answered ONE `503 source_retraction_unavailable`
+  for every unavailable path, and the identity path used one sentence for FOUR causes; in
+  two of them that sentence — "the wiki lists no source in Stack … that holds the content of
+  document …" — was a claim about a listing that was never read. Additive only, nothing
+  renamed away, one code per cause, and `source_retraction_unavailable` survives with the
+  only meaning it earns: the listing WAS read and holds no source for these bytes.
+  The four identity causes, with the sentences that replaced the false one:
+  1. the listing call failed (non-answer, timeout, throw) -> `503 source_listing_unreachable`,
+     "we could not reach the ingest service to list the sources in Stack "X", so whether it
+     holds a source for the content of document "D" is NOT established: a listing we never
+     received is not an empty one";
+  2. it answered and the answer could not be read as sources -> `503
+     source_listing_unreadable`, "the ingest service answered N to the source listing for
+     Stack "X", and that answer could not be read as sources, so whether it holds a source
+     for the content of document "D" is NOT established: an unread answer is not an
+     absence";
+  3. the Stack lists no rows -> `503 source_retraction_unavailable` (the original sentence,
+     now true of this cause only);
+  4. rows exist and none matches the hash (including a null `contentHash`) -> same code,
+     same sentence, also earned; and a matched row with a blank `storage_path` says the
+     other true thing: "the wiki lists a source in Stack "X" holding the content of
+     document "D" but names no storage path for it, so there is no identity to delete".
+  The three capability `503`s got codes of their own under the same rule: no
+  `INGEST_API_BASE_URL` and a router with no retraction wired -> `retraction_not_configured`;
+  `SOURCE_RETRACTION_ENABLED` off -> `retraction_disabled`; the wiki not serving the
+  deletion (a `404` with no missing-source marker) -> `retraction_route_not_served`. The web
+  copy table (`RETRACTION_FALLBACKS` in `use-ingest.ts`) maps every one of the six, because
+  a correct new code reaching the old branch fell through to "this host does not track
+  jobs" — a third fact nobody established.
+  THE POLL AND `busy` AS TERMINAL. The panel already follows the job the route returns
+  (`retractDocument` -> `follow(jobId, { stackId })`, the ONE job-status surface: `GET
+  /ingest/jobs/:id`), and `busy` is already encoded TERMINAL in
+  `SETTLED_COMPILE` (`web/src/lib/ingest.ts`), which is the rule that stops the loop: a
+  `busy` compile is a correct, complete answer (the source is on disk, only the compile
+  needs a retry), so a panel waiting for a better state would hang forever on it. Pinned by
+  `isJobSettled`/`compile.busy` tests and the component's `data-settled="true"`, and by the
+  panel test that a poll whose reads never succeed ends as `error` naming the wait instead of
+  spinning (`use-ingest.test.tsx`, "stops with `error` naming the wait once no read succeeds
+  for the stall window"). NOT ADDED HERE: a poll-SEQUENCE-ends-`busy` test and a
+  retract-follow test, because those files (`web/src/lib/ingest.test.ts`,
+  `web/src/lib/use-ingest.test.tsx`) are outside this batch's authorized edit surfaces.
+  THE REFUSED NORMALISATION, and why it is refused. The mismatch may be `sha256:<hex>` on
+  the wiki side against a bare `<hex>` on ours. Adding prefix normalisation would make our
+  GUESS succeed silently and look like an identity — worse than failing loudly as an
+  absence — so `matchingWikiSource` is left exactly as it is, with the reason written beside
+  it, and a NEGATIVE PIN in `server/test/documents-retract.test.ts`: a wiki row whose
+  `source_hash` is `sha256:<the same hex>` must NOT match and the retraction must report the
+  absence. The durable fix is a PUBLISHED identity both sides agree on (one hash format,
+  written down), not a smarter reader here; we spent the day on a guess that looked like an
+  identity, and this is the same mistake one layer over.
+
 L11 (delivery): the feature is MERGED into `main`, and the flag that would make it
   retract anything is still OFF. The human authorized the merge, verbatim: "mergea", after
   the implementation and its tests were green; `main` received

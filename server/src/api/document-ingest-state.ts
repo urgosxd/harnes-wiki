@@ -150,6 +150,21 @@ export function readWikiRows(body: unknown): WikiSourceRow[] | undefined {
  *
  * A NULL or blank hash never matches. That is a legacy row uploaded before hashing
  * existed: there is nothing to compare, and "nothing to compare" is not a match.
+ *
+ * ## The one normalisation this REFUSES, on purpose
+ *
+ * The wiki may publish `sha256:<hex>` where we hold a bare `<hex>`, so these bytes then
+ * fail to match and the retraction reports that it found no source for them. That refusal
+ * is LEFT AS IT IS, and the mismatch is pinned by a test, because the tempting fix makes
+ * the wrong thing true: stripping a `sha256:` prefix would turn OUR GUESS into a silent
+ * success and make two independently written strings look like one identity. A guess that
+ * succeeds is indistinguishable from an identity on every screen that reads it — and a
+ * retraction that deletes the wrong source on the strength of it is not reversible.
+ *
+ * So the durable fix is upstream and contractual: a PUBLISHED identity both sides agree on
+ * (one hash format, written down), not a smarter reader here. Until it exists, the loud
+ * failure is the honest answer, because it is an absence we can see instead of a match we
+ * invented.
  */
 export function matchingWikiSource(
   contentHash: string | null | undefined,
