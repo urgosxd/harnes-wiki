@@ -3370,3 +3370,128 @@ describe("IngestJobView: the dimension's own untieredCount, DECLARED beside the 
     expect(screen.queryByTestId("lint-dimension-untiered-kg")).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Three absences the panel used to answer with a crash, a wrong subject, or a lie
+// ---------------------------------------------------------------------------
+
+/**
+ * WHAT THESE THREE CASES ARE FOR
+ *
+ * A 19-member absence audit found three defects on this surface, and each one is a different way
+ * of answering a question the payload never asked:
+ *
+ *   1. an absent `findingsByThreat` while the job reports findings CRASHED the whole panel - the
+ *      strip read its counts off the raw key instead of the guarded reading, so
+ *      `state.findingsByThreat[threat]` met `undefined`;
+ *   2. a mismatch on ONE DIMENSION was stated with the JOB as its subject, so the sentence named
+ *      the wrong body for the numbers beside it;
+ *   3. a dimension with NO ENTRY was arithmetised as a zero, which turned "an entry is missing"
+ *      into "the counts contradict each other" and made the honest sentence unreachable.
+ */
+describe("IngestJobView: absent members are declared, and a sentence names its own subject", () => {
+  function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
+    return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0);
+  }
+
+  function boxes(): Element[] {
+    return [...screen.getByTestId("lint-dimensions").querySelectorAll("[data-lint-box]")];
+  }
+
+  it("renders an absent `findingsByThreat` instead of throwing, and draws no invented bucket", () => {
+    // DEFECT 1. Three findings reported, no breakdown published. The strip's count is real and the
+    // tiers it never received must draw nothing - but before this, reading them off the raw key
+    // threw `TypeError: Cannot read properties of undefined (reading 'HIGH')` inside render.
+    const payload = rawLint({
+      verdict: "proceed",
+      findingCount: 3,
+      blocked: false,
+      untieredCount: 0,
+    });
+
+    expect(() => render(<IngestJobView job={job({ lint: payload })} />)).not.toThrow();
+
+    // The DECLARED sentence for the state the guard read, with the count the payload published,
+    // and not a blank panel: the strip is on screen and says which state it is in.
+    expect(strip().getAttribute("data-lint-state")).toBe("reported");
+    expect(screen.getByTestId("lint-state-reported").textContent).toBe(
+      ingestText("lintReported")(3),
+    );
+    // Absent stays absent: no row claims a zero nobody measured.
+    expect(screen.queryByTestId("lint-threat-HIGH")).toBeNull();
+    expect(screen.queryByTestId("lint-threat-MEDIUM")).toBeNull();
+    expect(screen.queryByTestId("lint-threat-LOW")).toBeNull();
+  });
+
+  it("declares a member it cannot read as unreadable, still without throwing", () => {
+    // The other absence on the same key, for the record: a member that is PRESENT and is not an
+    // object is `unreadable`, and that sentence - never a crash and never a clean bill - is the
+    // one this build declares.
+    const payload = rawLint({
+      verdict: "proceed",
+      findingCount: 3,
+      blocked: false,
+      findingsByThreat: 7,
+    });
+
+    expect(() => render(<IngestJobView job={job({ lint: payload })} />)).not.toThrow();
+    expect(screen.getByTestId("lint-state-unreadable").textContent).toBe(
+      ingestText("lintUnreadable"),
+    );
+  });
+
+  it("names the DIMENSION whose own counts failed, and never the job", () => {
+    // DEFECT 2. The wiki reports 5 findings with HIGH 5 and LOW 2, so its own buckets already
+    // exceed its own count: the failing leg is the wiki's, and `scope` says so. A sentence whose
+    // subject is the wrong body lies about which number it is reporting.
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 5,
+            findingsByThreat: { HIGH: 5 },
+            byDimension: {
+              wiki: dim({ findingCount: 5, findingsByThreat: { HIGH: 5, LOW: 2 } }),
+              kg: dim(),
+            },
+          }),
+        })}
+      />,
+    );
+
+    const text = screen.getByTestId("lint-dimension-mismatch").textContent ?? "";
+    expect(text).toBe(ingestText("lintMismatchTotal")(7, 5, "wiki"));
+    expect(text).toContain("wiki");
+    // The job's own total closes, so nothing here may claim anything about the job.
+    expect(text).not.toContain("del trabajo");
+    expect(boxes()).toHaveLength(0);
+  });
+
+  it("declares the dimension with NO entry instead of accusing the total", () => {
+    // DEFECT 3. The job reports 8 findings, the wiki publishes 3, and the KG has no entry at all.
+    // That absence is not a contradiction about the numbers - it is a missing entry, and the box
+    // that owns it has the sentence for it. Arithmetising the absent entry as 0 produced a
+    // mismatch sentence and made this one unreachable.
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 8,
+            findingsByThreat: { HIGH: 8 },
+            byDimension: { wiki: dim({ findingCount: 3, findingsByThreat: { HIGH: 3 } }) },
+          }),
+        })}
+      />,
+    );
+
+    expect(screen.queryByTestId("lint-dimension-mismatch")).toBeNull();
+    const kg = screen.getByTestId("lint-dimension-box-kg");
+    expect(kg.getAttribute("data-lint-box")).toBe("no-entry");
+    // The honest sentence, verbatim from the module...
+    expect(kg.textContent ?? "").toContain(ingestText("lintDimensionNoEntry"));
+    // ...inside a box whose own title NAMES the dimension it is about.
+    expect(kg.textContent ?? "").toContain(ingestText("dimensionBoxTitle")("kg"));
+    // And the entry that IS there is drawn: the picture is not withheld over an absence.
+    expect(screen.getByTestId("lint-dimension-box-wiki")).toBeDefined();
+  });
+});

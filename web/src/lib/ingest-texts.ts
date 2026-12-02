@@ -897,17 +897,27 @@ export const INGEST_TEXTS = {
     wikiBlockedUnexpected:
       "Payload inesperado: este wiki informa blocked: true, pero el contrato de esta compilación dice que solo el KG puede bloquear un trabajo, así que nada aquí explica qué significa ese bloqueo.",
     /**
-     * The arithmetic the CLIENT enforces, with BOTH numbers.
+     * The arithmetic the CLIENT enforces, with BOTH numbers - and, when the failing leg is ONE
+     * DIMENSION's, with the body they belong to.
      *
      * "Inconsistente" alone leaves a reader nothing to report to whoever produced the payload:
-     * `computed` is what the client added up and `reported` is what the job claims.
+     * `computed` is what the client added up and `reported` is what the payload claims. `scope` is
+     * the third piece: a dimension's own sum can fail while the job's total closes, so a sentence
+     * that says "el trabajo informa 5" beside a dimension's 5 names the wrong body and sends the
+     * report to the wrong place. Absent `scope` is the JOB's aggregate, and it keeps its words.
      */
-    lintMismatchTotal: (computed: number, reported: number) =>
-      "Los recuentos por dimensión no cuadran con el total del trabajo: las dimensiones más " +
-      `los findings sin procedencia suman ${computed}, mientras que el trabajo informa ${reported}.`,
-    lintMismatchBucket: (component: string, computed: number, reported: number) =>
-      `Los recuentos de ${component} no cuadran con el total del trabajo: los recuentos por ` +
-      `dimensión suman ${computed}, mientras que el trabajo informa ${reported}.`,
+    lintMismatchTotal: (computed: number, reported: number, scope?: string) =>
+      scope === undefined
+        ? "Los recuentos por dimensión no cuadran con el total del trabajo: las dimensiones más " +
+            `los findings sin procedencia suman ${computed}, mientras que el trabajo informa ${reported}.`
+        : `Los recuentos de la dimensión ${scope} no cuadran con su propio total: los buckets que ` +
+            `publicó suman ${computed}, mientras que esa dimensión informa ${reported}.`,
+    lintMismatchBucket: (component: string, computed: number, reported: number, scope?: string) =>
+      scope === undefined
+        ? `Los recuentos de ${component} no cuadran con el total del trabajo: los recuentos por ` +
+            `dimensión suman ${computed}, mientras que el trabajo informa ${reported}.`
+        : `Los recuentos de ${component} no cuadran en la dimensión ${scope}: sus buckets ` +
+            `publican ${computed}, mientras que esa dimensión informa ${reported}.`,
     /**
      * THE THIRD ANSWER: the arithmetic was never checkable, so it is not a verdict either way.
      *

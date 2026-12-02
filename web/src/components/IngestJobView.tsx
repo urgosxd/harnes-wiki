@@ -936,10 +936,26 @@ function LintStrip({ job }: { job: IngestJob }) {
   // running job) or "did not run" (on a settled one), and this component has no second opinion
   // to keep in step with it.
   const display = jobLintPresence(job);
-  // Only `clean` and `reported` mean the lint was READ, so only then is `job.lint` the readable
-  // payload - a verdict, a block and counts. Every other state is the absence or the breakage it
-  // is, and nothing here invents either.
-  const state = display === "clean" || display === "reported" ? job.lint : undefined;
+  /*
+    THE COUNTS COME FROM THE GUARDED READING, NEVER OFF THE RAW KEY.
+
+    `display` already came from a guard that RAN, but only its verdict was used here: the state was
+    read off `job.lint` directly, so the type said `findingsByThreat` was an object and a payload
+    that reported findings without publishing a breakdown met `undefined` at the tier rows below -
+    `TypeError: Cannot read properties of undefined (reading 'HIGH')`, thrown inside render, which
+    blanks this whole panel. The guard normalises an absent member to `{}` and keeps no zero for a
+    bucket nobody measured, so reading IT is the fix: absent stays absent, and nothing throws.
+
+    Only `clean` and `reported` mean the lint was READ, so only then is there a state at all - every
+    other answer is the absence or the breakage it is, and nothing here invents either.
+  */
+  const aggregate = readJobLint(job.lint);
+  const state =
+    display === "clean" || display === "reported"
+      ? aggregate.kind === "reported"
+        ? aggregate.state
+        : undefined
+      : undefined;
   const shape = LINT_STRIP[display];
 
   return (
@@ -1091,8 +1107,31 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
 
   const reconciliation = lintReconciliation(job);
   const unstamped = reading.kind === "unreadable" ? undefined : reading.unstampedCount;
+  /*
+    AN ABSENT ENTRY IS NOT A CONTRADICTION ABOUT THE NUMBERS, and the box that owns it has the
+    sentence for it.
+
+    A dimension with NO entry while the payload reports others is ARITHMETISED as a zero by
+    `lintReconciliation` - the total leg adds up the entries it can see - so a job reporting 8
+    findings beside a wiki that accounts for 3 came back as "las dimensiones suman 3, mientras que
+    el trabajo informa 8": a claim about counts, when what the payload actually said was that one
+    entry is missing. That sentence is not just wrong, it SUPPRESSED the honest one: the boxes are
+    withheld on a mismatch, so `No hay entrada para esta dimensión` could never be read.
+
+    So the total leg's mismatch is not declared when an entry is missing, and the picture is drawn -
+    with the absent dimension's own `no-entry` box naming it. ONLY the total leg: a bucket that
+    provably contradicts the job is evidence about published numbers and still wins.
+  */
+  const entryAbsent =
+    reading.kind === "measured" &&
+    reading.dimensions.some((entry) => entry.box.kind === "no-entry") &&
+    reading.dimensions.some((entry) => entry.box.kind !== "no-entry");
   const failure =
-    reconciliation.kind === "mismatch" && !unattributed ? reconciliation : undefined;
+    reconciliation.kind === "mismatch" &&
+    !unattributed &&
+    !(entryAbsent && reconciliation.component === "findings")
+      ? reconciliation
+      : undefined;
   /*
     THE THIRD ANSWER, and it withholds the picture instead of annotating it: a job whose tier
     arithmetic could not be checked may not be drawn as a measured one. The scopes come from
@@ -1953,20 +1992,26 @@ function foundSentence(count: number, measurement: MeasurementState): string {
 }
 
 /**
- * The mismatch, with BOTH numbers.
+ * The mismatch, with BOTH numbers, and with the body they belong to.
  *
  * "Inconsistent" alone tells a reader nothing they can act on: the two numbers are the evidence, so
- * `computed` (what the client added up) and `reported` (what the job claims) are rendered as they
- * are, and the leg that failed is named - the total, or one of the three buckets.
+ * `computed` (what the client added up) and `reported` (what the payload claims) are rendered as
+ * they are, and the leg that failed is named - the total, or one of the three buckets.
+ *
+ * `scope` is the THIRD half of that evidence and it used to be dropped: `computed` and `reported`
+ * can be a single dimension's own counts, and a sentence that says "el trabajo informa 5" beside a
+ * dimension's 5 names the wrong body - the job's total may well be 8 and close. So a scoped failure
+ * is stated ABOUT that dimension, and the job's wording is kept only for the job's own failure.
  */
 function mismatchSentence(failure: Extract<LintReconciliation, { kind: "mismatch" }>): string {
   if (failure.component === "findings") {
-    return ingestText("lintMismatchTotal")(failure.computed, failure.reported);
+    return ingestText("lintMismatchTotal")(failure.computed, failure.reported, failure.scope);
   }
   return ingestText("lintMismatchBucket")(
     failure.component,
     failure.computed,
     failure.reported,
+    failure.scope,
   );
 }
 
