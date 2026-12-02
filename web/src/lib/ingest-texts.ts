@@ -922,6 +922,74 @@ export const INGEST_TEXTS = {
       "Este registro se contradice sobre el tope de preguntas: su propio campo omittedQuestions " +
       "informa preguntas retenidas, mientras que la lista de questions viene vacía, así que aquí no " +
       "se sabe si hubo preguntas.",
+    // -----------------------------------------------------------------------
+    // EL ÍNDICE DEL KG: una fila por hallazgo, y el bloque de abajo es su DETALLE
+    // -----------------------------------------------------------------------
+
+    /*
+      TWO SECTIONS, AND THE SPLIT IS THE POINT.
+
+      The KG publishes a contradiction on up to three surfaces (`questions`, `reported` and the
+      findings page). The rows come FIRST - one per finding, each naming the surface that
+      published it - and every row is a CONTROL that points at the node carrying that finding's own
+      detail: the message quoting both assertions, the tier and the token live THERE, once. A block
+      that listed the same findings again would be the duplication it is meant to end, with a
+      scroll between the copies.
+    */
+
+    /** The index's heading. It says what the section is: one row per finding, not one per surface. */
+    lintKgIndexTitle: "Hallazgos del KG: una fila por hallazgo",
+    /** The list's own accessible name, so a reader of the page by voice hears what the rows are. */
+    lintKgIndexLabel: "Hallazgos del KG, cada fila con su superficie, su tier y su handle",
+    /**
+     * A row's source, in the WIRE'S OWN VOCABULARY and never translated: `questions`, `reported`
+     * and `findings` are the producer's three surfaces, and a Spanish word here would be an
+     * identifier lost - the same rule `HIGH` already follows.
+     */
+    lintKgIndexSource: (source: "questions" | "reported" | "findings") => source,
+    /**
+     * A row's identity WHEN THE WIRE PUBLISHES NONE: the surface it came from and the ordinal it
+     * occupies in that surface's page.
+     *
+     * This is INTERIM and the code says so at the call site: `reported[]` and the findings page do
+     * not publish a `findingId` yet, so the row can only be named by where it sits, and an ordinal
+     * is not identity - it changes the day the producer reorders a page. When the producer ships
+     * the field, the row's identity becomes the wire's and nothing else about the row changes.
+     */
+    lintKgIndexOrdinalIdentity: (source: "reported" | "findings", ordinal: number) =>
+      `${source} #${ordinal}`,
+    /**
+     * THE ONE LINE THAT KEEPS A HIGH AND A MEDIUM FROM LOOKING LIKE THE SAME THING.
+     *
+     * They are not: a HIGH is the tier that can block a run and it travels with a `res_` handle, and
+     * a MEDIUM is informational and carries none. Stated once, above the rows, so the handle column
+     * below is read as a fact about the tier instead of as a field some rows happen to fill - and a
+     * MEDIUM with no handle reads as intended rather than as a HIGH missing something.
+     */
+    lintKgIndexLegend:
+      "El tier es de la fila, y el orden es HIGH y después MEDIUM. Un HIGH trae un handle res_… " +
+      "que identifica la corrida que bloqueó y NO es una acción: acá no hay nada que resolver. Un " +
+      "MEDIUM es informativo, no trae handle, y esa ausencia es la correcta, no un campo que falte.",
+    /** A HIGH's handle, shown as what it is: a mark, never a door. */
+    lintKgIndexHandle: (token: string) => `handle ${token}`,
+    /** A HIGH with no handle: a declared state, never a blank. */
+    lintKgIndexHandleAbsent: "sin handle",
+    /** A MEDIUM's absence, SAID OUT LOUD so it cannot be read as a missing field. */
+    lintKgIndexInformational: "informativo, sin handle",
+    /**
+     * THE REPETITION, EXPLAINED AND NOT IDENTIFIED.
+     *
+     * A finding informed by two surfaces is ONE finding, not two. Rows that share a `findingId` are
+     * collapsed into one; rows that do not - `reported` and the findings page publish no id yet -
+     * are DRAWN, each with its surface, because dropping them by their text would delete the very
+     * fact that a second surface informed them. And because identity is not usable as a key yet,
+     * this line says what the repetition MEANS without claiming which rows are the same.
+     */
+    lintKgIndexDuplicate:
+      "Un hallazgo informado por dos superficies es UN hallazgo, no dos. Cuando las filas comparten " +
+      "findingId se colapsan en una sola; cuando no lo traen -reported y la lista de findings todavía " +
+      "no lo publican- se dibujan todas, cada una con su superficie. Esta línea no dice cuáles de " +
+      "estas filas son el mismo hallazgo.",
     /**
      * THE DIMENSION'S OWN `untieredCount`, as a DECLARED COUNT beside the rows.
      *

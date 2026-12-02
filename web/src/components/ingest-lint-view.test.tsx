@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { DIMENSION_FINDINGS_TESTID } from "./dimension-findings.tsx";
 import {
   COMPILE_STAGES,
   INGEST_STAGES,
+  lintReconciliation,
   stageLabel,
   type DimensionLintState,
   type DimensionLintSkipReason,
@@ -3493,15 +3494,12 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
   });
 
   /*
-    NEGATIVE PIN: THIS BLOCK IS INERT BY DESIGN, AND THE REASON IS NOT A MEMORY.
-
-    A HIGH is a refusal whose ruling does NOT resume the run. `token` is a handle on a run that is
-    already over: no control here could continue it, and a control captioned "answer this and we
-    continue" would invent a producer that resumes on an answer. The block draws text and nothing
-    else today - and today is not evidence. The next author who sees a drawn token and infers a
-    door is stopped HERE, by a test, before the door ships.
+    THE DETAIL BLOCK ITSELF STILL CARRIES NO CONTROL, and the re-scoped pin for the WHOLE arrangement
+    - index plus detail - lives in the index suite below, where it can see both sections. What is
+    asserted HERE is only that the block below is text: a row that carries a `res_` handle is a row,
+    not a button, and a link to it lives above.
   */
-  it("draws no control at all: no element and no acting role may ever enter this block", () => {
+  it("keeps the detail block text-only: the link to it lives above, the acting control lives nowhere", () => {
     // A fixture that DOES carry a token, so the pin stands exactly where the temptation is.
     renderKg(parse(ONE_OF_EACH));
 
@@ -3700,6 +3698,458 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
       screen.queryByTestId("lint-dimension-contradictions-kg-questions-self-contradiction"),
     ).toBeNull();
     expect(blockText()).not.toContain(ingestText("lintContradictionsClear"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The KG's index: ONE row per finding above, and the block below is its detail
+// ---------------------------------------------------------------------------
+
+/**
+ * WHAT THIS SUITE PINS, AND WHY THE SPLIT IS THE POINT
+ *
+ * The KG's findings were painted in five places and none of them was the index: three tier rows in
+ * the box, the findings page in its own block behind its own door, and `questions`/`reported` in a
+ * contradictions block further down. A HIGH that lived only in `contradictions.questions[]` DID
+ * render - below the tiers, in a third shape - while the list an operator reads as the index sat
+ * collapsed somewhere else. Nothing was missing; nothing was together.
+ *
+ * So the top is now ONE row per finding from all three surfaces, each row naming the surface that
+ * published it and carrying the tier the wire gave it, ORDERED by `THREAT_ORDER` (HIGH before
+ * MEDIUM) instead of partitioned into sections. Below it sits the contradictions block, which is
+ * those rows' EXPANSION and not a second rendering of them: the row is an ANCHOR to the detail's id,
+ * and the detail carries the message that quotes both assertions, the tier's row hook and the token
+ * - once. The findings page keeps its own section, its own door and its own counts, because it is a
+ * different population and it is not joined to the contradictions block.
+ *
+ * The pins below are written so each one dies on the defect it exists for: a row per surface instead
+ * of per finding, a section named after a tier, a row that copies the detail, a link that lands
+ * nowhere, a silently dropped row, a MEDIUM that reads as a HIGH missing a field, and an index that
+ * moved a number.
+ */
+describe("IngestJobView: the KG's index, one row per finding, and the block below as its detail", () => {
+  function dimension(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
+    return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0);
+  }
+
+  /** The producer's sentence, quoting both assertions - the string a row must NOT copy. */
+  const MESSAGE = '"run npm ci" contradicts "run npm install"';
+
+  /** `lint.findingsByDimension.kg`: the producer's PAGE, all three fields present. */
+  function page(findings: readonly Record<string, unknown>[], omittedCount = 0) {
+    return { findings, truncated: omittedCount > 0, omittedCount };
+  }
+
+  function question(overrides: Record<string, unknown> = {}) {
+    return {
+      rule: "contradicts-command",
+      subject: "install",
+      message: MESSAGE,
+      threat: "MEDIUM",
+      findingId: "kgf:install-ci",
+      ...overrides,
+    };
+  }
+
+  function reported(overrides: Record<string, unknown> = {}) {
+    return {
+      rule: "contradicts-command",
+      subject: "install",
+      message: MESSAGE,
+      threat: "MEDIUM",
+      ...overrides,
+    };
+  }
+
+  function listedFinding(overrides: Record<string, unknown> = {}) {
+    return {
+      rule: "contradicts-command",
+      severity: "warning",
+      threat: "MEDIUM",
+      message: MESSAGE,
+      file: "kg/install.md",
+      line: 7,
+      ...overrides,
+    };
+  }
+
+  /**
+   * Mount the panel with a KG whose arithmetic CLOSES.
+   *
+   * `kgCount` is the KG's `findingCount` and it is also the job's total, because the wiki reports
+   * zero: the page has to account for exactly that number, and the tier bucket is declared so the
+   * reconciliation answers `ok` and the boxes are drawn at all.
+   */
+  function renderKg({
+    questions = [],
+    reported: reportedRows = [],
+    omittedCount = 0,
+    omittedQuestions,
+    status = "evaluated",
+    pageFindings,
+    pageOmitted = 0,
+    kgCount = 0,
+  }: {
+    questions?: readonly Record<string, unknown>[];
+    reported?: readonly Record<string, unknown>[];
+    omittedCount?: number;
+    omittedQuestions?: number;
+    status?: string;
+    pageFindings?: readonly Record<string, unknown>[];
+    pageOmitted?: number;
+    kgCount?: number;
+  } = {}) {
+    const bucket = kgCount > 0 ? ({ MEDIUM: kgCount } as const) : {};
+    const kg = {
+      findingCount: kgCount,
+      findingsByThreat: bucket,
+      blocked: false,
+      untieredCount: 0,
+      contradictions: {
+        status,
+        questions,
+        reported: reportedRows,
+        omittedCount,
+        ...(omittedQuestions === undefined ? {} : { omittedQuestions }),
+      },
+    };
+    const overrides = {
+      findingCount: kgCount,
+      findingsByThreat: bucket,
+      byDimension: { wiki: dimension(), kg },
+      ...(pageFindings === undefined ? {} : { findingsByDimension: { kg: page(pageFindings, pageOmitted) } }),
+    };
+    return render(
+      <IngestJobView
+        job={job({ lint: lint(overrides as unknown as Partial<JobLintState>) })}
+      />,
+    );
+  }
+
+  function index(): HTMLElement {
+    return screen.getByTestId("lint-kg-index-kg");
+  }
+
+  function indexRows(): readonly HTMLElement[] {
+    return within(index()).getAllByTestId("lint-kg-index-kg-row");
+  }
+
+  it("draws ONE row per finding from all three surfaces, each naming the surface that published it", () => {
+    renderKg({ questions: [question()], reported: [reported()], pageFindings: [listedFinding()], kgCount: 1 });
+
+    const rows = indexRows();
+    // Three surfaces, three rows - and the population is counted PER SOURCE, never summed.
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.getAttribute("data-source"))).toEqual([
+      "questions",
+      "reported",
+      "findings",
+    ]);
+    for (const source of ["questions", "reported", "findings"] as const) {
+      expect(rows.filter((row) => row.getAttribute("data-source") === source)).toHaveLength(1);
+    }
+    // The label is VISIBLE, and it is the wire's own token, not a translation of it.
+    expect(
+      rows.map((row) => within(row).getByTestId("lint-kg-index-kg-source").textContent),
+    ).toEqual([
+      ingestText("lintKgIndexSource")("questions"),
+      ingestText("lintKgIndexSource")("reported"),
+      ingestText("lintKgIndexSource")("findings"),
+    ]);
+  });
+
+  it("orders the rows HIGH before MEDIUM through `THREAT_ORDER`, and names no section after a tier", () => {
+    // Arrival order is MEDIUM first: the ORDER is the list's, not the payload's.
+    renderKg({
+      questions: [
+        question(),
+        question({ findingId: "kgf:blocking", threat: "HIGH", token: "res_9f2", message: '"a" contradicts "b"' }),
+      ],
+    });
+
+    expect(indexRows().map((row) => row.getAttribute("data-threat"))).toEqual(["HIGH", "MEDIUM"]);
+    // ONE list and ONE heading: a heading named HIGH or MEDIUM would be a second owner of a
+    // row-level fact, and two owners drift.
+    expect(index().querySelectorAll("ul")).toHaveLength(1);
+    expect(index().querySelectorAll("h4, h5")).toHaveLength(1);
+  });
+
+  it("POINTS at the detail instead of copying it: the message lives in the block below, once", () => {
+    renderKg({ questions: [question()], reported: [reported()], pageFindings: [listedFinding()], kgCount: 1 });
+
+    // The prose a finding is made of is NOT in the index: the row carries identity, source and tier.
+    expect(index().textContent ?? "").not.toContain(MESSAGE);
+    // Every link lands on a node that EXISTS, and the question's link lands on the detail itself.
+    const links = [...index().querySelectorAll("a[href^='#']")];
+    expect(links).toHaveLength(3);
+    for (const link of links) {
+      const id = (link.getAttribute("href") ?? "").slice(1);
+      expect(document.getElementById(id)).not.toBeNull();
+    }
+    const detail = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect((links[0] as HTMLAnchorElement).getAttribute("href")).toBe(`#${detail.id}`);
+    expect(detail.textContent).toContain(MESSAGE);
+  });
+
+  it("links by `findingId` where the wire has one, and by source + ordinal where it does not", () => {
+    renderKg({
+      questions: [question(), question({ findingId: "kgf:other", message: '"x" contradicts "y"' })],
+      reported: [reported({ message: '"c" contradicts "d"' })],
+    });
+
+    const rows = indexRows();
+    // The wire's ids are the keys, and the row is CALLED by the id it will be answered by.
+    expect(rows.map((row) => row.getAttribute("data-detail-key"))).toEqual([
+      "question:kgf:install-ci",
+      "question:kgf:other",
+      "reported:0",
+    ]);
+    // The ordinal arm is INTERIM, and it says so in its own words instead of pretending to be an id.
+    expect(rows.map((row) => within(row).getByTestId("lint-kg-index-kg-link").textContent)).toEqual([
+      "kgf:install-ci",
+      "kgf:other",
+      ingestText("lintKgIndexOrdinalIdentity")("reported", 1),
+    ]);
+    // Every index row and every detail node are matched: no row points at a key the detail lost.
+    for (const row of rows) {
+      const detailId = within(row).getByTestId("lint-kg-index-kg-link").getAttribute("href") ?? "";
+      expect(document.getElementById(detailId.slice(1))?.getAttribute("data-detail-key")).toBe(
+        row.getAttribute("data-detail-key"),
+      );
+    }
+  });
+
+  it("draws the same MEDIUM on two surfaces as TWO rows, drops none, and explains it once", () => {
+    // The MEDIUM arrives on `questions[]` AND on `reported[]` by design: one finding, two surfaces.
+    renderKg({ questions: [question()], reported: [reported()], pageFindings: [listedFinding()], kgCount: 1 });
+
+    const rows = indexRows();
+    // NO TEXT-BASED DEDUPE: dropping a row by its message would delete the surface that sent it.
+    expect(rows).toHaveLength(3);
+    // What makes it read as one finding reported twice is the SOURCE, visible on every row.
+    expect(rows.map((row) => row.getAttribute("data-source"))).toEqual([
+      "questions",
+      "reported",
+      "findings",
+    ]);
+    const explained = within(index()).getByTestId("lint-kg-index-kg-duplicate");
+    expect(explained.textContent).toBe(ingestText("lintKgIndexDuplicate"));
+    // It says a finding informed by two surfaces is ONE finding, and names no row.
+    expect(explained.textContent).not.toContain("kgf:install-ci");
+    expect(explained.textContent).not.toContain(MESSAGE);
+  });
+
+  it("collapses rows that share a `findingId`, and only those", () => {
+    // Two questions, one id: one finding published twice, so ONE row - and the collapse is declared.
+    renderKg({
+      questions: [question(), question({ message: '"other" contradicts "pair"' })],
+    });
+    expect(indexRows()).toHaveLength(1);
+    expect(within(index()).getAllByTestId("lint-kg-index-kg-duplicate")).toHaveLength(1);
+    // The block below still draws what the payload published: the index collapses, the wire does not.
+    expect(screen.getAllByTestId("lint-dimension-contradictions-kg-question")).toHaveLength(2);
+
+    cleanup();
+
+    // Two questions, two ids, ONE sentence: two findings that quote the same assertions.
+    renderKg({
+      questions: [question(), question({ findingId: "kgf:second" })],
+    });
+    expect(indexRows()).toHaveLength(2);
+    // The repetition is NOTICED and explained; nothing is merged.
+    expect(within(index()).getAllByTestId("lint-kg-index-kg-duplicate")).toHaveLength(1);
+  });
+
+  it("draws no explanation when nothing repeats", () => {
+    renderKg({ questions: [question()] });
+
+    expect(indexRows()).toHaveLength(1);
+    expect(within(index()).queryByTestId("lint-kg-index-kg-duplicate")).toBeNull();
+  });
+
+  it("keeps a HIGH that lives only in `questions[]`: a labelled row, and its detail below", () => {
+    renderKg({
+      questions: [
+        question({ findingId: "kgf:41", threat: "HIGH", token: "res_9f2", message: '"a" contradicts "b"' }),
+      ],
+    });
+
+    const row = indexRows()[0] as HTMLElement;
+    expect(row.getAttribute("data-source")).toBe("questions");
+    expect(row.getAttribute("data-threat")).toBe("HIGH");
+    expect(row.textContent).toContain("kgf:41");
+    // The detail it points at carries the tier, the token and the message - once.
+    const detail = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect(row.querySelector("a")?.getAttribute("href")).toBe(`#${detail.id}`);
+    expect(detail.getAttribute("data-threat")).toBe("HIGH");
+    expect(detail.textContent).toContain("res_9f2");
+  });
+
+  it("separates a HIGH row from a MEDIUM row, so the missing handle reads as INTENDED", () => {
+    renderKg({
+      questions: [
+        question({
+          findingId: "kgf:blocking",
+          threat: "HIGH",
+          token: "res_9f2",
+          message: '"a" contradicts "b"',
+        }),
+        question(),
+      ],
+    });
+
+    const [high, medium] = indexRows() as [HTMLElement, HTMLElement];
+    // A HIGH carries the handle it was given, marked as the handle it is.
+    expect(high.getAttribute("data-handle")).toBe("present");
+    expect(within(high).getByTestId("lint-kg-index-kg-handle").textContent).toBe(
+      ingestText("lintKgIndexHandle")("res_9f2"),
+    );
+    // A MEDIUM declares its absence in words: no reader can take it for a field that failed to draw.
+    expect(medium.getAttribute("data-handle")).toBe("absent");
+    expect(within(medium).getByTestId("lint-kg-index-kg-handle").textContent).toBe(
+      ingestText("lintKgIndexInformational"),
+    );
+    expect(within(medium).getByTestId("lint-kg-index-kg-handle").textContent).not.toBe("");
+    // And the rule is stated once, above the rows, instead of being inferred from the two shapes.
+    expect(within(index()).getByTestId("lint-kg-index-kg-legend").textContent).toBe(
+      ingestText("lintKgIndexLegend"),
+    );
+  });
+
+  it("declares a HIGH with NO handle instead of leaving the column blank", () => {
+    // The token is ABSENT once a human answered, and the question is still listed.
+    renderKg({ questions: [question({ threat: "HIGH", findingId: "kgf:answered" })] });
+
+    const row = indexRows()[0] as HTMLElement;
+    expect(row.getAttribute("data-threat")).toBe("HIGH");
+    expect(row.getAttribute("data-handle")).toBe("absent");
+    expect(within(row).getByTestId("lint-kg-index-kg-handle").textContent).toBe(
+      ingestText("lintKgIndexHandleAbsent"),
+    );
+  });
+
+  it("draws the index and the detail OPEN by default, and leaves the page to its own door", () => {
+    renderKg({ questions: [question()], pageFindings: [listedFinding()], kgCount: 1 });
+
+    // No click anywhere: the index and the block below are in the DOM on mount.
+    expect(indexRows()).toHaveLength(2);
+    expect(screen.getByTestId("lint-dimension-contradictions-kg-question")).toBeDefined();
+    // The findings page is a population of its own: its rows stay behind ITS control, unchanged.
+    expect(screen.queryAllByTestId("lint-dimension-findings-row")).toHaveLength(0);
+    expect(screen.getByTestId("lint-dimension-findings-kg-toggle")).toBeDefined();
+    fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
+    expect(screen.getAllByTestId("lint-dimension-findings-row")).toHaveLength(1);
+  });
+
+  /*
+    THE INERTNESS PIN, RE-SCOPED AND NOT DELETED.
+
+    It used to say "no control at all may enter this block", and that wording was a stand-in for the
+    real rule: what must never exist is a control that ACTS on a finding. A HIGH is a refusal whose
+    ruling does NOT resume the run - `token` is a handle on a run that is already over - so a
+    resolve/answer/submit control would invent a producer that resumes on an answer. Navigating to
+    the detail is not acting, so a LINK is allowed, and a disclosure would be allowed too (it would
+    have to declare `aria-expanded`, which is what tells the two apart). Everything that edits,
+    submits or pretends to rule is still red.
+  */
+  it("draws no control that ACTS on a finding: a link to the detail is allowed, a ruling is not", () => {
+    // A fixture that DOES carry a token, so the pin stands exactly where the temptation is.
+    renderKg({
+      questions: [question({ threat: "HIGH", token: "res_9f2" })],
+      reported: [reported()],
+      pageFindings: [listedFinding()],
+      kgCount: 1,
+    });
+
+    const scope = [index(), screen.getByTestId("lint-dimension-contradictions-kg")];
+    const ACTING =
+      "form, input, select, textarea, [contenteditable], " +
+      '[role="button"], [role="textbox"], [role="searchbox"], [role="combobox"], ' +
+      '[role="checkbox"], [role="radio"], [role="switch"], [role="slider"], ' +
+      '[role="spinbutton"], [role="menuitem"], [role="option"]';
+    for (const section of scope) {
+      expect(section.querySelectorAll(ACTING)).toHaveLength(0);
+    }
+
+    // A button may exist only as a pure DISCLOSURE: it says what it opens, and nothing else. That is
+    // the whole difference between a door that reveals a finding and a door that rules on one.
+    for (const section of scope) {
+      for (const button of section.querySelectorAll("button")) {
+        expect(button.getAttribute("aria-expanded")).not.toBeNull();
+        expect(button.getAttribute("aria-controls")).not.toBeNull();
+      }
+    }
+
+    // The one kind of control here is a link INTO THIS DOCUMENT, never a route and never a request.
+    const links = [...index().querySelectorAll("a")];
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      expect((link.getAttribute("href") ?? "").startsWith("#")).toBe(true);
+    }
+
+    // The handle is drawn and NEVER wired: the token's own node is text, and it is in the block.
+    const detail = screen.getByTestId("lint-dimension-contradictions-kg");
+    expect(detail.querySelector(".dimension__contradictions-token")?.textContent).toBe("res_9f2");
+    expect(detail.querySelectorAll("button, a, [tabindex]")).toHaveLength(0);
+  });
+
+  it("changes NO count: the box's numbers and `lintReconciliation` answer the same with and without the index", () => {
+    const read = (withContradictions: boolean) => {
+      const kg = {
+        findingCount: 1,
+        findingsByThreat: { MEDIUM: 1 },
+        blocked: false,
+        untieredCount: 0,
+        ...(withContradictions
+          ? {
+              contradictions: {
+                status: "evaluated",
+                questions: [question()],
+                reported: [reported()],
+                omittedCount: 0,
+              },
+            }
+          : {}),
+      };
+      const payload = lint({
+        findingCount: 1,
+        findingsByThreat: { MEDIUM: 1 },
+        byDimension: { wiki: dimension(), kg },
+        findingsByDimension: { kg: page([listedFinding()]) },
+      } as unknown as Partial<JobLintState>);
+      const built = job({ lint: payload });
+      render(<IngestJobView job={built} />);
+      const rendered = [
+        screen.getByTestId("lint-dimension-sentence-kg").textContent,
+        ...["HIGH", "MEDIUM", "LOW"].map(
+          (threat) => screen.queryByTestId(`lint-dimension-threat-kg-${threat}`)?.textContent ?? null,
+        ),
+        screen.queryByTestId("lint-dimension-untiered-kg")?.textContent ?? null,
+        screen.queryByTestId("lint-dimension-mismatch") === null,
+        screen.queryByTestId("lint-dimension-incomplete") === null,
+        // ONE counter per tier: the index adds no second counter and rewrites none.
+        screen.getAllByTestId("lint-dimension-threat-kg-MEDIUM").length,
+      ];
+      cleanup();
+      return { rendered, reconciliation: lintReconciliation(built) };
+    };
+
+    const withIndex = read(true);
+    const withoutIndex = read(false);
+    // The SAME payload numbers, byte for byte, whether the index draws rows or not.
+    expect(withIndex.rendered).toEqual(withoutIndex.rendered);
+    // And the reconciliation the box is gated on was not moved either.
+    expect(withIndex.reconciliation).toEqual(withoutIndex.reconciliation);
+  });
+
+  it("draws no index at all when the KG published nothing to point at", () => {
+    renderKg();
+
+    expect(screen.queryByTestId("lint-kg-index-kg")).toBeNull();
+    // The contradictions block still answers for itself: its verdict is not the index's.
+    expect(screen.getByTestId("lint-dimension-contradictions-kg-strip").textContent).toBe(
+      ingestText("lintContradictionsClear"),
+    );
   });
 });
 

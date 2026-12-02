@@ -1359,6 +1359,16 @@ function DimensionLintCard({
     else in the box - not above it in the markup, and not below it in the wording.
   */
   const measurementState: MeasurementState = entry.measurement?.kind ?? "unknown";
+
+  /*
+    THE COUNT THE FINDINGS PAGE HAS TO ACCOUNT FOR, derived from the box and from nothing else.
+
+    It is computed ONCE because three readers now share it - the index, the contradictions block and
+    the page - and three copies of `box.kind === "found-findings" ? box.findingCount : 0` would be
+    three chances for one of them to read a count the box never published. A box that did not run or
+    was never measured publishes no reliable count, so it passes `0` and the page draws nothing.
+  */
+  const pageFindingCount = box.kind === "found-findings" ? box.findingCount : 0;
   const floor = measurementState === "not-measured";
 
   /*
@@ -1462,32 +1472,47 @@ function DimensionLintCard({
       )}
 
       {/*
-        THE FINDINGS THEMSELVES, under the counts they belong to.
+        THE KG'S TWO SECTIONS, AND THE WIKI'S SINGLE LIST, FROM ONE COUNT.
 
-        The producer ships them as `lint.findingsByDimension[name]`, a PAGE with its own truncation
-        declarations. The component reads it, groups it and refuses to draw it when it cannot be
-        trusted; this call site passes two things and decides nothing: the count the box above
-        already published (the authoritative total its page has to account for), and the page.
+        The count is the box's own `findingCount` and it is computed ONCE, so the page, the index and
+        the section wrapper cannot read three different numbers for the same page. `not-run` and
+        `no-entry` carry no reliable count, which is why the expression is `0` for them: a list under
+        a box that says "did not run" would contradict it.
 
-        NOT drawn for a dimension that did not run or was never measured: `not-run` and `no-entry`
-        carry no reliable count, and a list under a box that says "did not run" would contradict it.
-        A box that RAN and found nothing passes `0`, and the component draws nothing at all.
+        FOR THE KG the order IS the design: the INDEX first (one row per finding, which surface
+        published it, its tier and its handle), the CONTRADICTIONS BLOCK directly below it as those
+        rows' expansion - the message, the tier's hook and the token, drawn once - and the findings
+        page last, as a population of its own with its own door. The index's `findings` rows point at
+        that section, so the wrapper carries the id they land on whether or not the page is open.
+
+        FOR THE WIKI nothing changes: it carries no contradictions (the producer judges them in the
+        KG), so there is no index to draw and the page keeps the one list it always had.
       */}
-      <DimensionFindings
-        dimension={name}
-        findingCount={box.kind === "found-findings" ? box.findingCount : 0}
-        page={findingsPage}
-      />
-
-      {/*
-        THE CONTRADICTIONS THE PRODUCER JUDGED, AFTER the tier groups and as a SEPARATE ORIGIN.
-
-        Only the dimension that can carry them draws the block: the producer judges semantic
-        contradictions in the KG, and a box that is not the KG would say `desconocido` about an
-        evaluation nobody runs for it.
-      */}
-      {name === "kg" && (
-        <DimensionContradictions dimension={name} reading={entry.contradictions} />
+      {name === "kg" ? (
+        <>
+          <KgFindingsIndex
+            dimension={name}
+            blockId={contradictionsBlockId(name)}
+            pageSectionId={findingsPageSectionId(name)}
+            contradictions={entry.contradictions}
+            findingCount={pageFindingCount}
+            page={findingsPage}
+          />
+          <DimensionContradictions dimension={name} reading={entry.contradictions} />
+          <div id={findingsPageSectionId(name)} className="dimension__page-findings">
+            <DimensionFindings
+              dimension={name}
+              findingCount={pageFindingCount}
+              page={findingsPage}
+            />
+          </div>
+        </>
+      ) : (
+        <DimensionFindings
+          dimension={name}
+          findingCount={pageFindingCount}
+          page={findingsPage}
+        />
       )}
 
       {entry.blocked === true && (
@@ -1519,6 +1544,446 @@ function DimensionLintCard({
       )}
     </section>
   );
+}
+
+/**
+ * THE KG'S INDEX: ONE ROW PER FINDING, ABOVE, AND THE BLOCK BELOW IS ITS DETAIL.
+ *
+ * ## What was wrong, measured
+ *
+ * The KG's findings were painted in five places and none of them was the index: three tier rows in
+ * the box, the findings page in its own block behind its own door, `questions` and `reported` in a
+ * contradictions block further down. So a HIGH that lived only in `contradictions.questions[]` DID
+ * render - below the tiers, in a third shape - while the list an operator reads as the index sat
+ * collapsed somewhere else. Nothing was missing; nothing was together.
+ *
+ * ## Two sections, and the split is the whole point
+ *
+ * THIS is the top: one row per finding, from all three surfaces that publish one, each row naming
+ * its source in the wire's own vocabulary (`questions`, `reported`, `findings`) and carrying the
+ * tier the wire gave it. BELOW it sits the contradictions block, which is these rows' EXPANSION and
+ * not a second rendering of them: the row is a CONTROL - an anchor to the detail's id - and the
+ * detail carries what only the detail can carry, the message that quotes both assertions verbatim,
+ * the tier's row hook and the token's own node. A finding therefore appears as a row ONCE.
+ *
+ * ## The tier is a ROW fact, and the order is `THREAT_ORDER`'s
+ *
+ * `threat` belongs to the row, so the row draws it and the LIST is ordered by it - HIGH first, then
+ * MEDIUM, then LOW, through `THREAT_ORDER`, which is already the one declaration of that order in
+ * this build. There are no sections named HIGH and MEDIUM: a heading per tier would be a second
+ * owner of a row-level fact, and two owners drift. The sort is STABLE inside a tier, so the
+ * producer's arrival order survives exactly as it does in every other list here.
+ *
+ * ## A HIGH and a MEDIUM are not the same kind of thing
+ *
+ * A HIGH can block a run and travels with a `res_` handle; a MEDIUM is informational and carries
+ * none. Drawn identically, a MEDIUM would read as a HIGH missing a field. So the row separates them
+ * by SHAPE - a solid tier chip against a quiet one, a handle chip against a worded absence - and
+ * says it once, above the rows, in `lintKgIndexLegend`. The handle is a mark and never a door: no
+ * control here acts on a finding (see the negative pin in the suite).
+ *
+ * ## The repetition is explained, and identity decides what collapses
+ *
+ * Rows that share a `findingId` collapse into one, because that id IS identity. Rows that do not -
+ * `reported[]` and the findings page publish no id yet - are all drawn, each with its surface, and
+ * one line below them says a finding informed by two surfaces is ONE finding. NOTHING is ever
+ * collapsed by its text: dropping a row because its message matches another would delete the fact
+ * that a second surface informed it, which is the one thing these rows exist to show.
+ */
+function KgFindingsIndex({
+  dimension,
+  blockId,
+  pageSectionId,
+  contradictions,
+  findingCount,
+  page,
+}: {
+  dimension: DimensionName;
+  /** The contradictions block's own id, which is where a question's and a reported row's detail lives. */
+  blockId: string;
+  /** The findings page section's id: the target of every `findings` row's link. */
+  pageSectionId: string;
+  /** `entry.contradictions`, already read by `readDimensionContradictions`. */
+  contradictions: DimensionContradictionsReading | undefined;
+  /** `byDimension.kg.findingCount`, the total the findings page has to account for. */
+  findingCount: number;
+  /** `findingsByDimension.kg`, still raw: read here through the same guard the page section uses. */
+  page?: unknown;
+}) {
+  const { rows, collapsed } = kgIndexRows({
+    contradictions,
+    pageRows: readKgPageRows(findingCount, page),
+    blockId,
+    pageSectionId,
+  });
+  // ONE line for every way the same finding can reach this list twice: a collapsed `findingId`, or
+  // two rows carrying the producer's own sentence. The notice never merges anything itself.
+  const repeated = collapsed || kgIndexRepeatsMessage(rows);
+
+  // Nothing to index: a box whose KG published nothing draws no section, not an empty one.
+  if (rows.length === 0) return null;
+
+  return (
+    <section
+      className="kg-index"
+      aria-label={ingestText("lintKgIndexTitle")}
+      data-testid={`lint-kg-index-${dimension}`}
+    >
+      <h4 className="kg-index__title">{ingestText("lintKgIndexTitle")}</h4>
+
+      {/* The legend comes before the rows it qualifies, so the handle column is read as a rule. */}
+      <p className="dimension__hint kg-index__legend" data-testid={`lint-kg-index-${dimension}-legend`}>
+        {ingestText("lintKgIndexLegend")}
+      </p>
+
+      <ul
+        className="kg-index__rows"
+        aria-label={ingestText("lintKgIndexLabel")}
+        data-testid={`lint-kg-index-${dimension}-rows`}
+      >
+        {rows.map((row) => (
+          <li
+            key={row.detailKey}
+            className="kg-index__row"
+            data-testid={`lint-kg-index-${dimension}-row`}
+            data-source={row.source}
+            data-detail-key={row.detailKey}
+            data-threat={row.threat}
+            data-handle={row.token === undefined ? "absent" : "present"}
+          >
+            <SpacedParts className="kg-index__parts">
+              {/*
+                THE SOURCE, as a chip and never as a tier: `questions` is where the finding was
+                published, `HIGH` is what it is. Two vocabularies, two shapes, so a row cannot be
+                read as belonging to a "questions section".
+              */}
+              <span
+                className="kg-index__source"
+                data-testid={`lint-kg-index-${dimension}-source`}
+              >
+                {ingestText("lintKgIndexSource")(row.source)}
+              </span>
+
+              {/*
+                THE IDENTITY IS THE CONTROL. An anchor and not a disclosure, because the detail it
+                points at is drawn whether or not anyone clicks: the target is a real node with a
+                real id (see `detailId`), so this link is navigation inside one document, never a
+                request and never a claim that something is hidden.
+              */}
+              <a
+                className="kg-index__link"
+                href={`#${row.detailId}`}
+                data-testid={`lint-kg-index-${dimension}-link`}
+              >
+                {row.identity}
+              </a>
+
+              {/* THE TIER, per row and in the union's own spelling: `HIGH` is the only name it has. */}
+              {row.threat !== undefined && (
+                <span
+                  className="kg-index__tier"
+                  data-testid={`lint-kg-index-${dimension}-tier`}
+                  data-threat={row.threat}
+                >
+                  {row.threat}
+                </span>
+              )}
+
+              {/*
+                THE HANDLE COLUMN, and the two kinds of row it separates. A HIGH either carries the
+                `res_` handle or declares that it has none (a question keeps its entry after it was
+                answered, and the token is gone). A tier that carries no handle BY DESIGN says so in
+                words - `informativo, sin handle` - so the absence cannot be read as a field that
+                failed to render.
+              */}
+              <span
+                className={
+                  row.threat === "HIGH"
+                    ? "kg-index__handle"
+                    : "kg-index__handle kg-index__handle--informational"
+                }
+                data-testid={`lint-kg-index-${dimension}-handle`}
+              >
+                {row.threat === "HIGH"
+                  ? row.token === undefined
+                    ? ingestText("lintKgIndexHandleAbsent")
+                    : ingestText("lintKgIndexHandle")(row.token)
+                  : ingestText("lintKgIndexInformational")}
+              </span>
+            </SpacedParts>
+          </li>
+        ))}
+      </ul>
+
+      {repeated && (
+        <p
+          className="dimension__hint kg-index__duplicate"
+          data-testid={`lint-kg-index-${dimension}-duplicate`}
+        >
+          {ingestText("lintKgIndexDuplicate")}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Where one row of the KG's index came from, in the wire's own vocabulary. */
+type KgIndexSource = "questions" | "reported" | "findings";
+
+/**
+ * ONE ROW OF THE KG'S INDEX: a POINTER, never a copy of the detail.
+ *
+ * `identity` is what the row is CALLED on screen; `detailKey` is how the row and its detail node are
+ * matched; `detailId` is the id the anchor lands on. They are three things because they answer three
+ * questions, and the ONE rule that keeps them in step is that `detailId` is computed by the same
+ * helpers the detail's `id` is written with (`questionDetailId`, `reportedDetailId`).
+ */
+interface KgIndexRow {
+  readonly source: KgIndexSource;
+  /** The wire's `findingId`, or the INTERIM `<source> #<ordinal>` when the surface publishes none. */
+  readonly identity: string;
+  /** `data-detail-key`: the row's half of the row-to-detail match. */
+  readonly detailKey: string;
+  /** The DOM id of the node this row links to. Always a node that exists. */
+  readonly detailId: string;
+  /** The tier the wire gave THIS row. Absent only for a page entry that published none. */
+  readonly threat: string | undefined;
+  /** The wire's handle, when the row is a question that still expects an answer. */
+  readonly token: string | undefined;
+  /** The producer's id, which is the ONLY identity this surface may collapse a row by. */
+  readonly findingId: string | undefined;
+  /** The producer's sentence: compared as opaque bytes, and only to NOTICE a repetition. */
+  readonly message: string;
+}
+
+/**
+ * Every row of the KG's index, ordered by `THREAT_ORDER`.
+ *
+ * THE ORDER IS THE ONE ALREADY DECLARED: `THREAT_ORDER` walks descending severity and this sort
+ * reads it, so no second ordering is invented here and no heading partitions the list. A tier this
+ * build cannot place sorts LAST and keeps its arrival order - the page section still keeps such a
+ * row and names its token, so dropping it from the index would hide a finding it draws.
+ *
+ * THE COLLAPSE IS BY `findingId` AND NOTHING ELSE. Two questions carrying the same id are one
+ * finding published twice; two rows carrying the same sentence are two findings that quote the same
+ * assertions, and one of them is the only evidence a second surface reported it.
+ */
+function kgIndexRows({
+  contradictions,
+  pageRows,
+  blockId,
+  pageSectionId,
+}: {
+  contradictions: DimensionContradictionsReading | undefined;
+  pageRows: readonly { readonly message: string; readonly threat: string | undefined }[];
+  blockId: string;
+  pageSectionId: string;
+}): { readonly rows: readonly KgIndexRow[]; readonly collapsed: boolean } {
+  const rows: KgIndexRow[] = [];
+  const identified = new Set<string>();
+  let collapsed = false;
+
+  const push = (row: KgIndexRow): void => {
+    if (row.findingId !== undefined) {
+      if (identified.has(row.findingId)) {
+        collapsed = true;
+        return;
+      }
+      identified.add(row.findingId);
+    }
+    rows.push(row);
+  };
+
+  /*
+    THE LISTS EXIST ONLY ON THE ARMS THAT CARRY THEM.
+
+    `absent` says nothing and `unreadable` is this build failing to read an answer; neither has a
+    list, and drawing one either way would answer a question the payload did not.
+  */
+  if (
+    contradictions !== undefined &&
+    (contradictions.kind === "evaluated" ||
+      contradictions.kind === "unevaluated" ||
+      contradictions.kind === "failed")
+  ) {
+    contradictions.questions.forEach((question, position) => {
+      push({
+        source: "questions",
+        // The wire's own identity, prefix and all. It is REQUIRED on a question, so the row is
+        // named by what an answer would be attributable to.
+        identity: question.findingId,
+        detailKey: `question:${question.findingId}`,
+        detailId: questionDetailId(blockId, position),
+        threat: question.threat,
+        token: question.token,
+        findingId: question.findingId,
+        message: question.message,
+      });
+    });
+
+    contradictions.reported.forEach((finding, position) => {
+      push({
+        source: "reported",
+        // INTERIM. `reported[]` publishes no `findingId` yet, so this row is named by its ordinal -
+        // which is not identity and will move when the producer reorders its page. The day the id
+        // ships, this line becomes `identity: finding.findingId` and nothing else changes.
+        identity: ingestText("lintKgIndexOrdinalIdentity")("reported", position + 1),
+        detailKey: `reported:${position}`,
+        detailId: reportedDetailId(blockId, position),
+        threat: finding.threat,
+        token: undefined,
+        findingId: undefined,
+        message: finding.message,
+      });
+    });
+  }
+
+  pageRows.forEach((finding, position) => {
+    push({
+      source: "findings",
+      // INTERIM for the same reason, and with one more consequence: the page draws its own rows
+      // inside its own section, behind its own door, so every one of these rows points at THAT
+      // SECTION rather than at a per-row anchor the page does not have.
+      identity: ingestText("lintKgIndexOrdinalIdentity")("findings", position + 1),
+      detailKey: `findings:${position}`,
+      detailId: pageSectionId,
+      threat: finding.threat,
+      token: undefined,
+      findingId: undefined,
+      message: finding.message,
+    });
+  });
+
+  const ordered = rows
+    .map((row, arrival) => ({ row, arrival }))
+    // Stable BY CONSTRUCTION (`arrival` breaks every tie), so this does not depend on the engine's
+    // sort being stable: the producer's order inside a tier is the list's order on screen.
+    .sort(
+      (a, b) =>
+        kgIndexThreatRank(a.row.threat) - kgIndexThreatRank(b.row.threat) || a.arrival - b.arrival,
+    )
+    .map((entry) => entry.row);
+
+  return { rows: ordered, collapsed };
+}
+
+/**
+ * Where one row's tier sits in `THREAT_ORDER`, with everything this build cannot place LAST.
+ *
+ * The rank is read OFF the declaration and never restated as a literal, so a fourth tier joins the
+ * union and lands in its right place with no edit here. `THREAT_ORDER.length` is the "after every
+ * known tier" slot, which is also where an absent tier goes: unknown is not LOW.
+ */
+function kgIndexThreatRank(threat: string | undefined): number {
+  if (threat === undefined) return THREAT_ORDER.length;
+  const rank = THREAT_ORDER.indexOf(threat as Threat);
+  return rank === -1 ? THREAT_ORDER.length : rank;
+}
+
+/** Whether two rows carry the same producer sentence. NOTICED and explained, never merged. */
+function kgIndexRepeatsMessage(rows: readonly KgIndexRow[]): boolean {
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.message)) return true;
+    seen.add(row.message);
+  }
+  return false;
+}
+
+/**
+ * The page's rows, enumerated for the index and drawn NOWHERE by it.
+ *
+ * THE PAGE KEEPS ITS OWN SECTION, its own door, its own rows, its own cap and its own refusals: the
+ * index only needs to know WHICH findings the page published, so it can give each one a row and a
+ * link back to that section. The page's rows are a different population and they are not joined to
+ * the contradictions block.
+ *
+ * THE GUARD IS THE ONE `dimension-findings.tsx` ALREADY APPLIES, restated here and not re-invented.
+ * That file is outside this commit's edit surface, so the same page is read twice - once to
+ * enumerate these rows, once to draw the section - and two readings can only agree if they check
+ * the same fields. So they do: an array of findings, a boolean `truncated`, a finite non-negative
+ * `omittedCount`, the two completeness fields agreeing with each other, every entry readable, and
+ * the client's invariant `findings.length + omittedCount === findingCount`. A page either reader
+ * refuses contributes NO row here, and the section states the refusal in its own words - which is
+ * why this function needs no sentence of its own.
+ *
+ * Only the message and the tier are kept: the row is a pointer, and the rule, the location and the
+ * untiered bucket are the page section's business.
+ */
+function readKgPageRows(
+  findingCount: number,
+  raw: unknown,
+): readonly { readonly message: string; readonly threat: string | undefined }[] {
+  // `0` is a measurement and an absent page is not an empty one; neither publishes a row.
+  if (findingCount === 0 || raw === undefined) return [];
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+
+  const { findings: entries, truncated, omittedCount } = raw as Record<string, unknown>;
+  if (!Array.isArray(entries)) return [];
+  if (typeof truncated !== "boolean") return [];
+  if (typeof omittedCount !== "number" || !Number.isFinite(omittedCount) || omittedCount < 0) {
+    return [];
+  }
+  // ONE policy for both directions of the contradiction the producer defines away: declare, never draw.
+  if (truncated !== omittedCount > 0) return [];
+  if (entries.length + omittedCount !== findingCount) return [];
+
+  const rows: { message: string; threat: string | undefined }[] = [];
+  for (const entry of entries) {
+    const row = readKgPageRow(entry);
+    if (row === undefined) return [];
+    rows.push(row);
+  }
+  return rows;
+}
+
+/**
+ * One page entry, as far as the index needs it - or `undefined` for one the page section would
+ * refuse, so the two readings cannot disagree about whether there is a list.
+ *
+ * A tier outside `HIGH|MEDIUM|LOW` is KEPT (the page section keeps it too: it draws the raw token in
+ * its own bucket), so it is no reason to refuse the page; only a `threat` that is not a string at
+ * all is. A blank tier is the wire saying nothing, which is a row without a tier.
+ */
+function readKgPageRow(
+  entry: unknown,
+): { readonly message: string; readonly threat: string | undefined } | undefined {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+  const { rule, message, threat, file, line } = entry as Record<string, unknown>;
+
+  if (typeof rule !== "string" || rule.trim() === "") return undefined;
+  if (typeof message !== "string") return undefined;
+  if (threat !== undefined && threat !== null && typeof threat !== "string") return undefined;
+  if (file !== undefined && (typeof file !== "string" || file.trim() === "")) return undefined;
+  if (line !== undefined && (typeof line !== "number" || !Number.isFinite(line))) return undefined;
+
+  return {
+    message,
+    threat: typeof threat === "string" && threat.trim() !== "" ? threat : undefined,
+  };
+}
+
+/** The contradictions block's id, computed in ONE place: two owners of an id are two ids. */
+function contradictionsBlockId(dimension: DimensionName): string {
+  return `lint-dimension-contradictions-${dimension}`;
+}
+
+/** The detail id of one question row, written by the row and read by the index's anchor. */
+function questionDetailId(blockId: string, position: number): string {
+  return `${blockId}-question-${position}`;
+}
+
+/**
+ * The detail id of one `reported` row: INTERIM, like its identity. The ordinal is the only handle
+ * this build has until `reported[]` publishes a `findingId`.
+ */
+function reportedDetailId(blockId: string, position: number): string {
+  return `${blockId}-reported-${position}`;
+}
+
+/** The id of the findings page's own section: what every `findings` row points at. */
+function findingsPageSectionId(dimension: DimensionName): string {
+  return `lint-dimension-page-findings-${dimension}`;
 }
 
 /**
@@ -1573,7 +2038,7 @@ function DimensionContradictions({
    */
   reading: DimensionContradictionsReading | undefined;
 }) {
-  const blockId = `lint-dimension-contradictions-${dimension}`;
+  const blockId = contradictionsBlockId(dimension);
 
   if (reading === undefined || reading.kind === "absent" || reading.kind === "unreadable") {
     /*
@@ -1776,7 +2241,7 @@ function DimensionContradictions({
                 The id is positional, not the producer's: `findingId` is the row's identity on the
                 wire and this is a DOM addressing detail nobody should read as a claim about it.
               */
-              const rowId = `${blockId}-question-${index}`;
+              const rowId = questionDetailId(blockId, index);
               /*
                 THE `li` IS WRITTEN OUT, AND THAT IS THE POINT: ONLY A PLAIN ELEMENT CAN CARRY THE
                 `id` + `aria-labelledby` PAIR ABOVE. `SpacedParts` forwards `data-*` and nothing
@@ -1787,13 +2252,16 @@ function DimensionContradictions({
               */
               return (
                 <li
-                  // The producer's id is the question's identity: two questions can quote the same
-                  // two assertions and still be two findings waiting for two answers.
-                  key={question.findingId}
+                  // The producer's id is the question's IDENTITY, and the key is ADDRESSING: the id
+                  // plus the position, because a payload that repeats an id would otherwise hand two
+                  // siblings one key - and React answers that by warning, not by drawing less. The
+                  // row still says which finding it is (see `data-question-id` and the index above).
+                  key={`question:${index}:${question.findingId}`}
                   id={rowId}
                   aria-labelledby={rowId}
                   className="dimension__contradictions-row"
                   data-testid={`${blockId}-question`}
+                  data-detail-key={`question:${question.findingId}`}
                   data-question-id={question.findingId}
                   data-rule={question.rule}
                   // The tier the payload gave THIS question, on the same hook as the reported rows:
@@ -1853,19 +2321,30 @@ function DimensionContradictions({
           )}
           <ul className="dimension__contradictions-rows">
             {reading.reported.map((finding, index) => (
-              <SpacedParts
-                as="li"
-                // The producer's order is the list's identity here, exactly as in the findings
-                // list: two entries can share a rule and a message and still be two findings.
+              /*
+                THE `li` IS WRITTEN OUT HERE TOO, for one reason: an `id`. `SpacedParts` forwards
+                `data-*` and nothing else on purpose, so the element that has to be LINKED TO - the
+                detail the index row above points at - is a plain `<li>`, and the parts still go
+                through `SpacedParts` inside it. Same class, same attributes, same parts, same
+                reading: only the two attributes the link needs are new.
+
+                THE ID IS INTERIM, like the row's identity: `reported[]` publishes no `findingId`, so
+                this detail is addressed by the ordinal the payload gave it.
+              */
+              <li
                 key={`reported:${index}:${finding.rule}`}
+                id={reportedDetailId(blockId, index)}
                 className="dimension__contradictions-row"
                 data-testid={`${blockId}-reported`}
+                data-detail-key={`reported:${index}`}
                 data-rule={finding.rule}
                 data-threat={finding.threat}
               >
-                <span className="dimension__contradictions-message">{finding.message}</span>
-                <span className="dimension__contradictions-subject">{finding.subject}</span>
-              </SpacedParts>
+                <SpacedParts className="dimension__contradictions-parts">
+                  <span className="dimension__contradictions-message">{finding.message}</span>
+                  <span className="dimension__contradictions-subject">{finding.subject}</span>
+                </SpacedParts>
+              </li>
             ))}
           </ul>
         </div>

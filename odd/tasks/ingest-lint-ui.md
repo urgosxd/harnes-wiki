@@ -1726,7 +1726,7 @@ L31 — LIMITACIÓN CONOCIDA CON DEPENDENCIA ACEPTADA: `questions` SE ENSANCHA, 
    `threat === "HIGH"` en el camino de `questions`. El lector valida `threat` contra `THREAT_ORDER` sin
    estrechar (`ingest.ts:350`, `:1300`, `:1302`), y la vista dibuja `questions` con
    `questions.length > 0` y `.map`, sin condición de `threat` y sin filtro
-   (`IngestJobView.tsx:1660-1666`). Una entrada `MEDIUM` se renderiza igual que una `HIGH`, con el
+   (`IngestJobView.tsx:2186-2224`). Una entrada `MEDIUM` se renderiza igual que una `HIGH`, con el
    mismo `data-testid`. El cambio es, entonces, COMPATIBLE EN PANTALLA: el mismo componente, más
    entradas.
 3. LA LIMITACIÓN CONOCIDA, y su dependencia aceptada: un `threat` FUERA de la unión cerrada hace que el
@@ -1751,7 +1751,7 @@ exacta de `omittedQuestions`. Un lector probado contra una paráfrasis es el def
 1. UNA LISTA `questions` CAPEADA SE DIBUJARÍA COMO COMPLETA. `omittedCount` aplica SOLO a `reported`
    (`web/src/lib/ingest-texts.ts:851`; emitido en `web/src/components/IngestJobView.tsx:1700-1708`), y
    el bloque de preguntas dibuja `questions: N` sin ninguna vía declarada de omisiones
-   (`IngestJobView.tsx:1660-1666` para el render, y el encabezado sale de
+   (`IngestJobView.tsx:2186-2224` para el render, y el encabezado sale de
    `web/src/lib/ingest-texts.ts:846`); el comentario de `IngestJobView.tsx:1551` afirma que `questions`
    nunca se pagina, y `omittedQuestions` tiene 0 ocurrencias en el repo. Sonda: 3 questions + `omittedQuestions: 40` →
    `questions: 3`, tres filas, y NADA en el documento menciona las 40. El productor está agregando un
@@ -2376,8 +2376,8 @@ conocida — el próximo cambio de forma de la fila lo CONSULTA, no lo re-deriva
    3399 testid → textContent ~ `/(^|\s)HIGH(\s|$)/` — **ROJO**: el tier como TEXTO visible.
    3406 testid → textContent ~ `/(^|\s)MEDIUM(\s|$)/` — **ROJO**: idem para MEDIUM.
    3407 testid → textContent ∌ `/HIGH/` — la fila MEDIUM no muestra el tier ajeno (verde por ancla; no ejecutada, ver 3).
-   3425-3426 role+name `/HIGH[\s\S]*kgf:41/` → data-question-id — **ROJO**: el tier entra al NOMBRE accesible.
-   3431-3432 role+name `/MEDIUM[\s\S]*kgf:install-ci/` → data-question-id — verde por ancla (no ejecutada: 3425 ya lanzó).
+   3426-3427 role+name `/HIGH[\s\S]*kgf:41/` → data-question-id — **ROJO**: el tier entra al NOMBRE accesible.
+   3432-3433 role+name `/MEDIUM[\s\S]*kgf:install-ci/` → data-question-id — verde por ancla (no ejecutada: 3425 ya lanzó).
 
    `data-rule` existe en la fila (`contradicts-command`) y NINGUNA de las 18 lo consulta.
 
@@ -2508,3 +2508,100 @@ el `lifts` de una entrada real, el gate falla nombrando
 `ABSENT_BY_DESIGN[1] (web/src/components/dimension-run-header.tsx): no lifts — an excuse with no lifting
 condition is a freeze with no expiry…`, y con él cae su propia aserción: `# pass 17`, `# fail 2`; el `tsc`
 del servidor además rechaza el árbol.
+
+L47 — EL KG TIENE UN ÍNDICE ARRIBA Y SU DETALLE ABAJO, Y LA IDENTIDAD TODAVÍA NO ES CLAVE (base
+`304436c`; `web/src/components/IngestJobView.tsx`, `web/src/lib/ingest-texts.ts`, `web/src/styles.css`,
+este documento y la suite).
+
+LA MEDICIÓN, QUE ES LO QUE MANDA. El KG publica el mismo hallazgo en TRES superficies
+(`contradictions.questions[]`, `contradictions.reported[]`, `findingsByDimension.kg`) y la pantalla
+las pintaba en CINCO sitios: tres filas de tier en la caja, la página de findings en su bloque con su
+propia puerta, y `questions`/`reported` en un bloque de contradicciones más abajo. Un HIGH que vivía
+sólo en `questions[]` SÍ se dibujaba —debajo de los tiers, en una tercera forma— mientras la lista que
+el operador lee como índice estaba en OTRO bloque, colapsada por defecto. No faltaba nada; no estaba
+junto nada. Y un MEDIUM en las tres superficies pintaba tres filas y dos contadores, cada uno leyendo
+`MEDIUM: 1`: nada se deduplicaba.
+
+EL DISEÑO, EN DOS SECCIONES, Y EL CORTE ES EL PUNTO. ARRIBA, un índice: UNA fila por hallazgo, con la
+superficie que lo publicó (`questions`, `reported`, `findings`, vocabulario del wire y sin traducir,
+más `data-source`), su identidad y su tier. ABAJO, el bloque de contradicciones, que es la EXPANSIÓN de
+esas filas y no un segundo dibujo de lo mismo: la fila es un ANCLA al `id` del detalle y el detalle
+—mensaje que cita las dos afirmaciones, `data-threat` y el nodo del token— se dibuja UNA vez. La fila
+lleva identidad, superficie, tier y handle; no copia la prosa. La página de findings conserva su
+sección, su puerta, sus filas y sus números: es otra población y NO se une al bloque de
+contradicciones.
+
+EL TIER ES DE LA FILA, NUNCA UNA SECCIÓN. `threat` entra en la fila y la lista se ORDENA por
+`THREAT_ORDER` (HIGH, después MEDIUM), con orden estable por llegada dentro del tier: no hay encabezados
+`HIGH`/`MEDIUM`, porque un encabezado por tier sería un segundo dueño de un hecho de fila y dos dueños
+derivan. Prueba: una fixture que llega MEDIUM primero y se dibuja `["HIGH","MEDIUM"]`; y la sección
+tiene UN `ul` y UN encabezado (el título).
+
+UN MEDIUM LLEGA POR DOS SUPERFICIES, Y ES UN HALLAZGO. `findingId` es la ÚNICA identidad que colapsa:
+dos filas con el mismo id son una, y el colapso se declara en la línea explicativa. Las filas que NO
+traen id —`reported[]` y la página todavía no lo publican— se dibujan TODAS, cada una con su
+superficie, y esa es la lectura que muestra que es un hallazgo informado dos veces y no un defecto
+repetido. Nada se colapsa por texto, jamás: descartar una fila porque su mensaje coincide borraría la
+superficie que la informó, que es lo único que estas filas existen para mostrar. La línea, verbatim:
+
+  «Un hallazgo informado por dos superficies es UN hallazgo, no dos. Cuando las filas comparten
+  findingId se colapsan en una sola; cuando no lo traen -reported y la lista de findings todavía no lo
+  publican- se dibujan todas, cada una con su superficie. Esta línea no dice cuáles de estas filas son
+  el mismo hallazgo.»
+
+POR QUÉ LA IDENTIDAD TODAVÍA NO ES CLAVE: sólo `questions[]` publica `findingId` (obligatorio, porque
+una respuesta tiene que ser atribuible a un hallazgo). `reported[]` y las entradas de la página no lo
+traen, así que una fila de esas se nombra por su ORDINAL (`reported #2`, `findings #3`) y su detalle se
+direcciona por posición. Eso es INTERINO y está dicho en el código y en los `data-detail-key`
+(`question:<findingId>` contra `reported:<ordinal>`). El paso 2 es un JOIN EXACTO por `findingId` cuando
+el productor lo mande, y no hay rework: la fila ya sabe de qué superficie viene y cuál es su id cuando
+lo tiene, así que el día que llegue el campo cambian dos líneas del constructor de filas y nada más.
+
+HIGH Y MEDIUM NO SON LA MISMA CLASE DE COSA, Y LA FILA NO LOS PINTA IGUAL. Un HIGH puede bloquear una
+corrida y viaja con un handle `res_…`; un MEDIUM es informativo y no lleva ninguno. Dibujados igual, un
+MEDIUM se lee como un HIGH al que le falta un campo. Así que la fila los separa por FORMA —chip de tier
+sólido contra chip punteado y fino, y `handle res_…` contra la frase `informativo, sin handle`— y lo
+dice UNA vez arriba, en la leyenda (`lintKgIndexLegend`), que además avisa que el handle NO es una
+acción. Un HIGH sin handle (pregunta ya respondida: el token se va y la pregunta queda) declara
+`sin handle`: un estado dicho, nunca una columna en blanco.
+
+ESTADO POR DEFECTO, PARA QUE NADIE TENGA QUE ABRIR EL DOM. El índice está ABIERTO (no tiene control, no
+tiene estado: sus filas están en el DOM al montar). El bloque de contradicciones está ABIERTO (es texto:
+strips de veredicto, filas de detalle, los tres topes declarados). La página de findings sigue COLAPSADA
+por defecto detrás de su control, que ya lleva su total en el rótulo: es otra población y su detalle es
+de ella, así que las filas `findings` del índice apuntan a la SECCIÓN (el `id` de su envoltorio), no a
+una fila que no existe mientras esté cerrada. Por eso el defecto de la página no vuelve a ser el defecto
+de antes: el índice de arriba ya dice cuántos hay, de qué superficie y de qué tier sin abrir nada.
+
+LO QUE NO SE TOCÓ: `findingCount`, los buckets, `lintReconciliation`, el guard de autocontradicción de
+`omittedQuestions` y todo contador. Prueba: el mismo payload con y sin `contradictions` dibuja los
+mismos textos de caja, los mismos tiers, el mismo `untieredCount`, un solo contador `MEDIUM`, y
+`lintReconciliation` devuelve lo mismo; el índice agrega cero números propios. Los tres topes siguen
+siendo tres frases y tres nodos (preguntas, `reported`, página) y no se suman.
+
+EL PIN DE INERCIA, RE-ENCUADRADO Y NO BORRADO. Antes decía «ningún control puede entrar en este
+bloque». La regla real es otra: lo que no puede existir es un control que ACTÚE sobre un hallazgo —un
+resolve/answer/submit que pretenda que una respuesta continúa una corrida terminada—; navegar al
+detalle no es actuar. Nuevo texto: «draws no control that ACTS on a finding: a link to the detail is
+allowed, a ruling is not», y su cuerpo exige que todo `button` declare `aria-expanded` + `aria-controls`
+(es decir, sea un disclosure puro), que todo `a` apunte dentro del documento (`href="#…"`) y que el
+bloque de detalle no tenga `button`, `a` ni `[tabindex]`. ROJO POR MUTACIÓN: un `<button>Resolver esta
+contradicción</button>` dentro del bloque pone 3 tests rojos (`offers NO resolve action…`, `keeps the
+detail block text-only…`, y el pin nuevo, que falla en `aria-expanded` nulo); un disclosure puro
+agregado al índice deja la suite en 160/160.
+
+INVENTARIO DE VACUIDAD, por mutación en una copia de descarte. Quitado el índice entero: 12 tests
+nuevos rojos y los 148 previos VERDES, así que ningún pin viejo dependía de la sección nueva. Quitada la
+fila de detalle del mensaje en `questions`: rojos «(d) draws the lists the durability arm published…» y
+el pin nuevo «POINTS at the detail instead of copying it»; y NOMBRADO UNO QUE PASA POR OTRA RAZÓN:
+«(b) draws the question with its `kgf:` id and token…» sigue verde porque busca el mensaje en
+`blockText()` y la fila de `reported` cita la misma frase — el defecto es previo a este cambio (una
+aserción sobre el bloque entero no puede distinguir dos filas con el mismo mensaje) y queda dicho acá
+en vez de tapado. Quitada la misma pieza en `reported`: rojos «(b)» y «(d)». Quitado `data-source`: 3
+rojos. Quitado el `sort` por `THREAT_ORDER`: rojo el pin del orden. Ninguna aserción de fila perdió su
+nodo: las filas de detalle no se movieron de bloque, y la única fila que cambió de forma (`reported`,
+ahora `<li>` propio con `SpacedParts` adentro, por el `id` que el ancla necesita) conserva clase,
+`data-testid`, `data-threat` y sus partes.
+
+GATES (sobre el índice del commit): `npx tsc --noEmit` → exit 0; `npx vitest run` → `Test Files 27
+passed (27)`, `Tests 824 passed (824)`; `npm run build` → built. Sin push, sin amend, sin stash.

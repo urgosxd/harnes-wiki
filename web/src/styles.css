@@ -1425,13 +1425,13 @@ body {
 }
 
 /*
- * THE QUESTION ROW'S PARTS, STILL ONE WRAPPING LINE WITH ONE GAP.
+ * A DETAIL ROW'S PARTS, STILL ONE WRAPPING LINE WITH ONE GAP.
  *
- * A question row is a plain `<li>` with a `SpacedParts` inside it, because only a plain element can
- * carry the `id` + `aria-labelledby` pair that gives the row its accessible name (see the component).
- * That extra element is the row's only child, so the row's own `gap` has nothing left to space: the
- * parts get the same flex line and the same 6px here, which is why the question rows look exactly as
- * they did - and the reported rows, which are still a single `SpacedParts`, keep the rule above.
+ * A question row and a reported row are plain `<li>`s with a `SpacedParts` inside them, because only
+ * a plain element can carry the attributes the row needs: `id` + `aria-labelledby` for the question's
+ * accessible name, and `id` for the node the index row above links to. That extra element is the
+ * row's only child, so the row's own `gap` has nothing left to space - the parts get the same flex
+ * line and the same 6px here, which is why both rows look exactly as they did.
  */
 .dimension__contradictions-parts {
   display: flex;
@@ -1485,6 +1485,159 @@ body {
 
 .dimension__contradictions-truncation {
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * THE KG'S INDEX: one row per finding, ABOVE the detail it points at.
+ *
+ * The section is separated by a rule because it is a second section of the box and not another tier:
+ * the tiers say how many, the index says WHICH ones and where they were published, and the block
+ * below carries the detail. No row is hidden by default - the index shipped collapsed is how the
+ * findings list came to look absent.
+ */
+.kg-index {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+}
+
+.kg-index__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* The legend is prose, and it is the ONLY place the two tiers are explained. */
+.kg-index__legend {
+  font-variant-numeric: tabular-nums;
+}
+
+.kg-index__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kg-index__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+/*
+ * THE ROW'S PARTS ARE ONE WRAPPING LINE, like every other row on this surface, so the separator is
+ * still a text node from `SpacedParts` and the `gap` only spaces what the DOM already separates.
+ */
+.kg-index__parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+/*
+ * THE SOURCE IS A CHIP AND NOT A TIER, and the DASHED border is how that is visible at a glance: a
+ * dashed edge cannot be mistaken for the solid tier chip beside it, so `questions` never reads as a
+ * severity. The word itself is the wire's own token, never translated.
+ */
+.kg-index__source {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  padding: 0 4px;
+  border: 1px dashed currentColor;
+  border-radius: 3px;
+  color: var(--text-dim);
+}
+
+/* The identity is the control: a dotted underline on a mono token, never a button-looking pill. */
+.kg-index__link {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--text-dim);
+  text-decoration: underline dotted;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * THE TIER CHIP, AND THE TWO TIERS DO NOT LOOK ALIKE.
+ *
+ * `HIGH` is the tier that can block a run, so it wears the weight and the solid edge; `MEDIUM` (and
+ * any other tier that carries no handle) is informative, so it wears the quiet, unfilled treatment.
+ * One palette, keyed on `data-threat` - the same hook the tier rows and the question rows wear - and
+ * a fourth tier joins it with no rule added here.
+ */
+.kg-index__tier {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  color: var(--text-dim);
+}
+
+.kg-index__tier[data-threat="HIGH"] {
+  color: var(--threat-high);
+}
+
+.kg-index__tier[data-threat="MEDIUM"] {
+  border-style: dotted;
+  font-weight: 400;
+  color: var(--threat-medium);
+}
+
+.kg-index__tier[data-threat="LOW"] {
+  border-style: dotted;
+  font-weight: 400;
+  color: var(--threat-low);
+}
+
+/*
+ * THE HANDLE COLUMN: a HIGH's handle is a MONO MARK, and an informative row's absence is a WORD.
+ *
+ * `handle res_9f2` is deliberately not shaped like a button - mono text, no fill, no cursor - because
+ * it identifies the run that blocked and is not a door: nothing on this surface resumes a finished
+ * run. The informational arm is underlined from the ordinary font so a MEDIUM reads as a row that
+ * says what it is, instead of as a HIGH with a field that failed to render.
+ */
+.kg-index__handle {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.kg-index__handle--informational {
+  font-family: inherit;
+  font-style: italic;
+}
+
+/* The repetition line is an explanation, so it keeps the hint's quieter weight and no badge. */
+.kg-index__duplicate {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * THE FINDINGS PAGE'S OWN SECTION, wrapped only so the index rows that point at it have an id to
+ * land on. It adds no box of its own: the page inside it keeps its look, its door and its rules.
+ */
+.dimension__page-findings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
 /*
