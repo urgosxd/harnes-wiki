@@ -13,12 +13,18 @@ import { ingestText } from "../lib/ingest-texts.ts";
  * did, and each one NAMES the dimension it covered. That is why this block is rendered once, at job
  * level, and why the dimension is a FIELD of each run rather than the thing it is filed under.
  *
- * Two properties decide whether that is honest:
+ * Three properties decide whether that is honest:
  *
- *   1. WITHOUT a record it draws NOTHING - not an empty container, not a placeholder, not a
- *      `data-testid` node. A seam that filled the gap with `corpus` or `0 ms` manufactures a run
- *      the producer never sent, and a reader cannot tell an invented run from a reported one;
- *   2. WITH a record it draws the dimension, the scope, the window, the rule count, the findings
+ *   1. WITHOUT a record - an EMPTY list - it draws NOTHING: not an empty container, not a
+ *      placeholder, not a `data-testid` node. A seam that filled the gap with `corpus` or `0 ms`
+ *      manufactures a run the producer never sent, and a reader cannot tell an invented run from a
+ *      reported one;
+ *   2. WITHOUT the member at all - `lintRuns` ABSENT - it draws ONE compact dim line saying the
+ *      runs are NOT REPORTED, and never anything a reader could take as "there were none".
+ *      OMISSION IS A CLAIM TOO: `[]` says "a ledger exists and it is empty", an omitted member says
+ *      "this record does not say". Drawing both alike would discard a distinction the wire pays to
+ *      carry, which is exactly what this file pins;
+ *   3. WITH a record it draws the dimension, the scope, the window, the rule count, the findings
  *      that run reported and how it ended, so the seam works the day the payload arrives.
  *
  * The fixtures below are the record AS `readLintRuns` HANDS IT OVER - validated, normalised, and
@@ -72,17 +78,42 @@ function part(record: HTMLElement, name: string): HTMLElement {
   return within(record).getByTestId(`${LINT_RUNS_TESTID}-record-${name}`);
 }
 
-describe("LintRuns: a job that ran nothing draws nothing", () => {
-  it("draws NOTHING AT ALL when the payload carries no run record", () => {
-    // `innerHTML` and not `textContent`: an empty wrapper or a placeholder carrying a `data-testid`
-    // would pass a text assertion while still putting a fabricated run on screen.
-    const { container } = render(<LintRuns lint={lint(undefined)} />);
-    expect(container.innerHTML).toBe("");
+describe("LintRuns: an empty ledger draws nothing, an omitted one is NOT reported", () => {
+  it("says the runs are NOT REPORTED when `lintRuns` is omitted, and never that there were none", () => {
+    /*
+      OMISSION IS A CLAIM TOO. The producer states deliberately that `lintRuns: []` asserts "a
+      ledger exists and is empty", which is a DIFFERENT claim from an absent `lintRuns`, which
+      means "this record does not say". So the omitted member is declared in one compact dim line,
+      and the wording can never be read as "no runs".
+    */
+    render(<LintRuns lint={lint(undefined)} />);
+
+    const said = screen.queryByTestId(`${LINT_RUNS_TESTID}-not-reported`);
+    expect(said).not.toBeNull();
+    const sentence = said?.textContent ?? "";
+    // The texts module's words, character for character, so a paraphrase cannot pass for them.
+    expect(sentence).toBe(ingestText("lintRunsNotReported"));
+    // The wire vocabulary stays English and is NAMED: a reader can point at the field that is missing.
+    expect(sentence).toContain("lintRuns");
+    expect(sentence).toMatch(/corridas/i);
+    expect(sentence).toMatch(/no se informa/i);
+    // NOT a count of zero, and not "none": an omitted member says nothing about how many ran.
+    expect(sentence).not.toMatch(/\b(?:0|cero|ninguna|sin)\s+corridas?\b/i);
+    expect(sentence).not.toMatch(/no (?:hubo|hay|haya|corri(?:ó|eron)|se ejecut(?:ó|aron))/i);
+    // ONE compact dim line: a paragraph of hint text, no record and no card of a run's weight.
+    expect(said?.tagName).toBe("P");
+    expect(said?.classList.contains("dimension__hint")).toBe(true);
+    expect(records()).toHaveLength(0);
   });
 
-  it("draws nothing for an EMPTY list either, which is a job that ran no lint", () => {
+  it("draws NOTHING for an EMPTY list, which is a ledger that exists and is empty", () => {
+    // `innerHTML` and not `textContent`: an empty wrapper or a placeholder carrying a `data-testid`
+    // would pass a text assertion while still putting a fabricated run on screen. Unchanged on
+    // purpose - `[]` IS a report, and the report is that there is nothing to draw - which is what
+    // makes it distinguishable from the omitted member above.
     const { container } = render(<LintRuns lint={lint([])} />);
     expect(container.innerHTML).toBe("");
+    expect(screen.queryByTestId(`${LINT_RUNS_TESTID}-not-reported`)).toBeNull();
   });
 
   it("draws nothing when the job carries no lint at all", () => {

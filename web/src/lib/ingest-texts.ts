@@ -666,6 +666,18 @@ export const INGEST_TEXTS = {
      */
     runUnreadable:
       "Los registros de corrida de este lint no se pudieron leer, así que aquí no se dibuja ninguna corrida. Eso no significa que no haya corrido.",
+    /**
+     * A record that does not carry `lintRuns` AT ALL: omission is a claim too.
+     *
+     * The producer states that `[]` asserts "a ledger exists and is empty", and an ABSENT member
+     * means "this record does not say". Drawing both as nothing discarded a distinction the wire
+     * pays to carry, so an omitted member gets this ONE line - and never a zero, a "ninguna" or any
+     * other wording a reader could take as "there were none". `lintRuns` stays in English because
+     * it is the payload's own field name, quoted and not translated.
+     */
+    lintRunsNotReported:
+      "Las corridas de lint no se informan para este trabajo: el payload no trae lintRuns, así que " +
+      "aquí no se sabe qué corrió. Un campo omitido no es lo mismo que una lista vacía.",
 
     // -----------------------------------------------------------------------
     // How a dimension's counts were MEASURED: complete, a floor, or unknown

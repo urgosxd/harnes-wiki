@@ -560,6 +560,8 @@ corpus entero — una corrida que no pertenece a ninguna caja.
   `durationMs`), `rulesRun`, `findings` y `outcome` (`completed` / `skipped-budget` / `failed` +
   `reason`). Nada se atribuye por posición: no hay filtro por dimensión ni montaje por dimensión.
 - **0 corridas no dibuja NADA** — ni bloque, ni wrapper, ni `data-testid` — (`innerHTML === ""`).
+  ⚠ CORREGIDO POR L37: eso vale para la lista VACÍA (`[]`). Un `lintRuns` AUSENTE no dice «no hubo
+  corridas» sino «este registro no lo dice», y ahora se declara en una línea.
   Un `lintRuns` ILEGIBLE se declara UNA vez, a nivel del job; y una lint entera ilegible no se declara
   acá, porque la franja ya lo hizo: un hecho, una voz.
 - **La dimensión se dibuja como la manda el wire**, no con `dimensionBoxTitle`: ese título describe lo
@@ -1046,7 +1048,9 @@ conoce en vez de borrar la corrida, y NO publica veredicto ni bloqueo aunque el 
 (hay un test que le pasa `verdict` y `blocked` y afirma que no sobreviven). `DimensionRunHeader` acepta
 una lista y dibuja alcance, inicio, fin/duración, reglas y desenlace, con una sola forma para wiki y
 kg (un test compara el markup de las dos dimensiones y las declara iguales salvo el id). La costura es
-INERTE sin registro: `innerHTML === ""` con `runs` ausente y con `runs: []`. (c) LA FAMILIA Y EL PISO.
+INERTE sin registro: `innerHTML === ""` con `runs` ausente y con `runs: []`. ⚠ CORREGIDO POR L37: las
+DOS se dibujaban igual, y el wire SÍ expresa la diferencia — `[]` es «hay registro y está vacío»,
+ausente es «este registro no lo dice». (c) LA FAMILIA Y EL PISO.
 `readDimensionLint` gana `measurement` SOLO cuando el payload lo trae; el piso se dibuja con `≥` sobre
 cada tier y con `data-threat-floor`, y su oración mapea `lint-failed` / `lint-timeout` a prosa. (d)
 RED/GREEN observados: antes de implementar, los cinco tests de caja fallaban (sin nodos ni marcas) y
@@ -1956,3 +1960,51 @@ CORRECCIÓN DE LAS DOCE CITAS (commit doc-only). `cd web && npx vitest run` en e
 27 archivos, 788 tests, 788 passed (14.77s). Los doce títulos se verificaron inertes contra el archivo
 actual, que es byte a byte igual al de la base medida (`3e5639c`): ningún fixture cambió de estado, así
 que lo único que se reescribió es la forma de nombrarlos.
+
+L37 — LA OMISIÓN TAMBIÉN ES UNA AFIRMACIÓN: `lintRuns` AUSENTE no es `lintRuns: []` (base `1ae6176`).
+
+CORRECCIÓN DE UNA CLASIFICACIÓN ANTERIOR. Esta bitácora había registrado el caso como **una decisión
+y no un defecto** —A10, viñeta «0 corridas no dibuja NADA»— y en L10(b) con el argumento de que **una
+lista que no llega no se puede narrar**. Ese razonamiento valía SOLO mientras el wire no podía
+expresar la diferencia. Puede: el productor afirma deliberadamente que `lintRuns: []` significa «hay
+un registro y está vacío», que es una afirmación DISTINTA de un `lintRuns` AUSENTE, que significa
+«este registro no lo dice». Dos afirmaciones distintas dibujadas idénticas (nada) borraban una
+distinción que el wire paga por llevar, y eso es un defecto del renderer, no una decisión de diseño.
+
+LA REGLA, EN PALABRAS DEL OWNER: **la omisión también es una afirmación**. Omitir un miembro dice
+«esto no se puede informar»; `[]` dice «no hay ninguno»; y un renderer que dibuja las dos igual
+descarta una distinción que el wire paga por llevar.
+
+LO QUE SE TOCÓ, Y NADA MÁS.
+- `web/src/components/lint-runs.tsx`: `reading.kind === "absent"` ya no devuelve `null`; devuelve UN
+  párrafo dim (`dimension__hint`, `data-testid="lint-runs-not-reported"`, `gridColumn: "1 / -1"`).
+  Sin `data-run-count`, sin records, sin wrapper con título: no hay filas que prometer. El `[]` y la
+  lista no vacía quedan BYTE A BYTE iguales, y el lector no se toca: `lintRuns` nunca entra en un
+  invariante.
+- `web/src/lib/ingest-texts.ts`: clave nueva `lintRunsNotReported`, prosa en español con el
+  vocabulario del wire intacto. Oración, verbatim: «Las corridas de lint no se informan para este
+  trabajo: el payload no trae lintRuns, así que aquí no se sabe qué corrió. Un campo omitido no es lo
+  mismo que una lista vacía.» Ni un cero, ni «ninguna», ni «no hubo»: nada legible como «no hubo
+  corridas».
+- `web/src/components/lint-runs.test.tsx`: el test que exigía `innerHTML === ""` con `lintRuns`
+  ausente pasó a exigir la línea; el del `[]` sigue exigiendo `innerHTML === ""` y además
+  `queryByTestId("lint-runs-not-reported") === null`, que es lo que vuelve DISTINGUIBLES los dos
+  casos. Sin cambios en los tests de la lista no vacía.
+
+ROJO OBSERVADO ANTES DE IMPLEMENTAR. `cd web && npx vitest run src/components/lint-runs.test.tsx` →
+29 tests, 1 failed: `says the runs are NOT REPORTED when `lintRuns` is omitted...` con
+`AssertionError: expected null not to be null` en `src/components/lint-runs.test.tsx:92:22` — el nodo
+no existía.
+
+MUTACIÓN, MEDIDA Y REVERTIDA. `if (reading.kind === "absent") { return null; ... }` —el renderer
+volviendo a dibujar las dos igual— pone en rojo exactamente ese test con el mismo
+`AssertionError: expected null not to be null` (`lint-runs.test.tsx:92`). Restaurada la línea:
+29 de 29 en verde.
+
+GATES (índice propio, `tsc` PRIMERO, en `git checkout-index -a` con `node_modules` symlinkeado).
+`npx tsc --noEmit` limpio; `npx vitest run` → 27 archivos, 788 tests, 788 passed; `npm run build` OK.
+
+LÍMITE DECLARADO. `ingest-lint-view.test.tsx` («invents NOTHING when the payload carries no run
+record») afirma `queryByTestId("lint-runs")` nulo sobre un payload SIN `lintRuns`, y sigue verde porque
+la línea de omisión no es el bloque `lint-runs` ni un `.lint-runs__run`: no inventa una corrida, dice
+que el registro no informa. Ese archivo estaba fuera de la superficie autorizada de esta unidad.

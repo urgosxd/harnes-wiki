@@ -37,11 +37,17 @@
  * Dimension, scope, start (and end or duration, whichever the payload published), rule count, the
  * run's own findings and one outcome sentence.
  *
- * And it draws NOTHING AT ALL when there are no records - no wrapper, no placeholder, no
- * `data-testid` node - because a seam that filled the gap with `corpus` or `0 ms` would manufacture
- * a run the producer never sent, and nothing on screen would let a reader tell it from a reported
- * one. An UNREADABLE list is the opposite fact and is declared once, here, at job level: silence
- * would read as a job that ran no lint at all.
+ * And for an EMPTY list it draws NOTHING AT ALL - no wrapper, no placeholder, no `data-testid` node -
+ * because a seam that filled the gap with `corpus` or `0 ms` would manufacture a run the producer
+ * never sent, and nothing on screen would let a reader tell it from a reported one. `[]` IS a report:
+ * a ledger that exists and is empty, and an empty ledger has nothing in it to draw.
+ *
+ * AN OMITTED `lintRuns` IS A DIFFERENT FACT, and it states itself in ONE compact dim line: the member
+ * absent means this record does not say, not that there were none. Drawing the two alike - as this
+ * block used to - discarded a distinction the wire pays to carry. OMISSION IS A CLAIM TOO.
+ *
+ * An UNREADABLE list is a third fact and is declared once, here, at job level: silence would read as
+ * a job that ran no lint at all.
  *
  * A lint this build cannot read AT ALL draws nothing here: the strip already declares that, and a
  * second warning about a subset of an unreadable payload is one fact wearing two voices.
@@ -124,8 +130,28 @@ export function LintRuns({ lint }: LintRunsProps): ReactElement | null {
   if (readable.kind !== "reported") return null;
 
   const reading = readLintRuns(lint);
-  // No `lintRuns` key at all: nothing ran as far as this payload reports, so there is no block.
-  if (reading.kind === "absent") return null;
+  /*
+    AN OMITTED MEMBER IS A CLAIM TOO, and it is a DIFFERENT claim from an empty one. `lintRuns: []`
+    says "a ledger exists and it is empty"; the member ABSENT says "this record does not say". So the
+    omission is declared - one compact dim line at job level - and it never reads as "no runs", while
+    the empty list below still draws nothing at all. That asymmetry is the distinction, and drawing
+    both as nothing is what hid it.
+
+    A paragraph and not the block: there are no records to put under a title, and a wrapper holding
+    a heading with nothing in it would promise rows that this payload cannot give. The inline
+    `gridColumn` is the span the block itself uses, because the parent lays these out in two columns.
+  */
+  if (reading.kind === "absent") {
+    return (
+      <p
+        className="dimension__hint"
+        data-testid={`${LINT_RUNS_TESTID}-not-reported`}
+        style={{ gridColumn: "1 / -1" }}
+      >
+        {ingestText("lintRunsNotReported")}
+      </p>
+    );
+  }
 
   const unreadable = reading.kind === "unreadable";
   // `runs: []` is a job that ran no lint: no wrapper, no "0 corridas", no placeholder.
