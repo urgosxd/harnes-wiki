@@ -7,6 +7,7 @@ import {
   INGEST_STAGES,
   stageLabel,
   type DimensionLintState,
+  type DimensionLintSkipReason,
   type DimensionOutcome,
   type IngestJob,
   type JobLintState,
@@ -3571,5 +3572,92 @@ describe("IngestJobView: never sums an addend the payload did not publish", () =
     const warned = screen.getByTestId("lint-dimension-mismatch");
     expect(warned.textContent).toBe(ingestText("lintMismatchTotal")(3, 8));
     expect(screen.queryByTestId("lint-dimension-incomplete")).toBeNull();
+  });
+});
+
+/**
+ * A SKIP REASON THIS BUILD DOES NOT KNOW, MARKED AS SUCH IN THE MARKUP AND NOT ONLY IN PROSE.
+ *
+ * `DimensionLintSkipReason` has three values and the producer's `not-in-route` is outside it, so a
+ * payload can put a reason in `byDimension[].skippedReason` that no sentence here was written for.
+ * The sentence already declares the ignorance; these tests hold the SECOND channel that makes it
+ * machine-distinguishable, and it carries the RAW reason rather than a flag: a flag cannot say
+ * WHICH reason went unrecognised, and a fourth known reason added later would silently reuse it.
+ */
+describe("IngestJobView: an unrecognised skip reason is marked with the reason itself", () => {
+  function dimWith(reason: string): DimensionLintState {
+    return dimTiers(
+      {
+        findingCount: 0,
+        findingsByThreat: {},
+        blocked: false,
+        skippedReason: reason as DimensionLintSkipReason,
+      },
+      0,
+    );
+  }
+
+  /** The KG box, beside a known wiki box, so the panel draws and the numbers close. */
+  function renderKg(reason: string): HTMLElement {
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: { wiki: dimWith("disabled"), kg: dimWith(reason) },
+          }),
+        })}
+      />,
+    );
+    return screen.getByTestId("lint-dimension-box-kg");
+  }
+
+  const knownSentence = (key: "lintReasonDisabled" | "lintReasonDeclined" | "lintReasonNotAttempted") =>
+    ingestText("lintDimensionDidNotRun")(ingestText(key));
+
+  it("marks `not-in-route` with the raw reason, and keeps the honest sentence unchanged", () => {
+    const box = renderKg("not-in-route");
+
+    // The marker IS the reason, so a reader learns which value this build cannot name.
+    expect(box.getAttribute("data-lint-reason-unknown")).toBe("not-in-route");
+    // And the prose is exactly the one measured before this change: unknown reason, spelled out.
+    expect(screen.getByTestId("lint-dimension-sentence-kg").textContent).toBe(
+      ingestText("lintDimensionDidNotRun")(
+        ingestText("lintDimensionUnknownReason")("not-in-route"),
+      ),
+    );
+    // No `undefined` leaks into the sentence or onto the element.
+    expect(box.textContent ?? "").not.toContain("undefined");
+    expect(box.getAttribute("data-lint-reason-unknown")).not.toContain("undefined");
+  });
+
+  it("leaves every KNOWN reason unmarked, so the attribute is not decoration", () => {
+    const cases = [
+      ["disabled", "lintReasonDisabled"],
+      ["declined", "lintReasonDeclined"],
+      ["not-attempted", "lintReasonNotAttempted"],
+    ] as const;
+
+    for (const [reason, key] of cases) {
+      const { unmount } = render(
+        <IngestJobView
+          job={job({
+            lint: lint({
+              findingCount: 0,
+              byDimension: { wiki: dimWith("declined"), kg: dimWith(reason) },
+            }),
+          })}
+        />,
+      );
+      const box = screen.getByTestId("lint-dimension-box-kg");
+
+      // ABSENT, not empty and not "false": the build knows this reason, so it says nothing about it.
+      expect(box.hasAttribute("data-lint-reason-unknown")).toBe(false);
+      expect(screen.getByTestId("lint-dimension-sentence-kg").textContent).toBe(
+        knownSentence(key),
+      );
+      expect(box.textContent ?? "").not.toContain("undefined");
+      unmount();
+    }
   });
 });

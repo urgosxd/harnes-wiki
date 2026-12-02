@@ -1361,6 +1361,18 @@ function DimensionLintCard({
   const measurementState: MeasurementState = entry.measurement?.kind ?? "unknown";
   const floor = measurementState === "not-measured";
 
+  /*
+    THE IGNORANCE, MACHINE-READABLE, and it carries the RAW reason instead of a boolean.
+
+    The prose already says "esta compilación no conoce", but words are a channel only a reader can
+    use: the sentence and a known one share the same element, class and `data-lint-box`, so nothing
+    in the markup distinguishes them and a test can only separate them by matching strings. A
+    `data-lint-reason-unknown` flag could not tell a later reader WHICH reason was unrecognised, and
+    it would be silently reused the day a fourth known reason joins the union - so the value is the
+    reason itself, and its ABSENCE is what says the build knows the reason.
+  */
+  const unrecognisedReason = unrecognisedLintReason(box);
+
   return (
     <section
       className="dimension"
@@ -1386,6 +1398,9 @@ function DimensionLintCard({
         were these counts measured", so the attribute, the sentence and the tier marks cannot drift.
       */
       {...(tiers === undefined ? {} : { "data-lint-measurement": measurementState })}
+      {...(unrecognisedReason === undefined
+        ? {}
+        : { "data-lint-reason-unknown": unrecognisedReason })}
     >
       {/*
         The name, and NO badge. A verdict badge here would be a per-dimension verdict, and there is
@@ -1918,6 +1933,19 @@ const DIMENSION_LINT_REASON: Record<DimensionLintSkipReason, string> = {
 };
 
 /**
+ * The reason spelled out by the producer when this build does NOT recognise it, else `undefined`.
+ *
+ * ONE predicate, and both the sentence and the attribute read it: a second opinion about whether a
+ * reason is known could let the box say "esta compilación no conoce" while the marker claims it does.
+ * `Object.hasOwn`, not a bare index or `in`: a producer value like `toString` is inherited junk from
+ * the prototype, and treating it as a known reason would render a function into the sentence.
+ */
+function unrecognisedLintReason(box: DimensionLintBox): string | undefined {
+  if (box.kind !== "not-run") return undefined;
+  return Object.hasOwn(DIMENSION_LINT_REASON, box.reason) ? undefined : box.reason;
+}
+
+/**
  * HOW A DIMENSION'S COUNTS WERE MEASURED, INCLUDING the absence.
  *
  * `DimensionMeasurement["kind"]` is the reader's normalised union - `complete`, `not-measured` (a
@@ -1953,8 +1981,9 @@ type MeasurementState = DimensionMeasurement["kind"] | "unknown";
 function dimensionLintSentence(box: DimensionLintBox, measurement: MeasurementState): string {
   switch (box.kind) {
     case "not-run": {
-      const reason = DIMENSION_LINT_REASON[box.reason as DimensionLintSkipReason];
-      const text = reason ?? ingestText("lintDimensionUnknownReason")(box.reason);
+      const text = Object.hasOwn(DIMENSION_LINT_REASON, box.reason)
+        ? DIMENSION_LINT_REASON[box.reason as DimensionLintSkipReason]
+        : ingestText("lintDimensionUnknownReason")(box.reason);
       return ingestText("lintDimensionDidNotRun")(text);
     }
     case "found-nothing":

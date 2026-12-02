@@ -1763,3 +1763,34 @@ DIBUJA. Estado: PARCIALMENTE CERRADO, con un condicionante ABIERTO que decide el
   leía como cero ahora es su propio `incomplete`, y dejar esos fixtures como estaban habría hecho que
   probaran la regla nueva sin decirlo. Un fixture que cambia de significado en silencio es
   indistinguible de un test debilitado.
+
+L34 — LA IGNORANCIA SOBRE UNA RAZÓN DE SKIP AHORA ES LEGIBLE POR MÁQUINA, Y LA UNIÓN NO SE TOCA
+(base `c473522`).
+
+QUÉ SE MIDIÓ PRIMERO. Una entrada `byDimension.kg` con `skippedReason: "not-in-route"` renderizada en
+una copia scratch (`mktemp -d` + `git archive`, node_modules enlazado): NO lanza, NO cae a una rama
+por defecto, NO se rotula como una de las tres conocidas y NO imprime `undefined`. El `??` de
+`dimensionLintSentence` (`IngestJobView.tsx`, `case "not-run"`) ya declaraba la ignorancia en prosa:
+«No se ejecutó: el payload da una razón que esta compilación no conoce (not-in-route).»
+
+LAS DOS UNIONES, QUE NO SON LA MISMA. El productor manda `not-in-route` y esa razón está DENTRO de
+`DimensionSkipReason` (cuatro valores, superficie `dimensions[]`) pero FUERA de
+`DimensionLintSkipReason` (tres valores, superficie `byDimension[].skippedReason`). Que ambas uniones
+del productor sean en realidad el mismo tipo es una PREGUNTA ABIERTA del otro lado, y no se resuelve
+acá: este lado declara lo que no entiende en vez de inferirlo.
+
+QUÉ SE AGREGÓ. Un canal machine-readable junto a la prosa: `data-lint-reason-unknown="<razón cruda>"`
+en la caja de la dimensión. Lleva la RAZÓN y no un flag booleano, por dos motivos: un flag no puede
+decir CUÁL fue la razón no reconocida, y se reusaría en silencio el día que una cuarta razón conocida
+entre a la unión. Su AUSENCIA es lo que dice que la compilación conoce la razón, y eso se pinea con
+tres casos, uno por valor conocido. La prosa quedó EXACTAMENTE como se midió.
+
+LA REGLA. La unión NO se ensancha para tragarse un valor que la compilación no entiende, y no se
+mapea sobre ninguna de las tres: declarar la ignorancia es el punto. Un predicado único
+(`unrecognisedLintReason`, con `Object.hasOwn`) alimenta la frase y el atributo, así que no pueden
+contradecirse, y `Object.hasOwn` —no un índice suelto ni `in`— evita que una razón como `toString`
+herede del prototipo y se dibuje como conocida.
+
+MUTACIONES. (1) Quitar el atributo → rojo: `expected null to be 'not-in-route'`. (2) Emitir un
+booleano (`"true"`) en lugar de la razón cruda → rojo: `expected 'true' to be 'not-in-route'`. Ambas
+restauradas, con los 786 tests del panel y las tres conocidas en verde.
