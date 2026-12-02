@@ -2018,9 +2018,13 @@ const NO_PUBLISHED_BUCKETS: Readonly<Partial<Record<Threat, number>>> = Object.f
 /**
  * The four reasons a dimension's LINT did not run, each in the operator's own terms.
  *
- * A `Record` over the closed union, so a fifth reason on the wire is a compile error here rather
- * than a box that silently reads `undefined`. The words — and why each one sends an operator
- * somewhere different — live in the texts module, one key each.
+ * A `Record` over the closed union, so a fifth reason on the wire is a compile error HERE rather than
+ * a box that silently reads `undefined`. The words — and why each one sends an operator somewhere
+ * different — live in the texts module, one key each.
+ *
+ * Compile-time completeness is NOT the compatibility property, though: it only says every DECLARED
+ * reason has a sentence. What keeps a producer value outside the union from being dropped is the
+ * untyped fallback in `dimensionLintSentence`, documented there.
  */
 const DIMENSION_LINT_REASON: Record<DimensionLintSkipReason, string> = {
   "not-in-route": ingestText("lintReasonNotInRoute"),
@@ -2078,6 +2082,20 @@ type MeasurementState = DimensionMeasurement["kind"] | "unknown";
 function dimensionLintSentence(box: DimensionLintBox, measurement: MeasurementState): string {
   switch (box.kind) {
     case "not-run": {
+      /*
+        THE FALLBACK IS THE COMPATIBILITY PROPERTY, not a courtesy for one unknown string.
+
+        The reader stores any non-blank `reason` as a `string`, deliberately wider than the union; this
+        dispatch is the ONLY place that wider set is made safe, by spelling an unrecognised value out
+        raw instead of dropping it. So "every value the producer emits is handled" holds BY THIS UNTYPED
+        BRANCH, NOT BY THE TYPE.
+
+        Narrowing `reason` to the union would not create a bug in today's data - it would DELETE the
+        property that makes today's data safe, and the deletion would look like a tidy-up. Anyone who
+        narrows it must first PROVE every producer value is in the union; no such proof exists on either
+        side today. The test that keeps this branch reachable is not a courtesy for a hypothetical fifth
+        value: it is the guarantee for all of them.
+      */
       const text = Object.hasOwn(DIMENSION_LINT_REASON, box.reason)
         ? DIMENSION_LINT_REASON[box.reason as DimensionLintSkipReason]
         : ingestText("lintDimensionUnknownReason")(box.reason);

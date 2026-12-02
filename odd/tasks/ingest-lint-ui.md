@@ -2268,3 +2268,32 @@ retenidas mientras la lista viene vacía). TODO otro caso conserva la redacción
 GATES (índice propio, `tsc` PRIMERO, sobre el índice final): `npx tsc --noEmit` sin salida
 (exit 0); `npx vitest run` → 27 archivos, 807 tests, 807 passed (803 + los cuatro nuevos);
 `npx vite build` → `✓ built in 2.19s`, exit 0.
+
+L42 — LA PROPIEDAD DE COMPATIBILIDAD VIVE EN EL FALLBACK SIN TIPO, NO EN EL TIPO (sólo comentarios y
+documentación: CERO cambio de comportamiento, cero aserción tocada). Owner framing: esto se registra
+porque un futuro "tidy-up" borraría la propiedad en silencio y el diff parecería una mejora.
+
+1. EL CONJUNTO ACEPTADO ES MÁS ANCHO QUE LA UNIÓN, A PROPÓSITO. `DimensionLintBox["reason"]` es
+   `string` y el lector guarda CUALQUIER cadena no vacía (`skippedReason.trim()`, `ingest.ts`), sin
+   validarla contra `DimensionLintSkipReason`; el dispatch de `IngestJobView.tsx` cae en una frase de
+   ignorancia declarada que lleva el token crudo. Por lo tanto la propiedad de compatibilidad —"todo lo
+   que el productor emite está manejado"— se sostiene POR ESE FALLBACK SIN TIPO, NO POR EL TIPO. El
+   `Record` sobre la unión cerrada da completitud en COMPILACIÓN para los cuatro valores DECLARADOS, y
+   eso no es la propiedad: es otra cosa y no la reemplaza.
+
+2. POR QUÉ ESTRECHAR `reason` SERÍA UN DAÑO Y NO UNA MEJORA. Estrecharlo a la unión no crearía un bug en
+   los datos de hoy: borraría la propiedad que hace seguros los datos de hoy. Un quinto valor dejaría de
+   ser "un valor que esta compilación admite que no puede nombrar" y pasaría a ser un valor sobre el que
+   nadie decidió. Quien estreche `reason` debe primero PROBAR que todo valor del productor está en la
+   unión, y hoy no existe tal prueba de ninguno de los dos lados.
+
+3. EL TEST NO ES UNA CORTESÍA. El test que mantiene alcanzable el fallback
+   (`marks a value outside the union with the raw reason, and keeps the honest sentence`) no es una
+   cortesía para un hipotético quinto valor: es la garantía para TODOS ellos. Se deja tal cual.
+
+4. AISLAMIENTO DE LA MEDICIÓN (por qué las ocho filas de la auditoría se leyeron de `git archive HEAD`
+   y NUNCA del worktree): un renderer medido contra un árbol que alguien está editando es un renderer
+   medido contra un árbol que nadie liberó. Las filas son la medición; el worktree, mientras se escribe,
+   no es una versión que nadie haya publicado.
+
+GATES (índice propio, `tsc` PRIMERO, node_modules enlazado desde `git checkout-index -a --prefix=`):

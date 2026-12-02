@@ -944,7 +944,25 @@ export function readJobLint(raw: unknown): JobLintReading {
  * NO VERDICT VALUE EXISTS HERE. The verdict is the job's; a box shows a contribution to it.
  */
 export type DimensionLintBox =
-  | { readonly kind: "not-run"; readonly reason: string }
+  | {
+      readonly kind: "not-run";
+      /**
+       * WHY it did not run. `string` ON PURPOSE, and a tidy-up must NOT narrow it to the union.
+       *
+       * The set accepted here is deliberately WIDER than `DimensionLintSkipReason`: this reader stores
+       * ANY non-blank string the producer sent, and the dispatch in `IngestJobView` falls back to a
+       * declared-ignorance sentence that carries the raw token. So the compatibility property - every
+       * value the producer can emit is handled - holds BY THAT UNTYPED FALLBACK, NOT BY THE TYPE.
+       *
+       * Tightening this to the union would not create a bug in today's data. It would DELETE the
+       * property that makes today's data safe: a fifth value would stop being "a value this build
+       * admits it cannot name" and become a value nobody decided about. An edit that narrows `reason`
+       * must first PROVE every producer value is in the union, and no such proof exists on either side
+       * today. The test that keeps the fallback reachable is therefore not a courtesy for one
+       * hypothetical fifth value: it is the guarantee for ALL of them.
+       */
+      readonly reason: string;
+    }
   | { readonly kind: "found-nothing" }
   | {
       readonly kind: "found-findings";
@@ -1163,6 +1181,10 @@ function readDimensionLintEntry(
   if (skippedReason !== undefined) {
     if (typeof skippedReason !== "string" || skippedReason.trim() === "") return undefined;
     return {
+      // Stored AS SENT: `skippedReason.trim()` is checked for being non-blank and NOT for membership in
+      // `DimensionLintSkipReason`. That is the reader half of the wider-set property documented on
+      // `DimensionLintBox["reason"]` - the dispatch's untyped fallback is what handles an outside value,
+      // not this check, and removing that fallback is not a tidy-up.
       box: { kind: "not-run", reason: skippedReason.trim() },
       blocked,
       ...(measurement === undefined ? {} : { measurement }),
