@@ -1593,15 +1593,41 @@ function DimensionContradictions({
   }
 
   /*
+    THE ONE RECORD THAT CONTRADICTS ITSELF, and the conclusion it may not draw.
+
+    `questions: []` beside `omittedQuestions > 0` says the list is empty AND that the cap withheld
+    questions from it. A renderer must not draw a favourable conclusion from a record whose own
+    fields disagree, so this state is NOT `verifiedClear`: the questions member is drawn as unknown,
+    with the disagreement named, because an empty list the record itself calls incomplete is not
+    evidence of nothing.
+
+    IT IS A GUARD AND NOT A MIGRATION: while the producer's cap exceeds zero, an empty `questions`
+    page cannot be produced - the page keeps its entries and declares the rest in
+    `omittedQuestions` - so NO existing record renders differently. The shape is `A + U = T` with
+    `A = 0` and `U > 0` forcing `T > 0`: the state is arithmetically reachable and not produced.
+
+    EVERY OTHER CASE KEEPS ITS WORDS: `omittedQuestions: 0` is a measured nothing and an ABSENT one
+    is its own line, so neither is touched here.
+  */
+  const questionsCapSelfContradiction =
+    reading.kind === "evaluated" &&
+    reading.questions.length === 0 &&
+    reading.omittedQuestions !== undefined &&
+    reading.omittedQuestions > 0;
+
+  /*
     THE CLEAR SENTENCE IS THE ONLY PLACE EMPTINESS IS AN ANSWER, and it needs all three fields
     empty: a page that declared omissions is not a whole page, and saying `verificado` over a
-    truncation line would clear findings the payload says it did not send.
+    truncation line would clear findings the payload says it did not send. A record that withheld
+    questions from an EMPTY list is exactly such a declaration, which is why it is excluded here
+    rather than drawn beside the clear sentence.
   */
   const verifiedClear =
     reading.kind === "evaluated" &&
     reading.questions.length === 0 &&
     reading.reported.length === 0 &&
-    reading.omittedCount === 0;
+    reading.omittedCount === 0 &&
+    !questionsCapSelfContradiction;
 
   return (
     <section
@@ -1640,6 +1666,23 @@ function DimensionContradictions({
           <span>{ingestText("lintContradictionsFailed")}</span>
           <span className="dimension__contradictions-reason">{reading.reason}</span>
         </SpacedParts>
+      )}
+
+      {/*
+        THE QUESTIONS MEMBER, DRAWN AS UNKNOWN WHEN THE RECORD CONTRADICTS ITSELF: the list is empty
+        and the record's own `omittedQuestions` says it withheld some. Its own node and its own
+        testid, so it can never be read as the `questions` group's truncation line (that one needs a
+        page to truncate) nor as the `reported` cap's, and it replaces the clear sentence instead of
+        sitting beside it - a disagreement drawn next to `verificado` is a clearance with a footnote.
+      */}
+      {questionsCapSelfContradiction && (
+        <p
+          className="dimension__hint dimension__contradictions-truncation"
+          data-testid={`${blockId}-questions-self-contradiction`}
+          data-contradictions-self-contradiction="questions"
+        >
+          {ingestText("lintContradictionsQuestionsSelfContradiction")}
+        </p>
       )}
 
       {verifiedClear && (

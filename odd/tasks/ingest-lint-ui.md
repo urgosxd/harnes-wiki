@@ -2229,3 +2229,42 @@ sesión viene cerrando —una lista truncada presentada como la lista entera.
 
 GATES (índice propio, `tsc` PRIMERO): `npx tsc --noEmit` sin salida (exit 0); `npx vitest run` →
 27 archivos, 803 tests, 803 passed (794 + los nueve nuevos).
+
+L41 — EL GUARD ESTRECHO: UN RENDERER NO SACA UNA CONCLUSIÓN FAVORABLE DE UN REGISTRO CUYOS PROPIOS
+CAMPOS SE CONTRADICEN (decisión del owner: UNA rama, UN test nuevo, CERO migración). Hoy
+`Sin contradicciones (verificado)` exigía `questions` y `reported` vacías y no miraba
+`omittedQuestions`. El estado peligroso es el registro que SE CONTRADICE A SÍ MISMO: `questions`
+vacía mientras `omittedQuestions` está presente y es MAYOR QUE CERO — se retuvieron preguntas y sin
+embargo no hay ninguna listada. Regla, en palabras del owner: **un renderer no debe sacar una
+conclusión favorable de un registro cuyos propios campos no coinciden.** Ese estado NO puede leerse
+como verificado limpio: el miembro `questions` se dibuja como desconocido/ilegible y la frase dice
+que el registro se contradice sobre el tope de preguntas (su propio campo informa preguntas
+retenidas mientras la lista viene vacía). TODO otro caso conserva la redacción existente, incluido
+`omittedQuestions: 0` y `omittedQuestions` AUSENTE.
+
+1. POR QUÉ ES UN GUARD Y NO UNA MIGRACIÓN. Mientras el tope del productor sea mayor que cero, el
+   estado guardado es INALCANZABLE: una página `questions` vacía no se produce (la página conserva
+   sus entradas y declara el resto en `omittedQuestions`). Por lo tanto NINGÚN registro existente se
+   dibuja distinto. La aritmética es la misma forma que `A + U = T`: con `A = 0` y `U > 0` queda
+   `T > 0` forzado, así que la rama cubre un estado alcanzable en la aritmética y no producido por el
+   productor — esa forma es lo que lo hace guard y no una coartada sobre la redacción.
+
+2. EL RENDER. Un nodo propio, con testid propio (`…-questions-self-contradiction`) y un atributo
+   propio (`data-contradictions-self-contradiction="questions"`), colocado ANTES del strip
+   `verified` y con `verifiedClear` excluyendo el estado: la contradicción REEMPLAZA la frase clara
+   en vez de sentarse al lado, porque un `verificado` con una nota al pie sigue siendo un permiso.
+   No reusa el nodo de truncación de `questions` (ese necesita una página que truncar) ni el de
+   `reported`. La copia vive en `ingest-texts.ts` como clave propia.
+
+3. PRUEBAS (base `c7d3e03`), cuatro casos. (a) `questions: []`, `reported: []`,
+   `omittedQuestions: 3` → NO `verified`, sin strip `verified` y con la frase de contradicción
+   citada exacta; (b) `omittedQuestions: 0` → sigue `Sin contradicciones (verificado)`; (c)
+   `omittedQuestions` AUSENTE → sigue `Sin contradicciones (verificado)`; (d) `questions` NO vacía con
+   `omittedQuestions: 3` → la línea de truncación de `c7d3e03` sin cambios y sin nodo nuevo.
+   MUTACIÓN: `{false && questionsCapSelfContradiction && (` → cae (a) con
+   `Unable to find an element by: [data-testid="lint-dimension-contradictions-kg-questions-self-contradiction"]`;
+   restaurada, verde.
+
+GATES (índice propio, `tsc` PRIMERO, sobre el índice final): `npx tsc --noEmit` sin salida
+(exit 0); `npx vitest run` → 27 archivos, 807 tests, 807 passed (803 + los cuatro nuevos);
+`npx vite build` → `✓ built in 2.19s`, exit 0.

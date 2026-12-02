@@ -3572,6 +3572,86 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
     // And the not-reported line is gone: this record DID publish the questions cap.
     expect(screen.queryByTestId("lint-dimension-contradictions-kg-questions-not-reported")).toBeNull();
   });
+
+  /*
+    THE NARROW GUARD: A RECORD THAT CONTRADICTS ITSELF ABOUT ITS OWN QUESTIONS CAP.
+
+    `questions: []` beside `omittedQuestions > 0` says the list is empty AND that the cap withheld
+    questions from it. A renderer may not draw a favourable conclusion from a record whose own
+    fields disagree, so that state is NOT the verified clear: the questions member is drawn as
+    unknown/illegible, with the disagreement named. Every other empty-list case keeps today's
+    wording byte for byte - `omittedQuestions: 0` is a measured nothing, and an ABSENT one is
+    already its own line.
+
+    NO EXISTING RECORD CHANGES: while the producer's cap exceeds zero, an empty `questions` page
+    cannot be produced, so this branch is a guard and not a migration.
+  */
+  it("(guard) refuses the VERIFIED clear when the record's own field says questions were withheld", () => {
+    renderKg({
+      status: "evaluated",
+      questions: [],
+      reported: [],
+      omittedCount: 0,
+      omittedQuestions: 3,
+    });
+
+    const text = blockText();
+    // No favourable conclusion in either wording, and no `verified` strip at all.
+    expect(text).not.toContain(ingestText("lintContradictionsClear"));
+    expect(text.toLowerCase()).not.toContain("verificado");
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-strip")).toBeNull();
+    // What it renders instead: the contradiction named, on the questions member.
+    const selfContradiction = screen.getByTestId(
+      "lint-dimension-contradictions-kg-questions-self-contradiction",
+    );
+    expect(selfContradiction.textContent).toBe(
+      ingestText("lintContradictionsQuestionsSelfContradiction"),
+    );
+    expect(selfContradiction.textContent).toContain("omittedQuestions");
+    expect(selfContradiction.textContent).not.toMatch(/\bsin contradicciones\b/i);
+  });
+
+  it("(guard) keeps the VERIFIED clear for empty lists with `omittedQuestions: 0`", () => {
+    renderKg({
+      status: "evaluated",
+      questions: [],
+      reported: [],
+      omittedCount: 0,
+      omittedQuestions: 0,
+    });
+
+    expect(stripOf()).toBe(ingestText("lintContradictionsClear"));
+    expect(
+      screen.queryByTestId("lint-dimension-contradictions-kg-questions-self-contradiction"),
+    ).toBeNull();
+  });
+
+  it("(guard) keeps the VERIFIED clear for empty lists with `omittedQuestions` ABSENT", () => {
+    renderKg({ status: "evaluated", questions: [], reported: [], omittedCount: 0 });
+
+    expect(stripOf()).toBe(ingestText("lintContradictionsClear"));
+    expect(
+      screen.queryByTestId("lint-dimension-contradictions-kg-questions-self-contradiction"),
+    ).toBeNull();
+  });
+
+  it("(guard) leaves a NON-EMPTY questions page with a declared cap exactly as it was", () => {
+    renderKg({
+      status: "evaluated",
+      questions: QUESTIONS_3,
+      reported: [],
+      omittedCount: 0,
+      omittedQuestions: 3,
+    });
+
+    // The truncation line from `c7d3e03`, unchanged, and no self-contradiction node beside it.
+    const declared = screen.getByTestId("lint-dimension-contradictions-kg-questions-truncation");
+    expect(declared.textContent).toBe(ingestText("lintContradictionsQuestionsTruncated")(3, 3));
+    expect(
+      screen.queryByTestId("lint-dimension-contradictions-kg-questions-self-contradiction"),
+    ).toBeNull();
+    expect(blockText()).not.toContain(ingestText("lintContradictionsClear"));
+  });
 });
 
 describe("IngestJobView: the dimension's own untieredCount, DECLARED beside the rows", () => {

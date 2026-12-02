@@ -902,6 +902,27 @@ export const INGEST_TEXTS = {
       "así que aquí no se sabe cuántas preguntas retuvo. Un campo omitido no es lo mismo que una " +
       "lista completa.",
     /**
+     * ONE RECORD CONTRADICTING ITSELF ABOUT ITS OWN QUESTIONS CAP, and the conclusion it may not draw.
+     *
+     * `questions: []` beside `omittedQuestions > 0` says, in the same breath, that the list is empty
+     * AND that the cap withheld questions from it. Those two fields cannot both be true, so this
+     * record has not told us it is clean: the empty list is not evidence of nothing when the record
+     * itself declares it withheld questions. So the questions member is drawn as UNKNOWN - the field
+     * and the list disagree, and the disagreement is named - and `verificado` stays off it.
+     *
+     * IT IS A GUARD AND NOT A MIGRATION: while the producer's cap exceeds zero, an empty `questions`
+     * page cannot be produced (a page over a non-zero cap keeps its entries and declares the rest in
+     * `omittedQuestions`), so NO existing record renders differently. The branch exists for the record
+     * whose own fields disagree - `A + U = T` with `T > 0` and `A = 0` forces `U > 0`, which is the
+     * arithmetic that makes this a guard rather than a hedge about wording.
+     *
+     * `omittedQuestions` stays in English because it is the payload's own field name, quoted.
+     */
+    lintContradictionsQuestionsSelfContradiction:
+      "Este registro se contradice sobre el tope de preguntas: su propio campo omittedQuestions " +
+      "informa preguntas retenidas, mientras que la lista de questions viene vacía, así que aquí no " +
+      "se sabe si hubo preguntas.",
+    /**
      * THE DIMENSION'S OWN `untieredCount`, as a DECLARED COUNT beside the rows.
      *
      * The rows are paginated and may not carry the untiered ones at all, so this line is where the
