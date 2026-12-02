@@ -2419,3 +2419,52 @@ conocida — el próximo cambio de forma de la fila lo CONSULTA, no lo re-deriva
 
 GATES (doc-only: ningún archivo de código se tocó, así que la corrida es la suite pre-existente, sobre el
 worktree limpio): `cd web && npx vitest run` → `Test Files 27 passed (27)`, `Tests 810 passed (810)`.
+
+L45 — EL GATE DE CITAS CITABA 18 ANCLAS QUE NO PARSEABA: UN GATE VERDE PORQUE NO PARSEÓ NADA ES EL
+GATE VACUO EN SU FORMA DE CITA (sólo test y comentarios; cero código de producto, cero aserción
+tocada). Una medición independiente sobre este documento —el que DOCUMENTA la decadencia de citas—
+encontró que el guard de `server/test/feature-doc-citations.test.ts` pasaba sin cubrir NINGUNA de las
+18 anclas nuevas de L44, porque una cita era, para él, un `path:NNN` en un solo token. TRES HUECOS,
+los tres verdes en el corpus:
+
+1. ANCLAS EN LÍNEAS CONSECUTIVAS, INVISIBLES. El inventario de L44 nombra el archivo una vez en prosa
+   y después lista `3133`, `3371-3373`, `3425-3426`: 18 anclas, 0 parseadas. Ahora una ancla desnuda
+   HEREDA la ruta que declaró su párrafo o ítem de lista —`path:NNN` o `path` a secas— y sólo dentro
+   de ese bloque, y sólo si la declaración viene ANTES: escanear el documento entero convierte cada
+   año y cada conteo de la prosa en un número de línea. El ancla tiene que ABRIR su línea (tras un
+   marcador de lista opcional) y no ser la continuación partida de la línea anterior: `la suite de
+   web pasa de` / `498 a 502 tests` es un conteo, no una cita, y al regex que sólo mira el número se
+   le lee igual. Se rechazan además el rango de AÑO (`2026-12` es diciembre) y el porcentaje.
+2. EL FINAL DEL RANGO SÓLO SE MIRABA CONTRA EL EOF. `path:3132-3145` pasaba con 3145 en blanco,
+   porque las reglas de contenido se aplicaban a la línea de INICIO: `unresolvedReason` preguntaba
+   sólo si el final existía. El lector aterriza donde el rango termina, así que el final recibe las
+   mismas tres preguntas: ¿está en el archivo?, ¿está en blanco?, ¿es una llave de cierre sola? Eso
+   cambia una decisión previa y hay que decirlo: un rango que TERMINABA en `}` se declaraba honesto
+   ("nombrar una función"); ahora es rojo, porque una llave suelta es justo lo que deja la deriva
+   cuando la construcción se mudó.
+3. LA ANCLA SIN LÍNEA NO SE PARSEABA. Un `ingest-lint-view.test.tsx` suelto no era cita, así que el
+   documento podía citar un archivo que ya no existe y seguir verde. Ahora se exige que la ruta
+   EXISTA y nada más, y el mensaje lo dice: sin línea, lo único que se pudo mirar es la ruta.
+
+MEDICIÓN, antes y después, sobre este documento: ANTES 34 citas parseadas (0 anclas del inventario,
+0 anclas sin línea), verde. DESPUÉS 241 (54 con línea, 187 sin línea), las 18 anclas del inventario
+resueltas una por una contra `web/src/components/ingest-lint-view.test.tsx` (3133, 3134, 3231, 3232,
+3234, 3235, 3345, 3353, 3369, 3371-3373, 3374, 3382, 3383, 3399, 3406, 3407, 3425-3426, 3431-3432),
+0 fallos. También apareció una cita `.tsx` que el regex nunca había visto: la alternancia `ts|tsx`
+le comía la `x` al final del nombre y dejaba una ruta que no existe, así que TODA cita `.tsx` era
+invisible;
+ordenada de más larga a más corta, las 18 anclas y el resto entran. Verificadas y NO tocadas dos
+clases de ruta ausente, ahora declaradas en el test una por una como en la lista cross-repo:
+`dimension-run-header.tsx` y su test existieron y se RENOMBRARON (`369af9a`, `8d91fc9`; las oraciones
+dicen `renombrado desde`, y ese pasado es el hecho citado), y `odd/tasks/per-dimension-compile-lint.md`
+es el spec de OTRA feature en una rama que no aterrizó acá (`git log --all` sobre él está vacío).
+
+ROJO POR MUTACIÓN, tres copias de descarte, cada fix revertido solo: (1) sin herencia de ruta → caen
+"a bare anchor inherits the path…" y "a bare range whose END is a blank line…", 2 failed; (2) final
+del rango sólo contra EOF → caen "a range's END is held to the same content rules as its start" e
+idem, 2 failed; (3) ancla sin línea no parseada → cae "a name-only anchor is checked for existence…",
+1 failed. 17/17 verdes con el fix.
+
+LA REGLA, para el próximo guard: un gate que pasa porque no parseó nada es el gate vacuo en su forma
+de cita. Contar lo que el guard ENCONTRÓ, no lo que el guard aceptó, es lo único que distingue "todo
+resuelve" de "no miré nada"; acá la diferencia eran 34 citas contra 241.

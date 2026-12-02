@@ -30,6 +30,25 @@ import { fileURLToPath } from "node:url";
  *     is a root that cannot see this repository (a mount that did not arrive), not a
  *     repository missing its document; and the skip names what it wanted.
  *
+ * ## The three citations this guard could not see, and why that mattered
+ *
+ * A measurement over the document that DOCUMENTS citation decay found the guard's own blind
+ * spots, and the shape of them is the point: it was green because it had parsed nothing, which
+ * is the vacuous gate in its citation form.
+ *
+ *   - CONSECUTIVE-LINE ANCHORS: the document names a path once in prose and then lists bare
+ *     `3133`, `3371-3373`: 18 anchors and zero of them parsed, because a citation was only ever
+ *     a `path:NNN` in one token. A bare anchor now inherits the path its paragraph or list item
+ *     declared — and ONLY that block, declared BEFORE it, because scanning the whole document
+ *     would turn every year and every count in the prose into a citation.
+ *   - RANGE ENDS: the last line of a range was checked for existence past EOF and nothing else,
+ *     so `path:3132-3145` passed with a blank line at 3145. The end gets the same three
+ *     questions as the start now: a reader lands where the range stops.
+ *   - NAME-ONLY ANCHORS: a path with no line (`ingest-lint-view.test.tsx`) was never parsed at
+ *     all, so the document could cite a file that no longer exists and stay green. A name-only
+ *     anchor is now checked for EXISTENCE and nothing more, and its failure says so: with no
+ *     line there is nothing else to check.
+ *
  * It does NOT judge whether the line holds the construct the sentence describes. That is a
  * semantic question, and a test that guessed at it would fail on honest paraphrases and
  * pass on confident nonsense — the exact failure this file exists to prevent. So the
@@ -70,6 +89,33 @@ const NOT_VERIFIABLE_HERE = [
   "classify-document.ts",
 ];
 
+/**
+ * Paths a citation may name that are NOT in this checkout for a reason the DOCUMENT states, and
+ * that a git history can be asked about. Declared one by one, for the same reason the list above
+ * is: a guard that inferred the exemption from the prose would excuse any path the prose called
+ * historical, and a guard that refused them outright would delete true sentences to go green.
+ *
+ * Where each one came from is written down, so the next person can check the claim:
+ *
+ *   - `dimension-run-header.tsx` and its test existed and were RENAMED (`369af9a`, `8d91fc9`:
+ *     `var(--…)-run-header` became `lint-runs`). The sentences that name them say `renombrado
+ *     desde`, in the past tense, and that past is the fact being cited — so the path's ABSENCE is
+ *     the correct state and `git log --diff-filter=D` is its evidence, not this checkout.
+ *   - `odd/tasks/per-dimension-compile-lint.md` is the spec of a DIFFERENT feature, in a branch
+ *     (`feat/per-dimension-compile-lint`) that has not landed here: it never existed in this
+ *     repository's history, so `git log --all` on it is empty. The document records an assignment
+ *     that is pending, not evidence it can point at.
+ *
+ * Like the list above, an entry excuses a citation ONLY while the path resolves to nothing here.
+ * The day one lands, its citations are checked like any other.
+ */
+const ABSENT_BY_DESIGN = [
+  "dimension-run-header.tsx",
+  "web/src/components/dimension-run-header.tsx",
+  "dimension-run-header.test.tsx",
+  "odd/tasks/per-dimension-compile-lint.md",
+];
+
 /** Directories that hold no source this document could cite. */
 const SKIP_DIRECTORIES = new Set(["node_modules", ".git", "dist", "coverage"]);
 
@@ -93,36 +139,144 @@ function repositoryFiles(root: string): string[] {
 interface Citation {
   /** The path exactly as the document writes it. */
   path: string;
-  /** First cited line, 1-based. */
-  start: number;
+  /** First cited line, 1-based; `undefined` for a name-only anchor (no line to check). */
+  start?: number;
   /** Last cited line; equal to `start` for a single-line citation. */
-  end: number;
+  end?: number;
   /** 1-based line of the document the citation appears on, for the failure message. */
   documentLine: number;
+}
+
+// Longest first: `ts` before `tsx` truncates every `.tsx` citation to a path that does not
+// exist, so those citations matched nothing and were silently invisible — 0 parsed, 0 checked.
+const SOURCE_PATH =
+  "[A-Za-z0-9_][A-Za-z0-9_./-]*\\.(?:tsx|ts|jsx|js|mjs|cjs|sh|json|css|md|ya?ml)";
+const EXPLICIT_CITATION = new RegExp(`(${SOURCE_PATH}):(\\d+)(?:-(\\d+))?`, "g");
+const NAME_ONLY = new RegExp(SOURCE_PATH, "g");
+
+/** A line that opens a list item, at any indentation. */
+const LIST_ITEM_OPENER = /^\s*(?:\d+[.)]|[-*+])\s+/;
+
+/**
+ * The paragraph or list item each line belongs to, as a block number (`-1` for a blank line).
+ *
+ * Blocks are how a bare anchor is bound to a path WITHOUT scanning the whole document — the
+ * conservative half of the fix above. Consecutive non-blank lines are one block (wrapped
+ * prose), a blank line ends one UNLESS the next non-blank line is indented deeper than the line
+ * that opened the block (a list item continuing past its own blank line, which is how the
+ * document writes its inventory under the path it declared), and a new list item at the
+ * opener's indentation or shallower always starts one.
+ */
+function blockIndexOf(lines: readonly string[]): number[] {
+  const blocks: number[] = [];
+  let block = -1;
+  let openerIndent = 0;
+  let afterBlank = true;
+  lines.forEach((line, index) => {
+    if (line.trim() === "") {
+      blocks[index] = -1;
+      afterBlank = true;
+      return;
+    }
+    const indent = line.length - line.trimStart().length;
+    const opensItem = LIST_ITEM_OPENER.test(line) && indent <= openerIndent;
+    if (block === -1 || (afterBlank && indent <= openerIndent) || opensItem) {
+      block += 1;
+      openerIndent = indent;
+    }
+    blocks[index] = block;
+    afterBlank = false;
+  });
+  return blocks;
+}
+
+/**
+ * The bare line anchor a line STARTS with, if it starts with a plausible one: `3133`, `3371-3373`.
+ *
+ * Line-leading is the discriminator, and it is deliberately the strict one. `las 18 lo consulta`
+ * and `el 87 % de las filas` are the same digits in prose; the document writes an anchor at the
+ * start of its own line, after an optional list marker, followed by what the assertion reads.
+ * Two shapes are refused on top of that: a YEAR RANGE (`2026-12` is a month, not lines 2026–12)
+ * and a percentage (`12 %` counts, it does not cite).
+ */
+const BARE_ANCHOR = /^(\s*)(?:[-*+]\s+)?(\d{1,6})(?:-(\d{1,6}))?(?=\s+\S)/;
+
+/**
+ * How a line that ENDS a statement ends, or how a line that declares a path ends (`Archivo `x.ts:`).
+ *
+ * A line that opens with a number is an anchor only when it starts a statement of its own. Wrapped
+ * prose does not: `la suite de web pasa de` / `498 a 502 tests` is a count that happens to begin a
+ * line, and it reads exactly like an anchor to a regex that only looks at the number.
+ */
+const STATEMENT_END = /[.:;)\]→]$/;
+
+function bareAnchorIn(line: string): { start: number; end: number } | undefined {
+  const match = BARE_ANCHOR.exec(line);
+  if (match === null) return undefined;
+  const start = Number(match[2]);
+  const end = Number(match[3] ?? match[2]);
+  const rest = line.slice(match[0].length).trimStart();
+  if (rest.startsWith("%")) return undefined; // a percentage, not a line
+  if (match[3] !== undefined && /^(?:19|20)\d\d$/.test(match[2] ?? "") && end <= 12) {
+    return undefined; // a year range in prose: 2026-12 is December, not line 12
+  }
+  return { start, end };
 }
 
 /**
  * The citations in a document.
  *
- * A citation is a path with a known source extension, a colon, and a line or an `A-B` range:
- * `ingest.ts:350`, `IngestJobView.tsx:1600-1625`. Bare `:line` references are NOT citations
- * — they carry no path, so they are unverifiable here by construction and are left to the
- * prose that owns them.
+ * Three shapes count now, and the two new ones are here because the old contract — `path:NNN` in
+ * one token — parsed NONE of the 18 anchors the document actually writes:
+ *
+ *   1. EXPLICIT: `ingest.ts:350`, `IngestJobView.tsx:1600-1625`.
+ *   2. BARE, INHERITED: a line-leading `3133` / `3371-3373` that follows a path declared earlier
+ *      in the SAME paragraph or list item, either as `path:NNN` or as a bare `path`.
+ *   3. NAME-ONLY: a `path` with no line — checked for existence, nothing more.
+ *
+ * A bare `:line` with no declared path is still not a citation: it carries no path, so it is
+ * unverifiable here by construction and is left to the prose that owns it.
  */
 function citationsIn(text: string): Citation[] {
-  const pattern =
-    /([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:ts|tsx|js|jsx|mjs|cjs|sh|json|css|md|ya?ml)):(\d+)(?:-(\d+))?/g;
+  const lines = text.split("\n");
+  const blocks = blockIndexOf(lines);
+  /** The path each block last declared, in document order. */
+  const declared = new Map<number, string>();
+  /** The last non-blank line each block has produced, for the wrap test above. */
+  const previousInBlock = new Map<number, string>();
   const citations: Citation[] = [];
-  text.split("\n").forEach((line, index) => {
-    for (const match of line.matchAll(pattern)) {
+  lines.forEach((line, index) => {
+    const block = blocks[index] ?? -1;
+    const documentLine = index + 1;
+
+    for (const match of line.matchAll(EXPLICIT_CITATION)) {
       const [, path, start, end] = match;
+      if (block !== -1) declared.set(block, path ?? "");
       citations.push({
         path: path ?? "",
         start: Number(start),
         end: Number(end ?? start),
-        documentLine: index + 1,
+        documentLine,
       });
     }
+
+    for (const match of line.matchAll(NAME_ONLY)) {
+      const path = match[0];
+      const rest = line.slice((match.index ?? 0) + path.length);
+      if (/^:\d/.test(rest)) continue; // already an explicit citation above
+      if (block !== -1) declared.set(block, path);
+      citations.push({ path, documentLine });
+    }
+
+    const anchor = bareAnchorIn(line);
+    const inherited = block === -1 ? undefined : declared.get(block);
+    const previous = block === -1 ? undefined : previousInBlock.get(block);
+    // A block's FIRST line cannot be a wrapped continuation, so it needs no wrap test.
+    const wrapped = previous !== undefined && !STATEMENT_END.test(previous) && bareAnchorIn(previous) === undefined;
+    if (anchor !== undefined && inherited !== undefined && !wrapped) {
+      citations.push({ path: inherited, start: anchor.start, end: anchor.end, documentLine });
+    }
+    if (block !== -1 && line.trim() !== "") previousInBlock.set(block, line);
   });
   return citations;
 }
@@ -149,10 +303,14 @@ function citedLine(fileText: string, start: number): string | undefined {
 /**
  * Why this citation does not resolve, or `undefined` when it does.
  *
- * The three answers this file promises, and nothing beyond them: the path is not here, the
- * line is not in the file, the line says nothing, or the line is a closing brace. The LAST
- * cited line is checked for RANGE only — a range that ends on a function's closing brace is
- * an honest way to name a function, so the content rules apply to where the reader lands.
+ * The answers this file promises, and nothing beyond them: the path is not here, the line is not
+ * in the file, the line says nothing, or the line is a closing brace. A NAME-ONLY anchor gets the
+ * first answer only and says so in the message — with no line there is nothing else to ask.
+ *
+ * The END of a range gets the same three content questions as its start. It used to be checked
+ * only for existence past EOF, and a range whose last line was blank passed: a bare
+ * `path:3132-3145` with 3145 empty was green, and a number that lands nowhere is exactly the
+ * thing this guard exists to catch.
  */
 function unresolvedReason(
   citation: Citation,
@@ -162,23 +320,39 @@ function unresolvedReason(
   const matches = resolvePath(citation.path, files);
   if (matches.length === 0) {
     if (NOT_VERIFIABLE_HERE.includes(citation.path)) return undefined;
+    if (ABSENT_BY_DESIGN.includes(citation.path)) return undefined;
+    if (citation.start === undefined) {
+      return `names a file that is not in this repository (a name-only anchor carries no line, so its PATH is all that could be checked)`;
+    }
     return `names a file that is not in this repository`;
   }
   if (matches.length > 1) {
     return `is ambiguous: it matches ${matches.join(", ")} — cite a path that does`;
   }
   const file = matches[0] as string;
+  if (citation.start === undefined) return undefined; // name-only, and the path is here
   const text = readFile(file);
+  const total = text.split("\n").length;
   const content = citedLine(text, citation.start);
-  if (content === undefined) {
-    return `points past the end of ${file} (${text.split("\n").length} lines)`;
-  }
-  if (citedLine(text, citation.end) === undefined) {
-    return `ends its range past the end of ${file} (${text.split("\n").length} lines)`;
-  }
+  if (content === undefined) return `points past the end of ${file} (${total} lines)`;
   if (content.trim() === "") return `lands on a blank line of ${file}`;
   if (/^\}+[),;]*$/.test(content.trim())) return `lands on a bare closing brace of ${file}`;
+  const end = citation.end ?? citation.start;
+  if (end === citation.start) return undefined;
+  const endContent = citedLine(text, end);
+  if (endContent === undefined) return `ends its range past the end of ${file} (${total} lines)`;
+  if (endContent.trim() === "") return `ends its range on a blank line of ${file}`;
+  if (/^\}+[),;]*$/.test(endContent.trim())) return `ends its range on a bare closing brace of ${file}`;
   return undefined;
+}
+
+/** A citation written the way the document writes it: `path:12`, `path:12-20`, or `path`. */
+function citationLabel(citation: Citation): string {
+  if (citation.start === undefined) return citation.path;
+  const end = citation.end ?? citation.start;
+  return citation.end === citation.start
+    ? `${citation.path}:${citation.start}`
+    : `${citation.path}:${citation.start}-${end}`;
 }
 
 /** Every citation in `text` that does not resolve, as readable failures. */
@@ -190,8 +364,7 @@ function failuresIn(
   return citationsIn(text).flatMap((citation) => {
     const reason = unresolvedReason(citation, files, readFile);
     if (reason === undefined) return [];
-    const range = citation.end === citation.start ? `${citation.start}` : `${citation.start}-${citation.end}`;
-    return [`${DOC_RELATIVE}:${citation.documentLine}: \`${citation.path}:${range}\` ${reason}`];
+    return [`${DOC_RELATIVE}:${citation.documentLine}: \`${citationLabel(citation)}\` ${reason}`];
   });
 }
 
@@ -240,9 +413,14 @@ test("every citation in the feature document resolves to a real, non-empty line"
 // ever seen fail is not a guard. So the classes it claims to catch are exercised here on
 // synthetic documents, where the failure is OURS to write rather than the corpus's.
 
-const syntheticFiles = ["web/src/lib/ingest.ts", "web/src/components/IngestJobView.tsx"];
+const syntheticFiles = [
+  "web/src/lib/ingest.ts",
+  "web/src/lib/panel.ts",
+  "web/src/components/IngestJobView.tsx",
+];
 const syntheticSources: Record<string, string> = {
   "web/src/lib/ingest.ts": "export type Threat = \"HIGH\";\n\n}\n",
+  "web/src/lib/panel.ts": "const rows = 1;\nconst cols = 2;\n",
   "web/src/components/IngestJobView.tsx": "const rens = 1;\n};\n",
 };
 const readSynthetic = (file: string): string => syntheticSources[file] ?? "";
@@ -273,7 +451,7 @@ test("a citation on a bare closing brace is reported", () => {
 
 test("a citation that resolves by suffix, to a real line, passes", () => {
   assert.deepEqual(failuresIn("ver `IngestJobView.tsx:1`", syntheticFiles, readSynthetic), []);
-  assert.deepEqual(failuresIn("ver `web/src/lib/ingest.ts:1-2`", syntheticFiles, readSynthetic), []);
+  assert.deepEqual(failuresIn("ver `web/src/lib/panel.ts:1-2`", syntheticFiles, readSynthetic), []);
 });
 
 test("a cross-repo citation is excused only while the file is absent", () => {
@@ -294,12 +472,100 @@ test("an ambiguous suffix is reported instead of guessed", () => {
   assert.match(failures[0] ?? "", /ambiguous/);
 });
 
-test("a range may end on a closing brace, but not start there", () => {
-  // A range that ends on a function's `}` is an honest way to name a function.
-  assert.deepEqual(failuresIn("ver `ingest.ts:1-3`", syntheticFiles, readSynthetic), []);
+test("a range's END is held to the same content rules as its start", () => {
+  // The end used to be checked for existence past EOF and nothing else, so a range whose last
+  // line was blank passed. A reader lands where the range stops, so it gets the same three
+  // questions: in the file, not blank, not a lone `}`.
+  const blankEnd = failuresIn("ver `ingest.ts:1-2`", syntheticFiles, readSynthetic);
+  assert.equal(blankEnd.length, 1);
+  assert.match(blankEnd[0] ?? "", /ends its range on a blank line/);
+  const braceEnd = failuresIn("ver `IngestJobView.tsx:1-2`", syntheticFiles, readSynthetic);
+  assert.equal(braceEnd.length, 1);
+  assert.match(braceEnd[0] ?? "", /ends its range on a bare closing brace/);
+  // The start rules did not move: both ends of `3-3` are the same lone brace.
   const failures = failuresIn("ver `ingest.ts:3-3`", syntheticFiles, readSynthetic);
   assert.equal(failures.length, 1);
   assert.match(failures[0] ?? "", /bare closing brace/);
+});
+
+// The three classes the guard could not see. Each one was green in the corpus, and each one is
+// written here as the document writes it, so the fix is pinned to the shape that fooled it.
+
+test("a bare anchor inherits the path its list item declared, and is validated", () => {
+  const document = [
+    "1. EL CONJUNTO. Archivo `panel.ts`: cuenta cada aserción.",
+    "",
+    "   1 una fila.",
+    "   2 dos filas.",
+    "   1-2 el rango entero.",
+    "",
+  ].join("\n");
+  // Three anchors, all resolved against `panel.ts`: without an inherited path they parsed as
+  // nothing and this document would have been green whatever the numbers said.
+  assert.deepEqual(failuresIn(document, syntheticFiles, readSynthetic), []);
+
+  const pastEnd = ["Archivo `panel.ts`:", "", "   999 una fila.", ""].join("\n");
+  const pastFailures = failuresIn(pastEnd, syntheticFiles, readSynthetic);
+  assert.equal(pastFailures.length, 1);
+  assert.match(pastFailures[0] ?? "", /`panel\.ts:999`/); // the INHERITED path is named
+  assert.match(pastFailures[0] ?? "", /past the end/);
+
+  const blank = ["Archivo `ingest.ts`:", "", "   2 una fila.", ""].join("\n");
+  const blankFailures = failuresIn(blank, syntheticFiles, readSynthetic);
+  assert.equal(blankFailures.length, 1);
+  assert.match(blankFailures[0] ?? "", /`ingest\.ts:2`/);
+  assert.match(blankFailures[0] ?? "", /blank line/);
+});
+
+test("a bare range whose END is a blank line is reported", () => {
+  // This is the shape that let `:3132-3145` pass: the last line of the range was blank, and the
+  // end was never asked whether anything was there.
+  const document = ["Archivo `ingest.ts`:", "", "   1-2 una fila.", ""].join("\n");
+  const failures = failuresIn(document, syntheticFiles, readSynthetic);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0] ?? "", /`ingest\.ts:1-2`/);
+  assert.match(failures[0] ?? "", /ends its range on a blank line/);
+});
+
+test("a bare anchor is only inherited inside its own paragraph or list item", () => {
+  // The conservative half: the number in the NEXT block belongs to no declared path, so it is
+  // not a citation. Widening this to the whole document is how every count in the prose turns
+  // into a line number.
+  const document = [
+    "Archivo `panel.ts`: cuenta cada fila.",
+    "",
+    "9999 otra sección, sin archivo declarado.",
+    "",
+  ].join("\n");
+  assert.deepEqual(failuresIn(document, syntheticFiles, readSynthetic), []);
+});
+
+test("a name-only anchor is checked for existence, and says that is all it checked", () => {
+  const missing = failuresIn("El archivo `gone-panel.ts` ya no está.", syntheticFiles, readSynthetic);
+  assert.equal(missing.length, 1);
+  assert.match(missing[0] ?? "", /`gone-panel\.ts`/);
+  assert.match(missing[0] ?? "", /not in this repository/);
+  assert.match(missing[0] ?? "", /name-only anchor carries no line/); // no line could be checked
+
+  assert.deepEqual(
+    failuresIn("El archivo `panel.ts` sí está, y `web/src/lib/panel.ts` también.", syntheticFiles, readSynthetic),
+    [],
+  );
+});
+
+test("a year range in prose is not an anchor", () => {
+  // `2026-12` inside a block that declared a path: month 12 of 2026, not lines 2026 to 12. The
+  // token is line-leading on purpose, so this pin exercises the year guard and not the
+  // line-leading discriminator that would otherwise excuse it for the wrong reason.
+  const document = [
+    "Archivo `panel.ts`: la campaña 2026-12 se midió así.",
+    "",
+    "   2026-12 la campaña de diciembre cierra el año.",
+    "",
+    "   el 87 % de las filas, y 12 % del total.",
+    "",
+  ].join("\n");
+  assert.deepEqual(failuresIn(document, syntheticFiles, readSynthetic), []);
 });
 
 // The two absences, exercised on scratch trees: the real checkout is exactly one of them, so the
