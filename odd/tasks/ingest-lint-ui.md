@@ -48,10 +48,14 @@ son ninguno de los tres estados: no son verificables desde acá y se marcan así
 
 El estado mecánico lo cuida un test (`server/test/feature-doc-citations.test.ts`): resuelve cada
 cita contra el checkout y falla si el archivo no está, si la línea se pasa del final, si la línea
-está vacía o si es una llave de cierre sola. Su LÍMITE, dicho y no insinuado: eso atrapa la clase
-nacida-falsa y, cuando la deriva deja atrás una línea vacía o una llave suelta, también la stale; NO
-puede atrapar una cita que apunta a una línea real pero EQUIVOCADA. La semántica —¿esta línea dice
-lo que la oración afirma?— se sigue leyendo a mano, y una cita verde no es una cita verdadera.
+está vacía o si es una llave de cierre sola. Falla TAMBIÉN si el documento mismo no está en un
+checkout que sí tiene `odd/`, nombrando la ruta que buscó: un documento borrado o renombrado es un
+fallo, no una ausencia, porque un gate que se saltea cuando desaparece su sujeto se lee igual que un
+verde. Solo se saltea cuando no hay checkout —no hay `odd/` en la raíz— y el skip lo dice. Su LÍMITE,
+dicho y no insinuado: eso atrapa la clase nacida-falsa, la stale cuando la deriva deja atrás una
+línea vacía o una llave suelta, y el documento ausente; NO puede atrapar una cita que apunta a una
+línea real pero EQUIVOCADA. La semántica —¿esta línea dice lo que la oración afirma?— se sigue
+leyendo a mano, y una cita verde no es una cita verdadera.
 
 S12 — Cada caja se nombra por lo que la PRODUCE, nunca por la dimensión sola: la del KG es `Linter de KG` y la del wiki es `Comprobación de citas malformadas (wiki)`, con una línea adentro que dice `Las 26 reglas de lint de wiki no se ejecutan durante la ingesta: se ejecutan sobre el corpus completo.` Un nombre de dimensión que este build no sabe describir se renderiza crudo, tal como lo manda el wire. (Decisión del owner: el número no cambia —KG 118, wiki 0—; solo el nombre y una oración de alcance, porque la ingesta corre UNA sola regla de wiki y el título `wiki` reclamaba el linter de 26 reglas.)
 
@@ -1356,7 +1360,7 @@ otra aserción previa se tocó. (f) LO QUE NO SE TOCÓ, y por qué: `ingest.ts` 
 wire NO trae un bucket untiered por dimensión, así que `Σ dimensiones + unstamped = findingCount` y las
 patas por tier siguen exactamente como están; un cuarto bucket del lado del wire sería inventar un
 campo. Tampoco se tocaron `lint-runs.tsx`, el `IngestJobView.tsx` ni la declaración de las 26 reglas
-(`ingest-texts.ts:509`). (g) GATES OBSERVADOS sobre un árbol que es HEAD más SOLO los cinco archivos de
+(`ingest-texts.ts:565-566`). (g) GATES OBSERVADOS sobre un árbol que es HEAD más SOLO los cinco archivos de
 esta unidad (`git archive HEAD` a un `mktemp -d` con `web/node_modules` enlazado; el worker no stagea
 ni commitea, así que exportar el índice era imposible sin tocar el índice real, y esta copia reproduce
 el árbol del commit): `tsc --noEmit` limpio, **683 tests en 27 archivos, 0 fallos** (base 670; +13 es la

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,17 +17,26 @@ import { fileURLToPath } from "node:url";
  * ## What this checks, and — plainly — what it cannot
  *
  * It resolves the path against this checkout, then asks three questions of the cited line:
- * is it inside the file, is it blank, is it a bare closing brace. That is the whole
- * contract.
+ * is it inside the file, is it blank, is it a bare closing brace. On top of that it refuses to
+ * pass when the document itself is not there. That is the whole contract, and it covers three
+ * classes:
+ *
+ *   - BORN-FALSE: a path that is not here, a line past the end, a line that was never anything.
+ *   - STALE WHEN BLANK OR BRACE: drift that happens to leave a blank line or a lone `}` behind.
+ *   - MISSING DOCUMENT: `odd/` is visible and the feature document is not in it — deleted or
+ *     moved. This one is not cosmetic: an exit code that is green when its subject disappears
+ *     reads exactly like a pass, so the guard that skipped for lack of the document was green
+ *     on the day the document was gone. Only a root with NO `odd/` at all skips, because that
+ *     is a root that cannot see this repository (a mount that did not arrive), not a
+ *     repository missing its document; and the skip names what it wanted.
  *
  * It does NOT judge whether the line holds the construct the sentence describes. That is a
  * semantic question, and a test that guessed at it would fail on honest paraphrases and
  * pass on confident nonsense — the exact failure this file exists to prevent. So the
- * lower bound is stated rather than implied: this guard catches the BORN-FALSE class (a
- * path that is not here, a line past the end, a line that was never anything) and the
- * STALE class when drift happens to leave a blank line or a lone brace behind. A citation
- * that points at a real, non-blank, non-brace line that has nothing to do with its sentence
- * passes here and is still wrong.
+ * lower bound is stated rather than implied: what still cannot be seen from here is a
+ * citation ON A REAL, NON-BLANK LINE THAT HAS NOTHING TO DO WITH ITS SENTENCE — a number
+ * that resolves, passes every check above, and points at the wrong construct. The guard
+ * cannot see it, and the only thing that found the last one was a human reading the line.
  *
  * ## Why the cross-repo citations are declared, not inferred
  *
@@ -42,9 +52,12 @@ import { fileURLToPath } from "node:url";
 // guard about repository files RUNS in CI instead of skipping for lack of them.
 const REPO_ROOT =
   process.env.CI_REPO_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const DOC_PATH = join(REPO_ROOT, "odd", "tasks", "ingest-lint-ui.md");
-const inCheckout = existsSync(DOC_PATH);
-const skip = inCheckout ? false : "needs the repository checkout (the feature document lives in odd/tasks)";
+/** Written the way the document writes its own citations, so a failure names the same path. */
+const DOC_RELATIVE = "odd/tasks/ingest-lint-ui.md";
+const MISSING_CHECKOUT = `needs the repository checkout (no \`odd/\` directory under ${REPO_ROOT})`;
+// The skip is about the CHECKOUT, not the document: a visible `odd/` with no document is a
+// failure below, because that is a deletion or a rename and both stop the guard silently.
+const skip = existsSync(join(REPO_ROOT, "odd")) ? false : MISSING_CHECKOUT;
 
 /**
  * Files a citation may name that are NOT in this repository: they live in the producer's
@@ -178,14 +191,45 @@ function failuresIn(
     const reason = unresolvedReason(citation, files, readFile);
     if (reason === undefined) return [];
     const range = citation.end === citation.start ? `${citation.start}` : `${citation.start}-${citation.end}`;
-    return [`odd/tasks/ingest-lint-ui.md:${citation.documentLine}: \`${citation.path}:${range}\` ${reason}`];
+    return [`${DOC_RELATIVE}:${citation.documentLine}: \`${citation.path}:${range}\` ${reason}`];
   });
 }
 
+/**
+ * What the guard does with one root: skip, or check it and report what failed.
+ *
+ * The two absences are NOT the same absence, and conflating them was the defect. No `odd/` under
+ * the root means this root cannot see the repository — a tarball, a mount that did not arrive —
+ * and nothing about the document follows from it, so the run SKIPS and says what it wanted. `odd/`
+ * present and the document missing means the document was deleted or moved, and in both cases the
+ * citations it carried stopped being guarded; a skip there is a green gate with no subject, so it
+ * FAILS and names the path it looked for.
+ */
+type GuardOutcome =
+  | { kind: "skip"; reason: string }
+  | { kind: "checked"; failures: string[] };
+
+function guardFeatureDocument(root: string): GuardOutcome {
+  if (!existsSync(join(root, "odd"))) return { kind: "skip", reason: MISSING_CHECKOUT };
+  const documentPath = join(root, DOC_RELATIVE);
+  if (!existsSync(documentPath)) {
+    return {
+      kind: "checked",
+      failures: [
+        `${DOC_RELATIVE} is MISSING from a checkout that has \`odd/\`: looked for ${documentPath}.`,
+        "A deleted or renamed document is a failure, not an absence: either restore it or tell this guard where it went.",
+      ],
+    };
+  }
+  const files = repositoryFiles(root);
+  const readFile = (file: string): string => readFileSync(join(root, file), "utf8");
+  return { kind: "checked", failures: failuresIn(readFileSync(documentPath, "utf8"), files, readFile) };
+}
+
 test("every citation in the feature document resolves to a real, non-empty line", { skip }, () => {
-  const files = repositoryFiles(REPO_ROOT);
-  const readFile = (file: string): string => readFileSync(join(REPO_ROOT, file), "utf8");
-  const failures = failuresIn(readFileSync(DOC_PATH, "utf8"), files, readFile);
+  const outcome = guardFeatureDocument(REPO_ROOT);
+  if (outcome.kind === "skip") return; // already skipped above; narrows the type for the assertion
+  const failures = outcome.failures;
 
   // One assertion, so a red run prints EVERY offender instead of the first: a document with
   // nine stale citations is a measurement, not nine separate fixes.
@@ -256,4 +300,54 @@ test("a range may end on a closing brace, but not start there", () => {
   const failures = failuresIn("ver `ingest.ts:3-3`", syntheticFiles, readSynthetic);
   assert.equal(failures.length, 1);
   assert.match(failures[0] ?? "", /bare closing brace/);
+});
+
+// The two absences, exercised on scratch trees: the real checkout is exactly one of them, so the
+// other can only be built. A guard that skips in both is the vacuous gate this pair forbids.
+
+/** A throwaway root, removed whatever the test decides. */
+function withScratchRoot(build: (root: string) => void, run: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "citation-guard-"));
+  try {
+    build(root);
+    run(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("a checkout with no feature document FAILS, naming the path it looked for", () => {
+  withScratchRoot(
+    (root) => mkdirSync(join(root, "odd", "tasks"), { recursive: true }),
+    (root) => {
+      const outcome = guardFeatureDocument(root);
+      assert.equal(outcome.kind, "checked", "a visible odd/ with no document must not skip");
+      const failures = outcome.kind === "checked" ? outcome.failures : [];
+      assert.equal(failures.length, 2);
+      const message = failures.join("\n");
+      assert.match(message, /MISSING/);
+      // The path it looked for, BOTH as the document writes it and as it was opened.
+      assert.ok(message.includes(DOC_RELATIVE), message);
+      assert.ok(message.includes(join(root, DOC_RELATIVE)), message);
+    },
+  );
+});
+
+test("a root with no odd/ at all SKIPS, and says why", () => {
+  withScratchRoot(
+    () => {},
+    (root) => {
+      const outcome = guardFeatureDocument(root);
+      assert.equal(outcome.kind, "skip", "a root that cannot see the checkout is an environment condition");
+      if (outcome.kind !== "skip") return;
+      assert.match(outcome.reason, /no `odd\/` directory under/);
+    },
+  );
+});
+
+test("the real checkout is checked, not skipped", () => {
+  // Belt and braces for the pair above: if this ever reports `skip` while `odd/` is right there,
+  // the guard has gone back to being green about nothing.
+  if (!existsSync(join(REPO_ROOT, "odd"))) return; // no checkout here; the label on the main test says it
+  assert.equal(guardFeatureDocument(REPO_ROOT).kind, "checked");
 });
