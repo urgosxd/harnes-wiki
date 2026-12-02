@@ -1295,6 +1295,21 @@ export const INGEST_TEXTS = {
     retractionUnavailable:
       "Este despliegue no ofrece la retirada de fuentes, así que no se quitó nada del wiki.",
     /**
+     * The retraction refusal that IS a statement about the wiki: the listing was read and holds
+     * no source for these bytes. It must not be confused with the capability sentences above —
+     * the deployment DOES offer the retraction, there is simply no source to name — and it must
+     * not read as "the deployment cannot do this".
+     */
+    retractionNoSource:
+      "El wiki no lista ninguna fuente con el contenido de este documento en este Stack, así que no hay nada que retirar.",
+    /**
+     * The listing could not be reached or could not be read. It says what happened and stops
+     * there: absence of a source is NOT established, which is a different fact from absent, and
+     * this sentence exists so a missing body never becomes a claim about the wiki's contents.
+     */
+    retractionListingUnread:
+      "No se pudo leer el listado de fuentes del wiki, así que no está establecido que no haya una fuente para este contenido; no se quitó nada.",
+    /**
      * Not a failure and not a refusal: the run WAS started. It names the consequence the reader
      * needs — this panel cannot follow it, so the detail is empty rather than showing the
      * previous run — and the one place the new job can be found.

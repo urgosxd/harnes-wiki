@@ -1010,6 +1010,29 @@ function retryNamedNoJobNotice(): IngestNotice {
 }
 
 /**
+ * The `503`s whose subject is a RETRACTION, each with the sentence to show when the answer
+ * itself said nothing.
+ *
+ * The server used to answer one code (`source_retraction_unavailable`) for four different
+ * causes; it now answers one code per cause, additively, so this table has to know every
+ * one of them or a correct answer reaches the screen as "this host does not track jobs" —
+ * a third fact nobody established. The split matters here for exactly the reason it
+ * mattered on the server: a CAPABILITY gap is honest advice to an operator, while an
+ * unread LISTING says nothing about what the wiki holds and must not read as "there is
+ * nothing there".
+ */
+const RETRACTION_FALLBACKS: Readonly<Record<string, string>> = {
+  // The listing WAS read and holds no source for these bytes.
+  source_retraction_unavailable: ingestText("retractionNoSource"),
+  retraction_not_configured: ingestText("retractionUnavailable"),
+  retraction_disabled: ingestText("retractionUnavailable"),
+  retraction_route_not_served: ingestText("retractionUnavailable"),
+  // Neither of these knows anything about the wiki's contents.
+  source_listing_unreachable: ingestText("retractionListingUnread"),
+  source_listing_unreadable: ingestText("retractionListingUnread"),
+};
+
+/**
  * Map an HTTP failure to a notice.
  *
  * The one distinction that matters: 503 means "not configured / not tracked",
@@ -1020,12 +1043,13 @@ export function noticeFor(error: unknown): IngestNotice {
   if (error instanceof ApiError) {
     if (error.status === 503) {
       // A retraction this deployment cannot perform is NOT "this host does not track jobs".
-      // That sentence reports the wrong deployment gap and drops the variable an operator
-      // has to set, so the service's own words are what reach the screen.
-      if (error.code === "source_retraction_unavailable") {
+      // That sentence reports the wrong deployment gap and drops the fact an operator has to
+      // act on, so the service's own words are what reach the screen.
+      const retractionFallback = error.code ? RETRACTION_FALLBACKS[error.code] : undefined;
+      if (retractionFallback !== undefined) {
         return {
           kind: "unavailable",
-          message: serviceSaid(error) ?? ingestText("retractionUnavailable"),
+          message: serviceSaid(error) ?? retractionFallback,
         };
       }
       return {
