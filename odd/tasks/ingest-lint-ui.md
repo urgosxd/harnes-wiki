@@ -2188,3 +2188,44 @@ GATES (índice propio, `tsc` PRIMERO, en `git checkout-index -a` con `node_modul
 (789 + los cinco nuevos); `npm run build` OK. El guard mecánico de citas
 (`server/test/feature-doc-citations.test.ts`) → 12 de 12: la entrada agrega líneas y ninguna cita
 quedó sobre una línea vacía.
+
+L40 — `omittedQuestions` ENTRA AL ESPEJO: DOS CAPS, DOS NÚMEROS, DOS FRASES (base `378c051`, árbol
+limpio; cierra el GAP B de L39.3, que quedó registrado sin slot). El productor publica
+`contradictions.omittedQuestions`: cuántas preguntas MEDIUM retuvo el tope de `questions`. Es un
+miembro DISTINTO de `omittedCount`, que cuenta sólo `reported`. Nuestro espejo no lo tenía, así que
+una lista `questions` TOPADA se dibujaba como si fuera completa: la misma clase de defecto que esta
+sesión viene cerrando —una lista truncada presentada como la lista entera.
+
+1. EL LECTOR. `DimensionContradictionsReading` gana `readonly omittedQuestions?: number` en sus tres
+   brazos legibles, y `readDimensionContradictions` lo valida con la MISMA guarda de familia que todo
+   otro recuento: PRESENTE tiene que pasar `isMeasuredCount` (entero no negativo) o el payload entero
+   es `unreadable`; AUSENTE queda `undefined` y el miembro no se escribe en la lectura (clave ausente,
+   no `undefined`), porque desconocido nunca es `0`. No entra a ninguna aritmética: no se compara con
+   `questions.length`, no se suma con `omittedCount` y no toca `findingCount`.
+
+2. EL RENDER, TRES CASOS, TRES PANTALLAS. Dentro del grupo `questions`, con testid propio:
+   (a) presente y `> 0` → truncación DECLARADA, frase y slot propios (`…-questions-truncation`),
+   nombrando lo mostrado y el total contado (`shown + omitted`), sin reusar jamás la copia ni el nodo
+   del aviso de `reported` (`…-truncation`); (b) presente y `=== 0` → ninguna línea: es un nada
+   medido, y `mostrando 3 de 3` enseña a saltear la línea que importa; (c) AUSENTE → línea de "no se
+   informa" (`…-questions-not-reported`), con la forma que `lintRuns` ya usa: el registro no dice
+   cuántas preguntas retuvo. NO puede leerse como "no se retuvo ninguna" — eso es el caso (b).
+   Las tres copias viven en `ingest-texts.ts`, prosa en español, con `questions`, `reported` y
+   `omittedQuestions` como vocabulario de wire.
+
+3. LO QUE NO SE TOCO. Reconciliación, invariantes y `findingCount`: intactos. Este número no entra en
+   ninguna identidad —no es un hallazgo con tier, es una pregunta sobre dos afirmaciones— así que no
+   hay ninguna suma que ajustar. El aviso de truncación de `reported` y el trabajo de `data-threat` de
+   `378c051` quedan exactamente como estaban; sus tests siguen verdes sin cambios.
+
+4. PRUEBAS (base `378c051`). Lector: cap declarado (3 preguntas + `omittedQuestions: 40`), `0` medido,
+   ausente `undefined` y nunca `0`, y `-1` / `1.5` → `unreadable` con el raw adjunto. Vista: truncación
+   declarada nombrando 3 y 43 en su propio testid y con la línea de `reported` AUSENTE; `0` sin línea;
+   ausente con la línea de no informado y sin palabras que puedan leerse como "nada retenido"; los dos
+   caps a la vez → dos líneas separadas, ninguna sumando los números de la otra. MUTACIÓN: anular la
+   rama de truncación (`{false && (…)`) hace caer el primero —`Unable to find an element by:
+   [data-testid="lint-dimension-contradictions-kg-questions-truncation"]`— y restaurarla lo devuelve
+   verde.
+
+GATES (índice propio, `tsc` PRIMERO): `npx tsc --noEmit` sin salida (exit 0); `npx vitest run` →
+27 archivos, 803 tests, 803 passed (794 + los nueve nuevos).

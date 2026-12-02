@@ -2202,6 +2202,61 @@ describe("readDimensionContradictions: the STATUS decides, never the emptiness",
     expect(reading.kind === "evaluated" ? reading.omittedCount : -1).toBe(40);
   });
 
+  /*
+    TWO CAPS, TWO NUMBERS. `omittedCount` counts the `reported` page; `omittedQuestions` counts how
+    many MEDIUM questions the producer's questions cap withheld. They are different members about
+    different lists, so this reader carries both and compares neither to the other's length.
+  */
+  const CAPPED_QUESTIONS = {
+    status: "evaluated",
+    questions: [
+      { rule: "contradicts-command", subject: "install", message: '"a" contradicts "b"', threat: "HIGH", findingId: "c-1" },
+      { rule: "contradicts-command", subject: "install", message: '"c" contradicts "d"', threat: "MEDIUM", findingId: "c-2" },
+      { rule: "contradicts-command", subject: "install", message: '"e" contradicts "f"', threat: "MEDIUM", findingId: "c-3" },
+    ],
+    reported: [],
+    omittedCount: 0,
+    omittedQuestions: 40,
+  } as const;
+
+  it("carries `omittedQuestions` as the DECLARED cap on the questions list, separate from `omittedCount`", () => {
+    const reading = readDimensionContradictions(CAPPED_QUESTIONS);
+    expect(reading.kind).toBe("evaluated");
+    // Three questions shipped, forty declared withheld, and the reported page omitted nothing.
+    expect(reading.kind === "evaluated" ? reading.questions.length : -1).toBe(3);
+    expect(reading.kind === "evaluated" ? reading.omittedQuestions : -1).toBe(40);
+    expect(reading.kind === "evaluated" ? reading.omittedCount : -1).toBe(0);
+  });
+
+  it("reads `omittedQuestions: 0` as a MEASURED nothing, not as an unknown", () => {
+    const reading = readDimensionContradictions({
+      ...CAPPED_QUESTIONS,
+      omittedQuestions: 0,
+    });
+    expect(reading.kind === "evaluated" ? reading.omittedQuestions : -1).toBe(0);
+  });
+
+  it("keeps an ABSENT `omittedQuestions` as undefined, because unknown is never a zero", () => {
+    const { omittedQuestions: _dropped, ...withoutCap } = CAPPED_QUESTIONS;
+    const reading = readDimensionContradictions(withoutCap);
+    expect(reading.kind).toBe("evaluated");
+    const carried = reading.kind === "evaluated" ? reading.omittedQuestions : -1;
+    expect(carried).toBeUndefined();
+    expect(carried).not.toBe(0);
+  });
+
+  const UNREADABLE_QUESTION_COUNTS: Array<[string, number]> = [
+    ["a negative `omittedQuestions`", -1],
+    ["a fractional `omittedQuestions`", 1.5],
+  ];
+
+  for (const [label, omittedQuestions] of UNREADABLE_QUESTION_COUNTS) {
+    it(`reads ${label} as unreadable, with the raw value attached`, () => {
+      const raw = { ...CAPPED_QUESTIONS, omittedQuestions };
+      expect(readDimensionContradictions(raw)).toEqual({ kind: "unreadable", raw });
+    });
+  }
+
   it("carries the reading on the dimension entry, so a renderer can tell the four states apart", () => {
     const entry = { findingCount: 0, findingsByThreat: {}, blocked: false };
     const reading = readDimensionLint({

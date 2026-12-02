@@ -3466,6 +3466,112 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
       "[contenteditable], [tabindex]";
     expect((block as HTMLElement).querySelectorAll(ACTING)).toHaveLength(0);
   });
+
+  /*
+    TWO CAPS, TWO NUMBERS, TWO SENTENCES.
+
+    `omittedCount` counts the `reported` page and `omittedQuestions` counts how many MEDIUM
+    questions the producer's questions cap withheld. A capped `questions` list drawn bare is a
+    truncated list presented as the whole one - the defect this block exists to refuse - so each
+    cap gets its own sentence, its own testid and its own numbers, and neither sums the other.
+  */
+  const QUESTIONS_3 = [
+    {
+      rule: "contradicts-command",
+      subject: "install",
+      message: '"a1" contradicts "b1"',
+      threat: "HIGH" as const,
+      findingId: "kgf:q1",
+      token: "res_q1",
+    },
+    {
+      rule: "contradicts-command",
+      subject: "install",
+      message: '"a2" contradicts "b2"',
+      threat: "MEDIUM" as const,
+      findingId: "kgf:q2",
+    },
+    {
+      rule: "contradicts-command",
+      subject: "install",
+      message: '"a3" contradicts "b3"',
+      threat: "MEDIUM" as const,
+      findingId: "kgf:q3",
+    },
+  ];
+
+  it("declares the questions cap: 3 shown of 43, in its OWN sentence and its own testid", () => {
+    renderKg({
+      status: "evaluated",
+      questions: QUESTIONS_3,
+      reported: [],
+      omittedCount: 0,
+      omittedQuestions: 40,
+    });
+
+    const declared = screen.getByTestId("lint-dimension-contradictions-kg-questions-truncation");
+    expect(declared.textContent).toBe(ingestText("lintContradictionsQuestionsTruncated")(3, 40));
+    // The declared TOTAL, not the page: 3 shipped and 40 withheld make 43 questions.
+    expect(declared.textContent).toContain("3");
+    expect(declared.textContent).toContain("43");
+    // The reported page omitted nothing, so its own truncation line stays absent.
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-truncation")).toBeNull();
+    // And the questions list is still drawn whole, uncapped by this client.
+    expect(screen.getAllByTestId("lint-dimension-contradictions-kg-question")).toHaveLength(3);
+  });
+
+  it("draws NO truncation line for a questions cap that withheld nothing, because it was measured", () => {
+    renderKg({
+      status: "evaluated",
+      questions: QUESTIONS_3,
+      reported: [],
+      omittedCount: 0,
+      omittedQuestions: 0,
+    });
+
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-questions-truncation")).toBeNull();
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-questions-not-reported")).toBeNull();
+  });
+
+  it("declares an ABSENT questions cap as unknown, never as nothing withheld", () => {
+    renderKg({ status: "evaluated", questions: QUESTIONS_3, reported: [], omittedCount: 0 });
+
+    const sentence = screen.getByTestId(
+      "lint-dimension-contradictions-kg-questions-not-reported",
+    ).textContent;
+    expect(sentence).toBe(ingestText("lintContradictionsQuestionsNotReported"));
+    // It says the payload does not say HOW MANY, and nothing a reader could take as a zero.
+    expect(sentence ?? "").toContain("omittedQuestions");
+    expect(sentence ?? "").not.toMatch(/cero|ninguna|no se retuvo|se retuvieron 0/i);
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-questions-truncation")).toBeNull();
+  });
+
+  it("draws TWO separate truncation lines when both caps withheld something, and sums neither", () => {
+    renderKg({
+      status: "evaluated",
+      questions: QUESTIONS_3,
+      reported: [
+        { rule: "contradicts-command", subject: "install", message: '"c1" contradicts "d1"', threat: "MEDIUM" },
+        { rule: "contradicts-command", subject: "uninstall", message: '"c2" contradicts "d2"', threat: "LOW" },
+      ],
+      omittedCount: 40,
+      omittedQuestions: 40,
+    });
+
+    const questionsLine = screen.getByTestId(
+      "lint-dimension-contradictions-kg-questions-truncation",
+    ).textContent ?? "";
+    const reportedLine = screen.getByTestId("lint-dimension-contradictions-kg-truncation").textContent ?? "";
+
+    // Two sentences, two bodies of numbers: 3 of 43 for questions, 2 of 42 for reported.
+    expect(questionsLine).toBe(ingestText("lintContradictionsQuestionsTruncated")(3, 40));
+    expect(reportedLine).toBe(ingestText("lintContradictionsReportedTruncated")(2, 40));
+    expect(questionsLine).not.toBe(reportedLine);
+    expect(questionsLine).not.toContain("42");
+    expect(reportedLine).not.toContain("43");
+    // And the not-reported line is gone: this record DID publish the questions cap.
+    expect(screen.queryByTestId("lint-dimension-contradictions-kg-questions-not-reported")).toBeNull();
+  });
 });
 
 describe("IngestJobView: the dimension's own untieredCount, DECLARED beside the rows", () => {

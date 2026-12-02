@@ -1546,13 +1546,14 @@ function DimensionLintCard({
  *   - `evaluated` - the answer was made, so empty lists here, and only here, are the verified clear
  *     sentence.
  *
- * ## Questions are ALL drawn; `reported` is drawn with its cap declared
+ * ## Both lists are drawn whole, and BOTH caps are declared
  *
- * An unanswered HIGH blocks, so `questions` is never paginated: every one is drawn, each with its
- * own id, and with its `token` WHEN PRESENT - once a human answered, the token is gone and the
- * question is still listed, so its absence is a state and never a deletion. `reported` is the page
- * the producer caps, and `omittedCount` counts THAT page only: no question was ever dropped, so the
- * truncation line can only ever be about `reported`.
+ * The client caps nothing: every entry the payload shipped is drawn, each question with its own
+ * id and with its `token` WHEN PRESENT - once a human answered, the token is gone and the question
+ * is still listed, so its absence is a state and never a deletion. The PRODUCER caps, and it says
+ * so twice: `omittedCount` counts the `reported` page, and `omittedQuestions` counts how many
+ * MEDIUM questions the questions cap withheld. They are two numbers about two lists, so each gets
+ * its own sentence and its own node - one line counting both would report a total nobody measured.
  *
  * The `message` is the producer's own sentence and reaches the screen as bytes: it quotes both
  * assertions, and this build never parses it apart, because splitting prose would answer a claim
@@ -1652,10 +1653,11 @@ function DimensionContradictions({
       )}
 
       {/*
-        QUESTIONS: ALL OF THEM. No cap, no collapse and no control - a question that blocks is
-        never paginated on the wire, and a client that capped it here would hide the one entry a
-        human has to answer. The id is the producer's own (`kgf:` prefix included); the token is
-        drawn only when the payload still carries it.
+        QUESTIONS: THE WHOLE LIST THE PAYLOAD SHIPPED, under a cap that is DECLARED beside it. No
+        collapse and no control - every question is drawn, because a client that capped it here
+        would hide the one entry a human has to answer, and the producer's own cap is stated rather
+        than imitated. The id is the producer's own (`kgf:` prefix included); the token is drawn
+        only when the payload still carries it.
 
         THE TIER IS DRAWN, AND A MEDIUM LEGITIMATELY ARRIVES HERE. This list meant "one entry per
         HIGH" when it was written, so the row could have gone without a tier and nobody would have
@@ -1678,6 +1680,38 @@ function DimensionContradictions({
           <h5 className="dimension__contradictions-heading">
             {ingestText("lintContradictionsQuestionsHeading")(reading.questions.length)}
           </h5>
+          {/*
+            THE QUESTIONS CAP, DECLARED ON ITS OWN LINE - three states, three screens:
+
+              - `omittedQuestions > 0`  -> a DECLARED truncation naming what is shown and what the
+                producer withheld, with its own testid and its own sentence: two caps, two numbers,
+                two sentences, and this one never borrows the `reported` line's copy or its slot;
+              - `omittedQuestions === 0` -> nothing, because a measured nothing is not a
+                truncation and `mostrando 3 de 3` teaches a reader to skip the line that matters;
+              - ABSENT -> the not-reported line, in the shape `lintRuns` already uses. The payload
+                does not say how many questions were withheld, and silence here would draw a
+                capped list as a whole one - the exact defect this block refuses. It must never
+                read as "nothing was withheld": that is the `=== 0` state, not this one.
+          */}
+          {reading.omittedQuestions !== undefined && reading.omittedQuestions > 0 && (
+            <p
+              className="dimension__hint dimension__contradictions-truncation"
+              data-testid={`${blockId}-questions-truncation`}
+            >
+              {ingestText("lintContradictionsQuestionsTruncated")(
+                reading.questions.length,
+                reading.omittedQuestions,
+              )}
+            </p>
+          )}
+          {reading.omittedQuestions === undefined && (
+            <p
+              className="dimension__hint dimension__contradictions-truncation"
+              data-testid={`${blockId}-questions-not-reported`}
+            >
+              {ingestText("lintContradictionsQuestionsNotReported")}
+            </p>
+          )}
           <ul className="dimension__contradictions-rows">
             {reading.questions.map((question) => (
               <SpacedParts
@@ -1709,7 +1743,7 @@ function DimensionContradictions({
         `reported`: the CAPPED page, with its cap DECLARED. The line is drawn only when the
         producer omitted something - `mostrando 3 de 3` would be a truncation notice about a list
         nobody truncated, which teaches a reader to skip the line that matters - and it counts
-        `reported` only, because no question was ever dropped.
+        `reported` only: the questions list declares its own cap in its own sentence above.
       */}
       {reading.reported.length > 0 && (
         <div className="dimension__contradictions-group">

@@ -544,8 +544,11 @@ export interface JobContradictionQuestion extends JobContradictionFinding {
  * `unreadable` is not a fifth state of the run: it is this build failing to read the answer, which
  * is why it keeps the raw value instead of choosing one of the four.
  *
- * `omittedCount` counts the `reported` page ONLY. `questions` is never capped, so a non-empty
- * `questions` list beside `omittedCount: 0` is coherent - no question was ever dropped.
+ * `omittedCount` counts the `reported` page ONLY. `omittedQuestions` counts how many MEDIUM
+ * questions the producer's questions cap WITHHELD, and it is a different member about a different
+ * list: neither number is compared to the other's length, and neither enters any total here. Both
+ * are OPTIONAL in the sense that an absent member is UNKNOWN, never `0` - a payload written before
+ * the questions cap existed does not say how many questions it dropped.
  *
  * NO ARM IS A MEASUREMENT: a contradiction is a question about two assertions, not a finding with a
  * tier, so none of these lists enters `findingCount` or any reconciliation leg. The durability arm
@@ -559,12 +562,14 @@ export type DimensionContradictionsReading =
       readonly questions: readonly JobContradictionQuestion[];
       readonly reported: readonly JobContradictionFinding[];
       readonly omittedCount: number;
+      readonly omittedQuestions?: number;
     }
   | {
       readonly kind: "evaluated";
       readonly questions: readonly JobContradictionQuestion[];
       readonly reported: readonly JobContradictionFinding[];
       readonly omittedCount: number;
+      readonly omittedQuestions?: number;
     }
   | {
       readonly kind: "failed";
@@ -572,6 +577,7 @@ export type DimensionContradictionsReading =
       readonly questions: readonly JobContradictionQuestion[];
       readonly reported: readonly JobContradictionFinding[];
       readonly omittedCount: number;
+      readonly omittedQuestions?: number;
     };
 
 /**
@@ -1209,7 +1215,10 @@ function readDimensionLintEntry(
  * In every arm `questions` and `reported` must be ARRAYS whose entries validate positively - a
  * non-blank `rule`, `subject` and `message`, a `threat` this build names, and, for a question, a
  * non-blank `findingId` plus a non-blank `token` WHEN PRESENT - and `omittedCount` must pass
- * `isMeasuredCount`. `message` is never parsed: it is prose quoting two assertions verbatim.
+ * `isMeasuredCount`. `omittedQuestions` is held to the SAME family guard WHEN PRESENT (a
+ * non-negative integer) and stays `undefined` when ABSENT, because an absent member is UNKNOWN and
+ * never the `0` of a cap that withheld nothing. `message` is never parsed: it is prose quoting two
+ * assertions verbatim.
  *
  * Anything that fails one of those is `unreadable` WITH THE RAW VALUE ATTACHED, never coerced into
  * `unevaluated` and never into an empty answer.
@@ -1222,7 +1231,7 @@ export function readDimensionContradictions(value: unknown): DimensionContradict
   }
 
   const record = value as Record<string, unknown>;
-  const { status, reason, questions, reported, omittedCount } = record;
+  const { status, reason, questions, reported, omittedCount, omittedQuestions } = record;
 
   if (status !== undefined && status !== "evaluated" && status !== "failed") {
     return { kind: "unreadable", raw: value };
@@ -1239,10 +1248,21 @@ export function readDimensionContradictions(value: unknown): DimensionContradict
     return { kind: "unreadable", raw: value };
   }
   /*
-    `omittedCount` counts the `reported` page only, and `questions` is uncapped - so this number is
-    validated as a count and never compared to the questions' length.
+    `omittedCount` counts the `reported` page only, and `omittedQuestions` counts the questions
+    cap - two members, two lists, two numbers. Each is validated as a count on its own and never
+    compared to a length: a payload whose cap numbers do not match the entries it shipped is not
+    this reader's arithmetic to fix.
   */
   if (!isMeasuredCount(omittedCount)) return { kind: "unreadable", raw: value };
+  if (omittedQuestions !== undefined && !isMeasuredCount(omittedQuestions)) {
+    return { kind: "unreadable", raw: value };
+  }
+  /*
+    AN ABSENT CAP STAYS ABSENT, so the three readable arms carry the member only when the payload
+    published it: a `omittedQuestions: undefined` key would be indistinguishable from a zero to any
+    reader that used `in`, and `exactOptionalPropertyTypes` states the same rule in the type.
+  */
+  const declaredQuestionsCap = omittedQuestions === undefined ? {} : { omittedQuestions };
 
   const readReported: JobContradictionFinding[] = [];
   for (const entry of reported) {
@@ -1269,6 +1289,7 @@ export function readDimensionContradictions(value: unknown): DimensionContradict
       questions: readQuestions,
       reported: readReported,
       omittedCount,
+      ...declaredQuestionsCap,
     };
   }
 
@@ -1278,6 +1299,7 @@ export function readDimensionContradictions(value: unknown): DimensionContradict
       questions: readQuestions,
       reported: readReported,
       omittedCount,
+      ...declaredQuestionsCap,
     };
   }
 
@@ -1292,6 +1314,7 @@ export function readDimensionContradictions(value: unknown): DimensionContradict
     questions: readQuestions,
     reported: readReported,
     omittedCount,
+    ...declaredQuestionsCap,
   };
 }
 

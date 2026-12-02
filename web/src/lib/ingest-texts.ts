@@ -860,20 +860,47 @@ export const INGEST_TEXTS = {
     lintContradictionsUnknown: "desconocido",
     /**
      * One list's own count, in the `name: count` shape the tier headings already use, with the
-     * wire's member names quoted: `questions` is uncapped and `reported` is the capped page, and a
-     * reader has to be able to tell which list a number belongs to.
+     * wire's member names quoted: `questions` and `reported` are two different lists, each capped
+     * by the producer and each declaring its own omissions, so a reader has to be able to tell
+     * which list a number belongs to.
      */
     lintContradictionsQuestionsHeading: (count: number) => `questions: ${count}`,
     lintContradictionsReportedHeading: (count: number) => `reported: ${count}`,
     /**
      * THE CAP, DECLARED - and it counts `reported` ONLY.
      *
-     * `omittedCount` is the producer's declaration about its `reported` page; no question is ever
-     * capped, so nothing here may be read as a question having been dropped. `shown + omitted` is
-     * the total only because the two numbers describe the same page.
+     * `omittedCount` is the producer's declaration about its `reported` page. `questions` carries
+     * a cap of its own and declares it in `omittedQuestions`, which has its own sentence below:
+     * two caps, two numbers, two sentences, and neither total absorbs the other list's entries.
+     * `shown + omitted` is the total only because the two numbers describe the same page.
      */
     lintContradictionsReportedTruncated: (shown: number, omitted: number) =>
       `mostrando ${shown} de ${shown + omitted} en reported: el productor declara ${omitted} omitidas`,
+    /**
+     * THE SECOND CAP, ITS OWN SENTENCE: the questions list the producer cut, and how much of it.
+     *
+     * `omittedQuestions` is a member of its own - how many MEDIUM questions the questions cap
+     * withheld - so it may never ride on the `reported` sentence above nor reuse its node: one
+     * sentence counting two lists would report a total no producer measured. Both numbers are
+     * drawn, `shown` from the page and `omitted` from the declaration, and the counted noun is the
+     * payload's own `questions`.
+     */
+    lintContradictionsQuestionsTruncated: (shown: number, omitted: number) =>
+      `La lista de preguntas también viene recortada: mostrando ${shown} de ${shown + omitted} en ` +
+      `questions, porque el productor declara ${omitted} retenidas por el tope`,
+    /**
+     * AN ABSENT `omittedQuestions` IS UNKNOWN, NEVER ZERO.
+     *
+     * A payload written before the questions cap existed does not say how many questions it
+     * withheld, and drawing that silence as a complete list is the defect this block exists to
+     * refuse. So the omission gets ONE line - never a `0`, a `ninguna` or any wording a reader
+     * could take as "nothing was withheld" - and `omittedQuestions` stays in English because it is
+     * the payload's own field name, quoted and not translated.
+     */
+    lintContradictionsQuestionsNotReported:
+      "El tope de preguntas no se informa para esta dimensión: el payload no trae omittedQuestions, " +
+      "así que aquí no se sabe cuántas preguntas retuvo. Un campo omitido no es lo mismo que una " +
+      "lista completa.",
     /**
      * THE DIMENSION'S OWN `untieredCount`, as a DECLARED COUNT beside the rows.
      *
