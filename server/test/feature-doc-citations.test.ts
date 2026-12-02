@@ -90,6 +90,25 @@ const NOT_VERIFIABLE_HERE = [
 ];
 
 /**
+ * One declared excuse: a path that resolves to nothing here, WHY it does, and WHAT WOULD END IT.
+ *
+ * `lifts` is the field this project's other exemptions learned to require the hard way. An excuse
+ * that names only its reason is a freeze with no expiry: the reason stops being true, nobody is
+ * told, and the exemption outlives it — a citation that resolves again is then excused for citing
+ * a file that is right there. So the lifting condition is part of the SHAPE, and the gate below
+ * fails when it is missing or blank: a future entry cannot be added without saying what would make
+ * the path reappear.
+ */
+interface AbsentByDesignEntry {
+  /** The path exactly as the document writes it. */
+  path: string;
+  /** Why it resolves to nothing here, with the history or branch a reader can check. */
+  why: string;
+  /** What would make it reappear — the condition that ends this excuse. */
+  lifts: string;
+}
+
+/**
  * Paths a citation may name that are NOT in this checkout for a reason the DOCUMENT states, and
  * that a git history can be asked about. Declared one by one, for the same reason the list above
  * is: a guard that inferred the exemption from the prose would excuse any path the prose called
@@ -107,14 +126,65 @@ const NOT_VERIFIABLE_HERE = [
  *     that is pending, not evidence it can point at.
  *
  * Like the list above, an entry excuses a citation ONLY while the path resolves to nothing here.
- * The day one lands, its citations are checked like any other.
+ * The day one lands, its citations are checked like any other — which is also what `lifts` says in
+ * words, so the structural check and the behavioural one agree about when the excuse is over.
  */
-const ABSENT_BY_DESIGN = [
-  "dimension-run-header.tsx",
-  "web/src/components/dimension-run-header.tsx",
-  "dimension-run-header.test.tsx",
-  "odd/tasks/per-dimension-compile-lint.md",
+const ABSENT_BY_DESIGN: readonly AbsentByDesignEntry[] = [
+  {
+    path: "dimension-run-header.tsx",
+    why: "renamed in 369af9a and 8d91fc9 (`var(--…)-run-header` became `lint-runs`); the sentence cites it in the past tense",
+    lifts: "the rename is reverted: a file named dimension-run-header.tsx exists in this checkout again",
+  },
+  {
+    path: "web/src/components/dimension-run-header.tsx",
+    why: "the same rename, cited by its full path instead of its suffix",
+    lifts: "the rename is reverted: the file exists under web/src/components again",
+  },
+  {
+    path: "dimension-run-header.test.tsx",
+    why: "the test of the renamed component, moved with it in 369af9a and 8d91fc9",
+    lifts: "the rename is reverted: a file named dimension-run-header.test.tsx exists in this checkout again",
+  },
+  {
+    path: "odd/tasks/per-dimension-compile-lint.md",
+    why: "the spec of a different feature on branch feat/per-dimension-compile-lint, which never landed here (`git log --all` on it is empty)",
+    lifts: "feat/per-dimension-compile-lint merges: the file exists in this checkout again",
+  },
 ];
+
+/** A blank string is a missing field wearing a value: `"  "` is not a lifting condition. */
+function blank(value: string | undefined): boolean {
+  return value === undefined || value.trim() === "";
+}
+
+/**
+ * Why these declared excuses cannot stand, or `[]` when each one carries its own expiry.
+ *
+ * Typed on a PARTIAL entry on purpose: the shape says `lifts` is required, but `node
+ * --experimental-strip-types` strips types without checking them, so a shape is a promise and this
+ * is the thing that keeps it. It runs in the gate itself, not in a lint nobody executes.
+ */
+function absentByDesignProblems(entries: readonly Partial<AbsentByDesignEntry>[]): string[] {
+  const problems: string[] = [];
+  entries.forEach((entry, index) => {
+    const label = `ABSENT_BY_DESIGN[${index}] (\`${entry.path ?? "no path"}\`)`;
+    if (blank(entry.path)) problems.push(`${label}: no \`path\``);
+    if (blank(entry.why)) {
+      problems.push(`${label}: no \`why\` — a declared excuse states the reason it was granted`);
+    }
+    if (blank(entry.lifts)) {
+      problems.push(
+        `${label}: no \`lifts\` — an excuse with no lifting condition is a freeze with no expiry, and it will outlive the reason it was granted`,
+      );
+    }
+  });
+  return problems;
+}
+
+/** The declared excuse for `path`, or `undefined` when it is not excused. */
+function excuseFor(path: string): AbsentByDesignEntry | undefined {
+  return ABSENT_BY_DESIGN.find((entry) => entry.path === path);
+}
 
 /** Directories that hold no source this document could cite. */
 const SKIP_DIRECTORIES = new Set(["node_modules", ".git", "dist", "coverage"]);
@@ -320,7 +390,7 @@ function unresolvedReason(
   const matches = resolvePath(citation.path, files);
   if (matches.length === 0) {
     if (NOT_VERIFIABLE_HERE.includes(citation.path)) return undefined;
-    if (ABSENT_BY_DESIGN.includes(citation.path)) return undefined;
+    if (excuseFor(citation.path) !== undefined) return undefined;
     if (citation.start === undefined) {
       return `names a file that is not in this repository (a name-only anchor carries no line, so its PATH is all that could be checked)`;
     }
@@ -407,11 +477,98 @@ test("every citation in the feature document resolves to a real, non-empty line"
   // One assertion, so a red run prints EVERY offender instead of the first: a document with
   // nine stale citations is a measurement, not nine separate fixes.
   assert.deepEqual(failures, [], ["a citation that resolves to nothing is not evidence:", ...failures].join("\n"));
+
+  // And the excuses themselves are part of the gate. An entry that names a path but not what would
+  // end the excuse is a freeze with no expiry, so it fails HERE, beside the citations it excuses,
+  // instead of waiting for the day nobody remembers to revisit the list.
+  const excuseProblems = absentByDesignProblems(ABSENT_BY_DESIGN);
+  assert.deepEqual(
+    excuseProblems,
+    [],
+    ["every declared excuse needs its lifting condition:", ...excuseProblems].join("\n"),
+  );
 });
+
+// ── The canary ───────────────────────────────────────────────────────────────────────────────
+// The gate is a parser plus three questions, and for its whole life the parser could see ZERO
+// `.tsx` citations while printing exactly what a passing gate prints: `ts` shadowed `tsx` in the
+// alternation, every `.tsx` name truncated to a path that is not here, and the run ended green
+// because it had parsed nothing. Longest-first ordering fixes that INSTANCE; only a self-test
+// fixes the CLASS. So this feeds the PARSER one citation of every form the gate claims to see and
+// asserts the parsed TUPLES: path, start, end, document line.
+//
+// Why tuples and not "no failure": a canary that only asserted the absence of a failure would pass
+// on an EMPTY parse — the exact vacuum it exists to prevent, in the exact way the gate went blind.
+// `deepEqual` on the tuple list fails when a form is dropped AND when one is invented, which is
+// how the shadowing showed up: not as a missing citation but as a truncated extra one.
 
 // The guard above is one line of glue over these three functions, and a guard nobody has
 // ever seen fail is not a guard. So the classes it claims to catch are exercised here on
 // synthetic documents, where the failure is OURS to write rather than the corpus's.
+
+type ParsedCitation = [
+  path: string,
+  start: number | undefined,
+  end: number | undefined,
+  documentLine: number,
+];
+
+/** What the parser saw in `text`, as comparable tuples. */
+function parsedCitations(text: string): ParsedCitation[] {
+  return citationsIn(text).map((citation) => [
+    citation.path,
+    citation.start,
+    citation.end,
+    citation.documentLine,
+  ]);
+}
+
+test("the parser still sees every citation form this gate claims to check", () => {
+  // 1. `.ts` with a line.
+  assert.deepEqual(parsedCitations("ver `ingest.ts:12`"), [["ingest.ts", 12, 12, 1]]);
+
+  // 2. `.tsx` with a line — the exact form the shadowing killed — plus the name-only `.tsx` form,
+  //    where the truncation to `IngestJobView.ts` appeared as an EXTRA tuple. Both are asserted:
+  //    the explicit one recovered by backtracking, the name-only one did not.
+  assert.deepEqual(parsedCitations("ver `IngestJobView.tsx:475`"), [["IngestJobView.tsx", 475, 475, 1]]);
+  assert.deepEqual(parsedCitations("ver `IngestJobView.tsx`"), [["IngestJobView.tsx", undefined, undefined, 1]]);
+
+  // 3. `path:A-B` — a range keeps BOTH ends, because the validator asks its three questions of each.
+  assert.deepEqual(parsedCitations("ver `ingest.ts:1-2`"), [["ingest.ts", 1, 2, 1]]);
+
+  // 4. A bare `NNN` inheriting the path declared earlier in the same block.
+  assert.deepEqual(parsedCitations(["Archivo `ingest.ts`:", "", "   1 una fila.", ""].join("\n")), [
+    ["ingest.ts", undefined, undefined, 1],
+    ["ingest.ts", 1, 1, 3],
+  ]);
+
+  // 5. A bare `A-B` inheriting the same way.
+  assert.deepEqual(
+    parsedCitations(["Archivo `ingest.ts`:", "", "   3371-3373 tres filas.", ""].join("\n")),
+    [
+      ["ingest.ts", undefined, undefined, 1],
+      ["ingest.ts", 3371, 3373, 3],
+    ],
+  );
+
+  // 6. A name-only anchor: a path and NO line, which is all the validator can ask of it.
+  assert.deepEqual(parsedCitations("El archivo `panel.ts` ya no está."), [["panel.ts", undefined, undefined, 1]]);
+
+  // 7. The negative: a year range and a percentage are prose, not citations. Both are line-leading
+  //    on purpose, so this exercises the year and percent guards, not the line-leading one.
+  assert.deepEqual(
+    parsedCitations(
+      [
+        "Archivo `ingest.ts`: la campaña 2026-12 cerró con 80 % del total.",
+        "",
+        "   2026-12 diciembre, y 80% de acierto.",
+        "",
+      ].join("\n"),
+    ),
+    // Only the declaration on line 1: a `2026-12` or `80%` tuple appearing here is the failure.
+    [["ingest.ts", undefined, undefined, 1]],
+  );
+});
 
 const syntheticFiles = [
   "web/src/lib/ingest.ts",
@@ -463,6 +620,22 @@ test("a cross-repo citation is excused only while the file is absent", () => {
   const failures = failuresIn("ver `blocking-eligibility.ts:40`", present, readSynthetic);
   assert.equal(failures.length, 1);
   assert.match(failures[0] ?? "", /past the end/);
+});
+
+test("an ABSENT_BY_DESIGN entry with no lifting condition fails, and a blank one is no condition", () => {
+  // The declared excuses carry their expiry, so the real list is clean...
+  assert.deepEqual(absentByDesignProblems(ABSENT_BY_DESIGN), []);
+  // ...and an entry that named only its reason is refused: `lifts` is what makes the excuse a loan
+  // rather than a freeze, so its absence is a gate failure and not a style comment.
+  const noLift = absentByDesignProblems([{ path: "gone-panel.ts", why: "renamed in 369af9a" }]);
+  assert.equal(noLift.length, 1);
+  assert.match(noLift[0] ?? "", /`gone-panel\.ts`/);
+  assert.match(noLift[0] ?? "", /no `lifts`/);
+  assert.match(noLift[0] ?? "", /freeze with no expiry/);
+  // Whitespace is not a lifting condition; it is a required field someone silenced.
+  const blankLift = absentByDesignProblems([{ path: "gone-panel.ts", why: "renamed", lifts: "   " }]);
+  assert.equal(blankLift.length, 1);
+  assert.match(blankLift[0] ?? "", /no `lifts`/);
 });
 
 test("an ambiguous suffix is reported instead of guessed", () => {

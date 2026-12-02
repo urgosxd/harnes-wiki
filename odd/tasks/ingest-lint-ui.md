@@ -2476,3 +2476,35 @@ GATES de esta corrida doc-only, worktree limpio: `cd web && npx vitest run` → 
 LA REGLA, para el próximo guard: un gate que pasa porque no parseó nada es el gate vacuo en su forma
 de cita. Contar lo que el guard ENCONTRÓ, no lo que el guard aceptó, es lo único que distingue "todo
 resuelve" de "no miré nada"; acá la diferencia eran 34 citas contra 241.
+
+L46 — EL GATE DE CITAS APRENDE A MIRARSE A SÍ MISMO, Y CADA EXCUSA DECLARA QUÉ LA LEVANTA (sólo el
+test del gate y este documento).
+
+EL CANARIO, y por qué hacía falta: la alternancia `ts|tsx` le comía la `x` a toda ancla sin línea con
+extensión de TypeScript con JSX, y el gate llevaba su vida entera sin verlas — con la salida IDÉNTICA a
+la de un gate que pasa. Un gate ciego y un gate verde no se distinguen por fuera: la única salida de esa
+clase es un self-test que le dé al PARSER una cita de cada forma que el gate dice ver y afirme las
+TUPLAS parseadas —ruta, línea inicial, línea final, línea del documento—, no el "no falló". Y esto se
+dice en el propio test porque es la trampa siguiente: un canario que sólo afirmara "no hubo fallo"
+pasaría con un parse VACÍO, que es exactamente el vacío que existe para impedir. Las formas afirmadas:
+archivo plano con línea, archivo con JSX con línea (explícita y sin línea, la forma que el shadowing
+mataba), rango `ruta:A-B` con sus dos extremos disponibles, ancla numérica suelta que hereda la ruta
+declarada antes en su bloque, rango suelto que hereda igual, ancla sin línea, y el negativo: `2026-12` y
+`80%` NO son citas.
+
+ROJO POR MUTACIÓN del canario, en una copia de descarte: alternancia revertida a `ts|tsx` → cae "the
+parser still sees every citation form this gate claims to check", y lo que la delata no es una cita
+faltante sino una tupla EXTRA, el nombre truncado sin línea donde se esperaba sólo la cita explícita; y
+caen también el gate sobre este documento y dos casos más: `# tests 19`, `# pass 15`, `# fail 4`.
+
+LAS EXCUSAS AHORA TIENEN VENCIMIENTO: `ABSENT_BY_DESIGN` pasa de una lista de nombres a entradas
+`{ path, why, lifts }`, y `lifts` dice QUÉ HARÍA REAPARECER la ruta —"el rename revertido", "la otra rama
+mergeada"—. Sin ese campo una excusa es un freeze sin vencimiento: el motivo deja de valer, nadie se
+entera y la exención sobrevive al motivo, que es justo lo que este proyecto sacó de otros lados. Se exige
+ESTRUCTURALMENTE, no por convención: `absentByDesignProblems` corre DENTRO del gate, y como aserción
+propia, y falla si `lifts` —o `why`, o `path`— falta o está en blanco; el tipo lo pide y el chequeo lo
+cobra, porque `node --experimental-strip-types` borra tipos sin verificarlos. ROJO POR MUTACIÓN: borrado
+el `lifts` de una entrada real, el gate falla nombrando
+`ABSENT_BY_DESIGN[1] (web/src/components/dimension-run-header.tsx): no lifts — an excuse with no lifting
+condition is a freeze with no expiry…`, y con él cae su propia aserción: `# pass 17`, `# fail 2`; el `tsc`
+del servidor además rechaza el árbol.
