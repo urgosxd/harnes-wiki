@@ -139,6 +139,53 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
 - Un job se considera asentado por el par `ingest`/`compile`, nunca por `dimensions` ni por
   `lint`.
 
+## Verificación
+
+Regla de esta entrega, escrita para no volver a decidirla por feel: **un delta que toca el wire, una
+invariante, auth o la persistencia pide verificación INDEPENDIENTE** — la corre un par, no quien
+escribió el cambio. Esta sección no reemplaza ese estándar: lo precede. Lo que sigue es la única
+EXENCIÓN que este documento admite, y viene con sus tres cláusulas porque una exención sin cláusulas
+es una costumbre.
+
+### La exención: presentación pura, pinneada y probada por MUTACIÓN
+
+Un delta de PRESENTACIÓN queda exento de verificación independiente solo si cumple las tres, y las
+tres se PRUEBAN, no se declaran:
+
+- **(a) No toca ninguna de las cuatro clases.** No cambia ninguna lectura del wire, ninguna
+  invariante, nada de auth y nada de persistencia. Es la clase de cambio para la que existe el
+  estándar; si el delta roza una, la exención no aplica y manda el estándar.
+- **(b) Pinea cada valor en pantalla por IGUALDAD EXACTA.** El test afirma el string que se dibuja
+  carácter por carácter —contra la clave de la copia, no contra su espíritu—, no `toContain` sobre
+  una parte ni un `match` laxo. Sin (b) la aserción es una opinión sobre el render.
+- **(c) Prueba por MUTACIÓN que cada pin nuevo se pone ROJO cuando el comportamiento se revierte.**
+  Se restaura la línea anterior, se observa el rojo, se vuelve a poner la línea. Sin (c) el pin no
+  muerde: un test que no puede fallar no es evidencia.
+
+Cualquier delta que falle (a), (b) o (c) NO está exento.
+
+### El caso que la fija, con nombre
+
+`d108753` —un `lintRuns` AUSENTE del payload se declara «no informado», y `[]` sigue dibujando
+nada— es el ejemplo, y por qué califica:
+
+- (a) es RENDER-ONLY: `lintRuns` no entra en ninguna reconciliación, no hay invariante que lo lea, y
+  el diff no toca auth ni persistencia.
+- (b) el caso ausente está pinneado por un string EXACTO (`lintRunsNotReported`, verbatim, contra la
+  clave de la copia) y además por dos regexes que prohíben la lectura equivocada: ni «0 corridas»,
+  ni «ninguna», ni «no hubo».
+- (c) la mutación que restaura `return null` en el renderer pone ese test en rojo con el mismo
+  `AssertionError: expected null not to be null` (`lint-runs.test.tsx:92`).
+
+Exento, y el razonamiento queda escrito acá en vez de aplicado por feel.
+
+### La falla que esto evita
+
+Una exención aplicada en silencio se vuelve un hábito: el próximo lee «este no necesitaba
+verificación» y hereda la CONCLUSIÓN sin las tres cláusulas que la hicieron verdadera, y a la tercera
+iteración se exime un delta de wire porque el anterior de presentación tampoco la pidió. La exención
+se escribe como regla, con sus cláusulas y su ejemplo, o no se aplica.
+
 ## Addendum — el módulo de textos, la paleta por severidad y la costura de hallazgos
 
 Decisiones que esta entrega suma al alcance original, más dos ajustes de forma que vinieron con
