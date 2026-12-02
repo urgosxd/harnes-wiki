@@ -1920,13 +1920,14 @@ const NOTHING_FOUND_BUCKETS: Readonly<Partial<Record<Threat, number>>> = Object.
 const NO_PUBLISHED_BUCKETS: Readonly<Partial<Record<Threat, number>>> = Object.freeze({});
 
 /**
- * The three reasons a dimension's LINT did not run, each in the operator's own terms.
+ * The four reasons a dimension's LINT did not run, each in the operator's own terms.
  *
- * A `Record` over the closed union, so a fourth reason on the wire is a compile error here rather
+ * A `Record` over the closed union, so a fifth reason on the wire is a compile error here rather
  * than a box that silently reads `undefined`. The words — and why each one sends an operator
  * somewhere different — live in the texts module, one key each.
  */
 const DIMENSION_LINT_REASON: Record<DimensionLintSkipReason, string> = {
+  "not-in-route": ingestText("lintReasonNotInRoute"),
   disabled: ingestText("lintReasonDisabled"),
   declined: ingestText("lintReasonDeclined"),
   "not-attempted": ingestText("lintReasonNotAttempted"),

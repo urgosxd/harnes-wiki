@@ -413,11 +413,20 @@ export type DimensionSkipReason = "not-in-route" | "disabled" | "declined" | "no
 /**
  * Why a DIMENSION'S LINT did not run.
  *
- * Three values, not four: `DimensionSkipReason` also carries `not-in-route`, which is the
- * producer's answer about a whole dimension in `dimensions[]`. The lint's own reason has no such
- * value, so the two types stay apart instead of one being stretched to cover both.
+ * Four values, the same four the producer emits at `byDimension[].skippedReason`, and each sends a
+ * reader somewhere else: `not-in-route` is a TOPOLOGY fact (this dimension is not on this job's
+ * route, so there was nothing to run), `disabled` is the service's answer, `declined` is the
+ * caller's, and `not-attempted` is the pipeline admitting it never got there. The first is not a
+ * decision anybody made and must never borrow the words of the three that are.
+ *
+ * It stays a UNION OF THE FOUR KNOWN values and never widens to `string`: a fifth value the producer
+ * has not published is not guessed at here — the renderer carries it raw and marks it as unknown.
  */
-export type DimensionLintSkipReason = "disabled" | "declined" | "not-attempted";
+export type DimensionLintSkipReason =
+  | "not-in-route"
+  | "disabled"
+  | "declined"
+  | "not-attempted";
 
 /**
  * How a dimension's counts were MEASURED: the RECORD the producer publishes, with its three statuses.

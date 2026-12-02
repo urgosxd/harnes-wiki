@@ -84,9 +84,11 @@ Lo que el wire manda, tal como quedó implementado en `web/src/lib/ingest.ts`.
   tipa ni filtra el snapshot: lo reenvía, así que un productor viejo que no manda los campos
   sigue funcionando y un cliente viejo los ignora. `byDimension` es
   `{ wiki?: { findingCount, findingsByThreat, blocked, skippedReason? }, kg?: … }`, y
-  `skippedReason` es una de TRES causas (`disabled`, `declined`, `not-attempted`), no de las
-  cuatro de `dimensions[]`: `not-in-route` es una respuesta sobre la dimensión entera, no sobre
-  su lint.
+  `skippedReason` es una de CUATRO causas (`disabled`, `declined`, `not-attempted`, `not-in-route`),
+  las mismas cuatro de `dimensions[]` (ver L38): `not-in-route` es un hecho de TOPOLOGÍA —la dimensión
+  no forma parte de la ruta de esta corrida, así que no se ejecutó— y no una decisión de nadie, por eso
+  tiene su propia oración y no reusa la de las otras tres. Un QUINTO valor sigue sin tipar de los dos
+  lados: el renderer lo escribe crudo y lo marca con `data-lint-reason-unknown="<token crudo>"`.
 - `readDimensionLint(job.lint)` es el único lector de esa mitad y tampoco confía en el wire:
   `absent | nothing-measured | measured | unreadable`. Una dimensión SIN entrada mientras el
   payload reporta otras es `no-entry`, declarada y nunca pintada como uno de los cinco estados;
@@ -2055,3 +2057,55 @@ LÍMITE DECLARADO. `ingest-lint-view.test.tsx` («invents NOTHING when the paylo
 record») afirma `queryByTestId("lint-runs")` nulo sobre un payload SIN `lintRuns`, y sigue verde porque
 la línea de omisión no es el bloque `lint-runs` ni un `.lint-runs__run`: no inventa una corrida, dice
 que el registro no informa. Ese archivo estaba fuera de la superficie autorizada de esta unidad.
+
+L38 — EL CUARTO VALOR DE `skippedReason` AHORA ESTÁ TIPADO, Y LA IGNORANCIA SIGUE SIN ESTARLO
+(base `326a2dc`).
+
+LA EVIDENCIA, Y NO UNA SOSPECHA. El documento de respuestas del productor establece que en la
+posición `byDimension[].skippedReason` su wire emite CUATRO valores, `not-in-route` incluido, y su
+propio veredicto sobre ese valor es «observed safe today; not guaranteed by any type»: seguro solo
+porque nuestro renderer caía a la oración de ignorancia declarada. Eso es un accidente de RUNTIME, no
+un tipo.
+
+EL DEFECTO. `DimensionLintSkipReason` aceptaba TRES (`disabled`, `declined`, `not-attempted`) mientras
+el wire manda cuatro: la unión estaba corta por uno, y el valor que faltaba lo sostenía un `??`. El
+arreglo es el TIPO, no el fallback.
+
+QUÉ SE AGREGÓ. (a) `not-in-route` entra a la unión con su PROPIA oración y sin reusar la de las otras
+tres: `disabled`, `declined` y `not-attempted` son DECISIONES (del despliegue, del caller, del
+pipeline), y `not-in-route` es un hecho de TOPOLOGÍA —la dimensión no forma parte de la ruta de esta
+corrida, así que no se ejecutó—. Leídas igual, mandan al operador a buscar a quién desbloquear donde
+no hay nadie. El token del wire no se traduce. (b) `DIMENSION_LINT_REASON` es un `Record` sobre la
+unión cerrada, así que un QUINTO valor es error de compilación donde se eligen las palabras, y no una
+caja que lee `undefined`. (c) El canal de ignorancia queda EXACTAMENTE como estaba:
+`data-lint-reason-unknown="<token crudo>"` más la oración de ignorancia declarada. Sigue siendo la
+defensa para un quinto valor que NADIE tipó de ningún lado, y por eso los tests de ese canal ya no usan
+`not-in-route` —que ahora es conocido— sino `future-reason`, fuera de los cuatro: un token real que
+mañana entre a la unión convertiría esos tests en tests de razón conocida sin que nadie lo note.
+
+DOS POSICIONES DEL WIRE QUE NO SE CIERRAN ACÁ. (1) Posición A, las razones del PASO de lint, no tiene
+CONTRAPARTE en nuestro espejo: no declaramos miembro `steps`, así que no hay nada que comparar y este
+cambio no la toca. (2) Posición C: el documento del productor no permite establecerla —«no se puede
+establecer correspondencia» es una respuesta DISTINTA de «los valores difieren», y la primera no
+autoriza ni un tipo nuevo ni un valor de más—. Ninguna de las dos entra a la unión.
+
+LO QUE NO SE TOCÓ. Reconciliación, conteos e invariantes: ni una línea. El lector
+(`readDimensionLint`) sigue llevando el token crudo y recortado, sin normalizarlo ni mapearlo.
+
+ROJO OBSERVADO ANTES DE IMPLEMENTAR. `cd web && npx vitest run src/components/ingest-lint-view.test.tsx`
+→ 130 tests, 2 failed: `names \`not-in-route\` with its own sentence...` con
+`AssertionError: expected 'No se ejecutó: el payload da una razón…' to be 'No se ejecutó: undefined.'`
+(la clave de texto todavía no existía) y `leaves every KNOWN reason unmarked, so the attribute is not
+decoration` con `expected true to be false` (el atributo de ignorancia estaba presente para un valor
+que ahora es conocido).
+
+MUTACIÓN, MEDIDA Y REVERTIDA. Borrar la línea `"not-in-route": ingestText("lintReasonNotInRoute"),`
+de `DIMENSION_LINT_REASON` → rojo exactamente en el test nuevo:
+`AssertionError: expected 'No se ejecutó: el payload da una razón…' to be 'No se ejecutó: esta dimensión no form…'`
+— cae a la oración genérica, que es justo el accidente que esta entrada convierte en tipo —. Restaurada
+la línea: 130 de 130 en verde.
+
+GATES (índice propio, `tsc` PRIMERO, en `git checkout-index -a` con `node_modules` symlinkeado):
+`npx tsc --noEmit` limpio; `npx vitest run` → 27 archivos, 789 tests, 789 passed; `npm run build` OK.
+El guard mecánico de citas (`server/test/feature-doc-citations.test.ts`) sigue en 12 de 12: la
+unión crece seis líneas y ninguna cita quedó sobre una línea vacía ni sobre una llave suelta.

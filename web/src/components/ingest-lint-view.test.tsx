@@ -995,6 +995,9 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
   const NOT_RUN_NOT_ATTEMPTED = ingestText("lintDimensionDidNotRun")(
     ingestText("lintReasonNotAttempted"),
   );
+  const NOT_RUN_NOT_IN_ROUTE = ingestText("lintDimensionDidNotRun")(
+    ingestText("lintReasonNotInRoute"),
+  );
   const FOUND_NOTHING = ingestText("lintDimensionFoundNothing");
   const FOUND_THREE = ingestText("lintDimensionFound")(3);
   /**
@@ -1274,6 +1277,31 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
 
     expect(sentences).toEqual([NOT_RUN_DISABLED, NOT_RUN_DECLINED, NOT_RUN_NOT_ATTEMPTED]);
     expect(new Set(sentences).size).toBe(3);
+  });
+
+  it("names `not-in-route` with its own sentence: a topology fact, not a decision", () => {
+    // The producer emits FOUR values at `byDimension[].skippedReason`, and the fourth says this
+    // dimension is outside this job's route. That is neither `disabled` nor `declined` (somebody
+    // decided) and not `not-attempted` (the pipeline admits it never got there): it was never on the
+    // path, so the sentence states the topology and borrows none of the other three.
+    render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: { wiki: dim({ skippedReason: "not-in-route" }), kg: dim() },
+          }),
+        })}
+      />,
+    );
+
+    expect(sentence("wiki")).toBe(NOT_RUN_NOT_IN_ROUTE);
+    expect(sentence("wiki")).not.toBe(NOT_RUN_DISABLED);
+    expect(sentence("wiki")).not.toBe(NOT_RUN_DECLINED);
+    expect(sentence("wiki")).not.toBe(NOT_RUN_NOT_ATTEMPTED);
+    expect(box("wiki").getAttribute("data-lint-box")).toBe("not-run");
+    // KNOWN, so the ignorance marker is ABSENT: it is the one channel that says the build knows.
+    expect(box("wiki").hasAttribute("data-lint-reason-unknown")).toBe(false);
   });
 
   it("reads a zero count with no reason as its own state, not as a skip, and claims no measurement for it", () => {
@@ -3597,11 +3625,14 @@ describe("IngestJobView: never sums an addend the payload did not publish", () =
 /**
  * A SKIP REASON THIS BUILD DOES NOT KNOW, MARKED AS SUCH IN THE MARKUP AND NOT ONLY IN PROSE.
  *
- * `DimensionLintSkipReason` has three values and the producer's `not-in-route` is outside it, so a
- * payload can put a reason in `byDimension[].skippedReason` that no sentence here was written for.
+ * `DimensionLintSkipReason` now types the FOUR values the producer emits at this position
+ * (`disabled`, `declined`, `not-attempted`, `not-in-route`), and this channel is the defence for the
+ * FIFTH — a value nobody has typed on either side. Those tests only prove the channel exists while a
+ * value outside the union reaches the renderer, so they use one (`future-reason`) instead of a real
+ * token: a real one that later joins the union would quietly turn them into known-reason tests.
  * The sentence already declares the ignorance; these tests hold the SECOND channel that makes it
  * machine-distinguishable, and it carries the RAW reason rather than a flag: a flag cannot say
- * WHICH reason went unrecognised, and a fourth known reason added later would silently reuse it.
+ * WHICH reason went unrecognised.
  */
 describe("IngestJobView: an unrecognised skip reason is marked with the reason itself", () => {
   function dimWith(reason: string): DimensionLintState {
@@ -3631,18 +3662,23 @@ describe("IngestJobView: an unrecognised skip reason is marked with the reason i
     return screen.getByTestId("lint-dimension-box-kg");
   }
 
-  const knownSentence = (key: "lintReasonDisabled" | "lintReasonDeclined" | "lintReasonNotAttempted") =>
-    ingestText("lintDimensionDidNotRun")(ingestText(key));
+  const knownSentence = (
+    key:
+      | "lintReasonDisabled"
+      | "lintReasonDeclined"
+      | "lintReasonNotAttempted"
+      | "lintReasonNotInRoute",
+  ) => ingestText("lintDimensionDidNotRun")(ingestText(key));
 
-  it("marks `not-in-route` with the raw reason, and keeps the honest sentence unchanged", () => {
-    const box = renderKg("not-in-route");
+  it("marks a value outside the union with the raw reason, and keeps the honest sentence", () => {
+    const box = renderKg("future-reason");
 
     // The marker IS the reason, so a reader learns which value this build cannot name.
-    expect(box.getAttribute("data-lint-reason-unknown")).toBe("not-in-route");
+    expect(box.getAttribute("data-lint-reason-unknown")).toBe("future-reason");
     // And the prose is exactly the one measured before this change: unknown reason, spelled out.
     expect(screen.getByTestId("lint-dimension-sentence-kg").textContent).toBe(
       ingestText("lintDimensionDidNotRun")(
-        ingestText("lintDimensionUnknownReason")("not-in-route"),
+        ingestText("lintDimensionUnknownReason")("future-reason"),
       ),
     );
     // No `undefined` leaks into the sentence or onto the element.
@@ -3655,6 +3691,7 @@ describe("IngestJobView: an unrecognised skip reason is marked with the reason i
       ["disabled", "lintReasonDisabled"],
       ["declined", "lintReasonDeclined"],
       ["not-attempted", "lintReasonNotAttempted"],
+      ["not-in-route", "lintReasonNotInRoute"],
     ] as const;
 
     for (const [reason, key] of cases) {

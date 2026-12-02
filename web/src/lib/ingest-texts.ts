@@ -524,7 +524,15 @@ export const INGEST_TEXTS = {
     /** A dimension with no entry while others have one: declared, never painted as a state. */
     lintDimensionNoEntry:
       "No hay entrada para esta dimensión, aunque el payload informa otras.",
-    /** The three reasons a dimension's LINT did not run, each in the operator's own terms. */
+    /**
+     * The four reasons a dimension's LINT did not run, each in the operator's own terms.
+     *
+     * `not-in-route` comes FIRST and is not like the other three: it says the dimension is not on
+     * this job's route, which is a fact about how the job is wired, not a decision anybody took. The
+     * other three are answers — the deployment's, the caller's, the pipeline's own admission — so the
+     * fourth must not borrow their wording, or a reader would go looking for someone to unblock.
+     */
+    lintReasonNotInRoute: "esta dimensión no forma parte de la ruta de esta corrida",
     lintReasonDisabled: "está deshabilitada en este despliegue",
     lintReasonDeclined: "el servicio eligió no ejecutarla",
     lintReasonNotAttempted: "nunca se intentó",
