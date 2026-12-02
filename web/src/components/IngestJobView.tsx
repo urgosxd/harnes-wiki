@@ -1756,28 +1756,75 @@ function DimensionContradictions({
             </p>
           )}
           <ul className="dimension__contradictions-rows">
-            {reading.questions.map((question) => (
-              <SpacedParts
-                as="li"
-                // The producer's id is the question's identity: two questions can quote the same
-                // two assertions and still be two findings waiting for two answers.
-                key={question.findingId}
-                className="dimension__contradictions-row"
-                data-testid={`${blockId}-question`}
-                data-question-id={question.findingId}
-                data-rule={question.rule}
-                // The tier the payload gave THIS question, on the same hook as the reported rows:
-                // `HIGH` while every question was HIGH, `MEDIUM` the day one travels here.
-                data-threat={question.threat}
-              >
-                <span className="dimension__contradictions-message">{question.message}</span>
-                {/* Verbatim: the id the producer published, prefix and all, never recomposed. */}
-                <span className="dimension__contradictions-id">{question.findingId}</span>
-                {question.token !== undefined && (
-                  <span className="dimension__contradictions-token">{question.token}</span>
-                )}
-              </SpacedParts>
-            ))}
+            {reading.questions.map((question, index) => {
+              /*
+                THE ROW'S OWN ACCESSIBLE NAME, AND WHY A SELF-REFERENCE IS THE HONEST WAY TO GET IT.
+
+                A `listitem` is NOT a name-from-content role: its accessible name is computed from
+                `aria-label`/`aria-labelledby` ONLY, and the words inside it - message, id, token -
+                never reach the name. Without this reference the visible tier would be text only a
+                sighted reader of the rendered DOM could see, which is the defect this row exists to
+                close: a reader of the page by voice would still hear a question with no tier.
+
+                Pointing `aria-labelledby` at the row ITSELF makes the row's own RENDERED text its
+                name. That is the property worth pinning, and it is not decoration: the name is
+                computed from what the row SHOWS, so an `aria-hidden` tier token drops out of it, and
+                a tier carried by colour alone leaves nothing to compute from. An authored
+                `aria-label="... HIGH"` would read the same today and keep the tier in the name after
+                the token was hidden, which is exactly the failure mode being guarded against.
+
+                The id is positional, not the producer's: `findingId` is the row's identity on the
+                wire and this is a DOM addressing detail nobody should read as a claim about it.
+              */
+              const rowId = `${blockId}-question-${index}`;
+              /*
+                THE `li` IS WRITTEN OUT, AND THAT IS THE POINT: ONLY A PLAIN ELEMENT CAN CARRY THE
+                `id` + `aria-labelledby` PAIR ABOVE. `SpacedParts` forwards `data-*` and nothing
+                else on purpose (it is a mechanism for label/value rows, not a general element), so
+                the row builds its own `<li>` and the parts are still separated by `SpacedParts`,
+                which is where the separator rule lives. Nothing about the row moved: same class,
+                same attributes, same order - plus the two attributes that give it a name.
+              */
+              return (
+                <li
+                  // The producer's id is the question's identity: two questions can quote the same
+                  // two assertions and still be two findings waiting for two answers.
+                  key={question.findingId}
+                  id={rowId}
+                  aria-labelledby={rowId}
+                  className="dimension__contradictions-row"
+                  data-testid={`${blockId}-question`}
+                  data-question-id={question.findingId}
+                  data-rule={question.rule}
+                  // The tier the payload gave THIS question, on the same hook as the reported rows:
+                  // `HIGH` while every question was HIGH, `MEDIUM` the day one travels here.
+                  data-threat={question.threat}
+                >
+                  <SpacedParts className="dimension__contradictions-parts">
+                    {/*
+                      THE TIER, SHOWN AS THE WIRE'S OWN TOKEN - and NOT translated, because `HIGH`
+                      is only name that value has: the union, the payload and every other surface say
+                      `HIGH`, so a Spanish word here would be an identifier lost. It is rendered
+                      from `question.threat` DIRECTLY rather than through a table of labels: the
+                      value and the words are then the same thing, so there is nothing to drift from
+                      the union the reader types, and a fourth tier reaches this token with no edit.
+
+                      NOT `aria-hidden`, and not a colour: the token IS the tier's visible channel,
+                      and the row's accessible name is computed from this text (see above). `data-threat`
+                      stays the STYLING hook - the palette below keys on it - so neither channel is
+                      asked to carry the other's meaning.
+                    */}
+                    <span className="dimension__contradictions-tier">{question.threat}</span>
+                    <span className="dimension__contradictions-message">{question.message}</span>
+                    {/* Verbatim: the id the producer published, prefix and all, never recomposed. */}
+                    <span className="dimension__contradictions-id">{question.findingId}</span>
+                    {question.token !== undefined && (
+                      <span className="dimension__contradictions-token">{question.token}</span>
+                    )}
+                  </SpacedParts>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

@@ -2296,4 +2296,54 @@ porque un futuro "tidy-up" borraría la propiedad en silencio y el diff parecer�
    medido contra un árbol que nadie liberó. Las filas son la medición; el worktree, mientras se escribe,
    no es una versión que nadie haya publicado.
 
-GATES (índice propio, `tsc` PRIMERO, node_modules enlazado desde `git checkout-index -a --prefix=`):
+GATES (índice propio, `tsc` PRIMERO, node_modules enlazado desde `git checkout-index -a --prefix=`): ver L43.
+
+L43 — EL TIER DE UNA PREGUNTA AHORA SE VE Y SE OYE, NO SÓLO SE PINTA (`e1d9182`, corrección de
+Judgment Day sobre L39). L39 puso el tier de una pregunta en `data-threat`, y eso era un gancho de
+estilo: invisible para un lector de pantalla, invisible para jsdom, invisible en una copia impresa.
+La aceptación decía que la fila TIENE QUE MOSTRAR su tier, así que se arreglaron las dos mitades juntas.
+
+1. TOKEN VISIBLE, LITERAL DEL WIRE. Cada fila de pregunta dibuja un `<span
+   class="dimension__contradictions-tier">` y su contenido es `question.threat` TAL CUAL — `HIGH`,
+   `MEDIUM`, `LOW`, sin traducir. No hay tabla de etiquetas de por medio: el valor y las palabras son
+   la MISMA cosa, así que no hay nada que pueda derivar de la unión del lector, y un cuarto tier
+   llega al token sin tocar este archivo. El tono lo pone `styles.css` con la MISMA paleta de
+   `.lint-tier[data-threat]` (variables `--threat-high/medium/low`), y el tono es decoración: la
+   palabra está escrita a contraste pleno, así que quien no distingue los colores no pierde nada.
+
+2. NOMBRE ACCESIBLE CON EL TIER, CALCULADO DE LO QUE SE DIBUJA. Un `listitem` NO es un rol
+   name-from-content: su nombre accesible sale sólo de `aria-label`/`aria-labelledby`. Por eso la
+   fila pasó a ser un `<li>` escrito a mano con `id` + `aria-labelledby` al PROPIO id (las partes
+   siguen separadas por `SpacedParts`, que es donde vive la regla del separador), y el nombre de la
+   fila es el texto que la fila RENDERIZA. Eso es lo que se fija: un `aria-label="... HIGH"` escrito
+   a mano se leería igual hoy y seguiría nombrando el tier después de esconder el token, que es
+   exactamente el modo de falla que se quiere impedir. El id es posicional (`…-question-<i>`),
+   detalle de direccionamiento DOM: el `findingId` sigue siendo la identidad del wire.
+
+3. `data-threat` NO SE TOCÓ: mismos valores, mismo atributo, misma clase de fila. Sigue siendo el
+   gancho de estilo y las aserciones existentes lo siguen leyendo sin cambios. Las filas de
+   `reported` y su truncación no se tocaron.
+
+4. PRUEBAS (tres nuevas, 807 → 810). (a) una pregunta HIGH muestra `HIGH` como texto visible, con
+   límites de palabra (`/(^|\s)HIGH(\s|$)/`, no un `toContain` que aceptaría `HIGHEST`); (b) una
+   pregunta MEDIUM muestra `MEDIUM` y NO muestra `HIGH`; (c) el PIN DE NOMBRE ACCESIBLE:
+   `getByRole("listitem", { name: /HIGH[\s\S]*kgf:41/ })` y su gemelo para MEDIUM. Se consulta POR ROL
+   Y POR NOMBRE, no por testid, porque un testid sólo prueba que existe un nodo: como `listitem` no
+   toma el nombre del contenido, encontrar la fila así sólo es posible si el tier entró al NOMBRE
+   ACCESIBLE. El nombre se calcula de lo renderizado, así que las dos formas de volver a dejar el tier
+   como decoración caen AHÍ y en ningún otro lado.
+
+   MUTACIONES, cada una restaurada y verde después:
+   (i) se borra la línea `                    <span className="dimension__contradictions-tier">{question.threat}</span>`
+       → caen (a) y (b) con `AssertionError: expected '"run npm ci" contradicts "run npm ins…' to
+       match /(^|\s)HIGH(\s|$)/` (y el mismo para MEDIUM), 2 failed.
+   (ii) el token pasa a `aria-hidden="true"` → (a) y (b) SIGUEN VERDES (el texto está en el DOM, que
+       es todo lo que miraban) y cae sólo (c) con `Unable to find an accessible element with the role
+       "listitem" and name /HIGH[\s\S]*kgf:41/`, 1 failed. Esa es la prueba de que el pin guarda la
+       PROPIEDAD accesible y no la existencia del elemento: un restyle que devuelva el tier al color
+       solo ya no puede pasar en silencio.
+
+GATES (índice propio, `tsc` PRIMERO, node_modules enlazado desde `git checkout-index -a --prefix=`): `npx tsc --noEmit` sin salida (exit 0); `npx vitest run` → 27 archivos, 810 tests, 810 passed
+(807 + los tres nuevos); `npx vite build` → `✓ built in 2.36s`, exit 0. Las tres corridas sobre
+el índice FINAL (`git checkout-index -a` a un temporal con `web/node_modules` enlazado), nunca
+sobre el worktree que se estaba editando.

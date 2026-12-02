@@ -1424,9 +1424,63 @@ body {
   font-size: 12px;
 }
 
+/*
+ * THE QUESTION ROW'S PARTS, STILL ONE WRAPPING LINE WITH ONE GAP.
+ *
+ * A question row is a plain `<li>` with a `SpacedParts` inside it, because only a plain element can
+ * carry the `id` + `aria-labelledby` pair that gives the row its accessible name (see the component).
+ * That extra element is the row's only child, so the row's own `gap` has nothing left to space: the
+ * parts get the same flex line and the same 6px here, which is why the question rows look exactly as
+ * they did - and the reported rows, which are still a single `SpacedParts`, keep the rule above.
+ */
+.dimension__contradictions-parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
 .dimension__contradictions-message {
   color: var(--text-dim);
   overflow-wrap: anywhere;
+}
+
+/*
+ * THE TIER AS A VISIBLE TOKEN, NOT ONLY AS A STYLING HOOK.
+ *
+ * `data-threat` still keys the palette and stays exactly what it was, but a hook is not a channel a
+ * reader of the page can use: nothing on screen, in a screen reader or in a printed copy said which
+ * tier a question carried. So the row PRINTS the tier, in the wire's own spelling - `HIGH`, `MEDIUM`,
+ * `LOW`, which are the only names those values have - and this rule only makes that word look like
+ * a token instead of an orphan word in the middle of the row.
+ *
+ * THE TONE IS THE SAME PALETTE the tier rows above already wear, keyed on the SAME `data-threat`
+ * attribute of the row it sits on: one hue per tier, no second colour scheme for the second list.
+ * And the tone is decoration only - the word itself is spelled out at full contrast, so a reader who
+ * cannot tell `#ff8a80` from `#e0b341` loses nothing.
+ */
+.dimension__contradictions-tier {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  color: var(--text-dim);
+}
+
+.dimension__contradictions-row[data-threat="HIGH"] .dimension__contradictions-tier {
+  color: var(--threat-high);
+}
+
+.dimension__contradictions-row[data-threat="MEDIUM"] .dimension__contradictions-tier {
+  color: var(--threat-medium);
+}
+
+.dimension__contradictions-row[data-threat="LOW"] .dimension__contradictions-tier {
+  color: var(--threat-low);
 }
 
 .dimension__contradictions-truncation {

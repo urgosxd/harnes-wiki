@@ -3383,6 +3383,55 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
     expect(question.textContent).toContain("kgf:install-ci");
   });
 
+  /*
+    THE TIER IS SHOWN, NOT MERELY STYLED, AND SHOWN IN THE WIRE'S OWN SPELLING.
+
+    `data-threat` was the tier's ONLY channel until now: a hook a stylesheet keys on, and nothing a
+    screen reader, jsdom or a printed page can see. So the row carries the tier as TEXT, and the
+    text is the literal `HIGH`/`MEDIUM`/`LOW` the payload published - the same token the union
+    names, never a translation of it, so a reader can match it against the wire and the server's log.
+  */
+  it("shows a HIGH question's tier as VISIBLE text, in the union's own spelling", () => {
+    renderKg(parse(ONE_OF_EACH));
+
+    const question = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    // The bare token, not `HIGH ` glued to the next word and not a word that merely contains it.
+    expect(question.textContent ?? "").toMatch(/(^|\s)HIGH(\s|$)/);
+  });
+
+  it("shows a MEDIUM question's tier as VISIBLE text, because a MEDIUM reaches this list too", () => {
+    renderKg(parse(MEDIUM_IN_BOTH_LISTS));
+
+    const question = screen.getByTestId("lint-dimension-contradictions-kg-question");
+    expect(question.textContent ?? "").toMatch(/(^|\s)MEDIUM(\s|$)/);
+    expect(question.textContent ?? "").not.toMatch(/(^|\s)HIGH(\s|$)/);
+  });
+
+  /*
+    THE ACCESSIBLE-NAME PIN, AND WHY IT IS A ROLE QUERY AND NOT A TESTID.
+
+    A testid proves a NODE exists; it says nothing about whether the tier reaches a reader of the
+    page by voice, which is the property this change is about. `listitem` does not take its name
+    from content, so an element found BY ROLE **and** BY NAME can only be found if the tier made it
+    into the row's ACCESSIBLE NAME - and that name is computed from what the row RENDERS (see the
+    `aria-labelledby` note in the component), never authored beside it. Both ways of demoting the
+    tier back to decoration fail HERE and nowhere else: `aria-hidden` on the token removes it from
+    the computed name, and a colour-only token leaves nothing to compute from at all. The message
+    and the id are named too, so the match can only be the QUESTION row and never a reported one.
+  */
+  it("names a question row by voice with its tier: the name is computed from what is RENDERED", () => {
+    renderKg(parse(ONE_OF_EACH));
+
+    const high = screen.getByRole("listitem", { name: /HIGH[\s\S]*kgf:41/ });
+    expect(high.getAttribute("data-question-id")).toBe("kgf:41");
+
+    cleanup();
+    renderKg(parse(MEDIUM_IN_BOTH_LISTS));
+
+    const medium = screen.getByRole("listitem", { name: /MEDIUM[\s\S]*kgf:install-ci/ });
+    expect(medium.getAttribute("data-question-id")).toBe("kgf:install-ci");
+  });
+
   it("leaves the reported row exactly as it was: its tier was never the question's problem", () => {
     renderKg(parse(ONE_OF_EACH));
 
