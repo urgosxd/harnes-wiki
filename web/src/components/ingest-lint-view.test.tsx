@@ -64,11 +64,15 @@ function lint(overrides: Partial<JobLintState> = {}): JobLintState {
     /*
       THE OTHER DECLARED DATUM, for the same reason as `untieredCount` above: absent is UNKNOWN, so
       an absent `unstampedCount` answers `incomplete` even when the dimensions add up to the total.
-      Every fixture below that is about the boxes, the strip or the tier arithmetic attributes ALL of
-      the job's findings to a dimension (`sum(byDimension[*].findingCount) === findingCount`), so
-      there are no unattributed findings for it to publish and the zero is TRUE of the construction
-      rather than a value chosen to make an assertion pass. The cases about the unknown state build
-      their payload as a literal and omit the field on purpose - that absence is their subject.
+      Where a fixture below models the arithmetic, the zero is TRUE of the construction rather than a
+      value chosen to make an assertion pass: that fixture attributes ALL of the job's findings to a
+      dimension (`sum(byDimension[*].findingCount) === findingCount`), so there are no unattributed
+      findings for it to publish. This zero is not a claim about every fixture below: the ones that
+      set `findingCount` without any `byDimension` build no per-dimension half at all, and
+      `lintReconciliation` answers `ok` before the total leg ever runs, so this inherited value is
+      never read - INERT there rather than justified, and never the reason a fixture was red. The
+      cases about the unknown state build their payload as a literal and omit the field on purpose -
+      that absence is their subject.
     */
     unstampedCount: 0,
     blocked: false,

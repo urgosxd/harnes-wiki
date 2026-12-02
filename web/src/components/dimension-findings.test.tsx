@@ -1246,12 +1246,16 @@ function job(overrides: Partial<IngestJob> = {}): IngestJob {
  * the datum that decides it: without it they would be asserting "boxes are drawn" over a payload that
  * cannot be checked. The job's own shape is typed, so this needs no cast.
  *
- * `unstampedCount: 0` IS DECLARED FOR THE SAME REASON, and it is TRUE of every fixture here rather
- * than a zero that makes an assertion pass: each one builds its per-dimension half so that the
- * dimensions account for the job's total (`sum(byDimension[*].findingCount) === findingCount` - the
- * wiki's count plus the KG's), which leaves no finding unattributed. A fixture that modelled
- * unattributed findings would have to publish a POSITIVE count instead; writing `0` there would
- * fabricate a measurement, which is the defect this datum exists to expose one level down.
+ * `unstampedCount: 0` IS DECLARED FOR THE SAME REASON. Where a fixture here models the arithmetic the
+ * zero is TRUE rather than one that makes an assertion pass: such a fixture builds its per-dimension
+ * half so that the dimensions account for the job's total (`sum(byDimension[*].findingCount) ===
+ * findingCount` - the wiki's count plus the KG's), which leaves no finding unattributed. This is
+ * deliberately narrower than "every fixture": one that sets `findingCount` with no `byDimension` at
+ * all never reaches the total leg - `lintReconciliation` answers `ok` before it - so there the
+ * inherited zero is INERT rather than justified, and never the reason that fixture was red. A fixture
+ * that modelled unattributed findings would have to publish a POSITIVE count instead; writing `0`
+ * there would fabricate a measurement, which is the defect this datum exists to expose one level
+ * down.
  */
 function lint(overrides: Partial<JobLintState> = {}): JobLintState {
   return {
