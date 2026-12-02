@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { DIMENSION_FINDINGS_TESTID } from "./dimension-findings.tsx";
 import {
@@ -4150,6 +4150,122 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     expect(screen.getByTestId("lint-dimension-contradictions-kg-strip").textContent).toBe(
       ingestText("lintContradictionsClear"),
     );
+  });
+
+  /*
+    A REAL NODE IS NOT A VISIBLE NODE.
+
+    The findings page's wrapper is in the DOM on mount; the page inside it is behind its own control,
+    which starts closed. So a `findings` index row used to point at a node that existed and showed
+    nothing: the click appeared to do nothing, because the thing it pointed at was not on screen. The
+    two halves of the fix are asserted separately below - the anchor OPENS the section before it
+    lands, and the row SAYS it belongs to a closed section until it is open - and the marker's second
+    assertion is what keeps it from turning into a permanent label.
+  */
+  it("opens the collapsed section its row points into, then lands on the detail", () => {
+    renderKg({ questions: [question()], pageFindings: [listedFinding()], kgCount: 1 });
+
+    const toggle = screen.getByTestId("lint-dimension-findings-kg-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    // Closed is ABSENT, not hidden: the rows the row points at are not in the DOM yet.
+    expect(screen.queryAllByTestId("lint-dimension-findings-row")).toHaveLength(0);
+
+    const row = indexRows().find((indexed) => indexed.getAttribute("data-source") === "findings");
+    expect(row).toBeDefined();
+    const link = within(row as HTMLElement).getByTestId("lint-kg-index-kg-link");
+    fireEvent.click(link);
+
+    // THE SECTION'S OWN CONTROL reports it: the anchor went through the only owner of that state.
+    expect(screen.getByTestId("lint-dimension-findings-kg-toggle").getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    // The detail node exists AND carries the key this row matches, so the anchor is not a dead click.
+    const detail = document.getElementById((link.getAttribute("href") ?? "").slice(1));
+    expect(detail).not.toBeNull();
+    expect(detail?.getAttribute("data-detail-key")).toBe(
+      (row as HTMLElement).getAttribute("data-detail-key"),
+    );
+    // And what the door was hiding is now drawn: the section opened before the landing.
+    expect(screen.getAllByTestId("lint-dimension-findings-row")).toHaveLength(1);
+  });
+
+  it("marks a row whose detail is collapsed, and stops marking it once the section is open", async () => {
+    renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
+
+    const row = indexRows()[0] as HTMLElement;
+    expect(row.getAttribute("data-source")).toBe("findings");
+    expect(within(row).getByTestId("lint-kg-index-kg-collapsed").textContent).toBe(
+      ingestText("lintKgIndexCollapsedMarker"),
+    );
+
+    // OPENED BY THE ROW'S OWN ANCHOR: the marker is a STATE of the section, so it goes with it.
+    fireEvent.click(within(row).getByTestId("lint-kg-index-kg-link"));
+    await waitFor(() => {
+      expect(within(row).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
+    });
+
+    cleanup();
+
+    // OPENED BY THE SECTION'S OWN CONTROL: the same disappearance, because there is ONE source of
+    // truth for "is it open" and this marker is read off it.
+    renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
+    const again = indexRows()[0] as HTMLElement;
+    expect(within(again).getByTestId("lint-kg-index-kg-collapsed")).toBeDefined();
+    fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
+    await waitFor(() => {
+      expect(within(again).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
+    });
+  });
+
+  it("leaves a row alone when its detail is already visible: no marker, and the click still lands", () => {
+    renderKg({ questions: [question()] });
+
+    const row = indexRows()[0] as HTMLElement;
+    expect(row.getAttribute("data-source")).toBe("questions");
+    // Its detail is text on the page from mount, so there is nothing to warn about and nothing to open.
+    expect(within(row).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
+
+    const link = within(row).getByTestId("lint-kg-index-kg-link");
+    fireEvent.click(link);
+    const detail = document.getElementById((link.getAttribute("href") ?? "").slice(1));
+    expect(detail).not.toBeNull();
+    expect(detail?.getAttribute("data-detail-key")).toBe(row.getAttribute("data-detail-key"));
+  });
+
+  /*
+    SCANNABLE, NOT TRUNCATED.
+
+    `questions[]` is uncapped on purpose: 250 HIGH rows is the honest picture of a job with 250 blocking
+    questions, and hiding rows to look tidy would hide the one thing that must never be hidden. So the
+    list is made scannable - a sticky header that states the count, one ordered list, the tier on every
+    row - and the 250-row case is asserted as 250 rows RENDERED, which is the pin a cap of any size dies
+    on.
+  */
+  it("states the count at the top, in a sticky header, and caps nothing: 250 rows draw 250 rows", () => {
+    const many = Array.from({ length: 250 }, (_unused, position) =>
+      listedFinding({ message: `"run a${position}" contradicts "run b${position}"` }),
+    );
+    renderKg({ pageFindings: many, kgCount: 250 });
+
+    const header = index().querySelector(".kg-index__header");
+    expect(header).not.toBeNull();
+    // The header is the FIRST thing in the index, and the heading and the count are both inside it.
+    expect(index().firstElementChild).toBe(header);
+    expect(header?.querySelector(".kg-index__title")).not.toBeNull();
+
+    const rows = indexRows();
+    const count = within(index()).getByTestId("lint-kg-index-kg-count");
+    expect(header?.contains(count)).toBe(true);
+    // NO CAP: the count is the number of rows RENDERED, and it is stated in words and as a hook.
+    expect(rows).toHaveLength(250);
+    expect(count.getAttribute("data-row-count")).toBe(String(rows.length));
+    expect(count.textContent).toContain(String(rows.length));
+    // Nothing is declared as withheld, because nothing is: no truncation sentence anywhere here.
+    expect(index().textContent ?? "").not.toMatch(/mostrando|omitid|truncad/i);
+    // And it STICKS: the declaration is inline precisely so this pin can exist - jsdom applies no
+    // external stylesheet, so a rule in `styles.css` would be a claim no test could contradict.
+    expect((header as HTMLElement).style.position).toBe("sticky");
+    expect((header as HTMLElement).style.top).toBe("0px");
   });
 });
 

@@ -1511,6 +1511,61 @@ body {
   font-weight: 600;
 }
 
+/*
+ * THE HEADER STICKS, BECAUSE THE LIST IS ALLOWED TO BE LONG.
+ *
+ * A job can publish 250 blocking questions and every one of them is drawn: the answer to length is
+ * not a cap, it is a header that stays where the reader can see it while the rows scroll under it.
+ * The PASTE is opaque on purpose - a sticky element with a transparent background lets the rows show
+ * through it and the count becomes unreadable exactly when it is needed. `var(--bg)` is the box's own
+ * background, so the header reads as part of the box.
+ *
+ * `position`, `top` and `z-index` are declared INLINE at the call site and not here: stickiness is
+ * the one property of this block the suite pins, jsdom applies no external stylesheet, and a rule the
+ * tests cannot read is a rule whose removal nothing would catch.
+ */
+.kg-index__header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 0;
+  background: var(--bg, #0f1115);
+}
+
+/* The count is a measurement, so it is quiet, tabular, and above the rows it counts. */
+.kg-index__count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.kg-index__count-source {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+}
+
+/*
+ * THE MARKER ON A ROW THAT POINTS INTO A COLLAPSED SECTION.
+ *
+ * A chip and not an alarm: the row is not broken, it is pointing at a door nobody has opened. Dashed
+ * like the source chip - both are facts ABOUT the row rather than the finding's own tier - and it is
+ * rendered only while that section is closed, so it cannot become a permanent label.
+ */
+.kg-index__collapsed {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  padding: 0 4px;
+  border: 1px dashed currentColor;
+  border-radius: 3px;
+  color: var(--text-dim);
+}
+
 /* The legend is prose, and it is the ONLY place the two tiers are explained. */
 .kg-index__legend {
   font-variant-numeric: tabular-nums;

@@ -2605,3 +2605,61 @@ ahora `<li>` propio con `SpacedParts` adentro, por el `id` que el ancla necesita
 
 GATES (sobre el índice del commit): `npx tsc --noEmit` → exit 0; `npx vitest run` → `Test Files 27
 passed (27)`, `Tests 824 passed (824)`; `npm run build` → built. Sin push, sin amend, sin stash.
+
+L48 — UN NODO REAL NO ES UN NODO VISIBLE: EL ANCLA ABRE SU SECCIÓN ANTES DE ATERRIZAR, Y LA FILA LO
+DICE MIENTRAS ESTÁ CERRADA (base `facf5e1`; `web/src/components/IngestJobView.tsx`,
+`web/src/lib/ingest-texts.ts`, `web/src/styles.css`, este documento y la suite).
+
+EL DEFECTO, EN UNA FRASE: real no es visible. La página de findings vive detrás de su control, que
+arranca cerrado, y las filas `findings` del índice apuntan al `id` de su ENVOLTORIO. Ese envoltorio está
+en el DOM desde el montaje; las filas de adentro, no. Así que el ancla aterrizaba en un nodo real y
+vacío: el clic parecía no hacer nada, porque lo que señalaba no estaba en pantalla. El siguiente bug que
+iba a reportar el humano era exactamente ése.
+
+LAS DOS MITADES, Y CADA UNA RESPONDE A UN MOMENTO DISTINTO. (1) AL HACER CLIC, el ancla EXPANDE su
+sección antes de aterrizar: `revealThroughControl` busca dentro de la sección el control que dice
+`aria-expanded="false"` y lo activa con `.click()`. El control es el ÚNICO dueño de «está abierto», así
+que activarlo es la única manera de cambiarlo sin abrir una segunda fuente de verdad al lado; un booleano
+propio que la sección no lee sería una segunda verdad con un scroll encima. Una fila cuyo detalle ya está
+visible no tiene rama propia: el selector no encuentra control cerrado y no hace nada. (2) ANTES DEL
+CLIC, la fila DICE que su detalle está en una sección colapsada, con el texto «detalle en una sección
+colapsada, el clic la abre», y lo deja de decir en el instante en que la sección se abre: es un ESTADO de
+la sección, no una etiqueta de la fila, y una insignia permanente desinformaría tanto como su ausencia.
+El marcador se lee del `aria-expanded` del propio control (`useSectionOpen`, con un `MutationObserver`
+sobre ese atributo y sin observar `childList`): abrir desde el ancla y abrir desde el botón son el MISMO
+evento, y por eso ninguna de las dos rutas puede dejar el marcador mintiendo.
+
+ESCANEABILIDAD, NO TRUNCAMIENTO. `questions[]` está sin tope a propósito: 250 filas HIGH son la
+fotografía honesta de un job con 250 preguntas bloqueantes, y esconder filas para que se vea prolijo
+escondería lo único que nunca se puede esconder. Así que acá no se recorta NADA — ni `slice`, ni tope, ni
+frase de truncamiento, porque no hay truncamiento. La respuesta al largo es: (a) un ENCABEZADO PEGAJOSO
+(`position: sticky`, declarado inline para que la suite pueda contradecirlo: jsdom no aplica la hoja
+externa y una regla que ningún test puede leer es una regla cuya desaparición nadie notaría) con el
+título y el CONTEO ARRIBA —«N filas en el índice, una por hallazgo» más el desglose por superficie
+(`questions: N`, `reported: N`, `findings: N`), sólo las superficies que publicaron algo— repetido como
+`data-row-count`; (b) UNA sola lista ordenada por `THREAT_ORDER`, con el chip de tier en cada fila y SIN
+secciones `HIGH`/`MEDIUM`, que serían un segundo dueño de un hecho de fila. La regla que queda escrita
+para el futuro: si algún día se agrega un tope, llega con NÚMERO + CUÁNTOS SE RETUVIERON + FRASE, las
+tres juntas, nunca el número solo.
+
+LOS PINS Y SUS ROJOS. Cuatro tests nuevos: (1) clic en una fila `findings` → el control de la sección
+declara `aria-expanded="true"` Y el nodo de destino existe y lleva el `data-detail-key` que la fila
+declara, y las filas que la puerta ocultaba ya están dibujadas; (2) el marcador está mientras está
+cerrada y DESAPARECE al abrir, tanto por el ancla como por el control; (3) una fila con el detalle ya
+visible no lleva marcador y el clic igual aterriza; (4) encabezado pegajoso + conteo arriba, con 250
+filas que se dibujan 250 (y `data-row-count === 250`), sin frase de truncamiento. Los pins previos del
+`ul` único y el encabezado único siguen verdes. ROJOS POR MUTACIÓN, en una copia de descarte: (i) quitado
+el `click()` sobre el control, rojos el test (1) y la ruta-ancla del (2); (ii) sacado el `!sectionOpen`
+del marcador, rojo el test (2); (iii) `rows.slice(0, 200)`, rojo el test (4). Y en el árbol BASE
+(`facf5e1`) con la suite nueva: 3 de los 4 tests nuevos en rojo (el (3) pasa, porque fija el
+comportamiento que ya era correcto), 161 previos verdes.
+
+EL CONTRATO DEL DETALLE, DICHO. La fila `findings` matchea la SECCIÓN y no una fila de la página, porque
+la página todavía no publica `findingId`: `data-detail-key="findings"` está en el envoltorio y en cada
+una de esas filas, y por eso la fila lleva además una `renderKey` propia (`findings:<n>`) — una mitad de
+match que se repite no puede hacer de key de React.
+
+GATES (sobre el índice del commit, `git checkout-index -a` a un directorio temporal con
+`node_modules` symlinkado): `npx tsc --noEmit` → exit 0; `npx vitest run` → `Test Files 27 passed
+(27)`, `Tests 828 passed (828)`; `npm run build` → built (302 modules, `dist/assets`)
+escrito. Sin push, sin amend, sin stash.

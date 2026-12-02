@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {
   COMPILE_STAGES,
   INGEST_STAGES,
@@ -1483,7 +1483,9 @@ function DimensionLintCard({
         published it, its tier and its handle), the CONTRADICTIONS BLOCK directly below it as those
         rows' expansion - the message, the tier's hook and the token, drawn once - and the findings
         page last, as a population of its own with its own door. The index's `findings` rows point at
-        that section, so the wrapper carries the id they land on whether or not the page is open.
+        that section, so the wrapper carries the id they land on AND the `data-detail-key` they match,
+        whether or not the page inside it is open (see `KgFindingsIndex`: a real node is not a visible
+        one, so the row says the section is closed and the anchor opens it before landing).
 
         FOR THE WIKI nothing changes: it carries no contradictions (the producer judges them in the
         KG), so there is no index to draw and the page keeps the one list it always had.
@@ -1499,7 +1501,17 @@ function DimensionLintCard({
             page={findingsPage}
           />
           <DimensionContradictions dimension={name} reading={entry.contradictions} />
-          <div id={findingsPageSectionId(name)} className="dimension__page-findings">
+          {/*
+            THE SECTION'S NODE, and it carries the detail key its index rows match. The wrapper is
+            here whether or not the page inside it is open - which is exactly why those rows also say
+            the section is collapsed and their anchors open it before landing: a real node is not a
+            visible one.
+          */}
+          <div
+            id={findingsPageSectionId(name)}
+            className="dimension__page-findings"
+            data-detail-key={FINDINGS_SECTION_DETAIL_KEY}
+          >
             <DimensionFindings
               dimension={name}
               findingCount={pageFindingCount}
@@ -1589,6 +1601,32 @@ function DimensionLintCard({
  * one line below them says a finding informed by two surfaces is ONE finding. NOTHING is ever
  * collapsed by its text: dropping a row because its message matches another would delete the fact
  * that a second surface informed it, which is the one thing these rows exist to show.
+ *
+ * ## A real node is not a VISIBLE node, and this index has both kinds of target
+ *
+ * The `findings` rows point at the findings page's wrapper, and that wrapper is in the DOM while the
+ * page inside it is not: the page draws its rows behind its own control, which starts closed. So an
+ * anchor to it used to jump to a node with nothing in it and read as a dead row - the click appeared
+ * to do nothing because the thing it pointed at was not on screen.
+ *
+ * BOTH HALVES ARE NEEDED, and each answers a different moment:
+ *
+ *   - BEFORE the click, the row SAYS it belongs to a section that is closed (see the marker below),
+ *     so the reader is not asked to click a row to find out;
+ *   - ON the click, the anchor EXPANDS that section through the control's own state and then lands
+ *     (see `revealThroughControl`). This file owns no "is it open" boolean: the marker is read off
+ *     the control's own `aria-expanded` (see `useSectionOpen`), so the two halves cannot disagree
+ *     with the control, and the marker disappears the moment the section opens instead of becoming
+ *     a permanent label on a row that no longer needs one.
+ *
+ * ## Scannable, not truncated
+ *
+ * `questions[]` is uncapped ON PURPOSE: 250 HIGH rows is the honest picture of a job with 250
+ * blocking questions, and hiding rows to look tidy would hide the one thing that must never be
+ * hidden. So nothing here caps, slices or collapses a row - the answer to a long list is a STICKY
+ * header and a STATED count at the top of it, on ONE list ordered by `THREAT_ORDER`, with the tier
+ * on each row. There are no HIGH and MEDIUM sections (a second owner of a row-level fact) and no
+ * truncation sentence, because nothing is truncated.
  */
 function KgFindingsIndex({
   dimension,
@@ -1619,6 +1657,11 @@ function KgFindingsIndex({
   // ONE line for every way the same finding can reach this list twice: a collapsed `findingId`, or
   // two rows carrying the producer's own sentence. The notice never merges anything itself.
   const repeated = collapsed || kgIndexRepeatsMessage(rows);
+  // The section's own state, OBSERVED and never owned here (see `useSectionOpen`), and the per-source
+  // breakdown of the count the header states. Both are read before the early return below, because a
+  // hook may not be skipped by a branch.
+  const sectionOpen = useSectionOpen(pageSectionId);
+  const sourceCounts = kgIndexSourceCounts(rows);
 
   // Nothing to index: a box whose KG published nothing draws no section, not an empty one.
   if (rows.length === 0) return null;
@@ -1629,7 +1672,44 @@ function KgFindingsIndex({
       aria-label={ingestText("lintKgIndexTitle")}
       data-testid={`lint-kg-index-${dimension}`}
     >
-      <h4 className="kg-index__title">{ingestText("lintKgIndexTitle")}</h4>
+      {/*
+        THE HEADER STICKS, AND THE COUNT IS IN IT.
+
+        A job can publish 250 blocking questions and this list draws every one of them, so the answer
+        to length is not a cap - it is a header that stays at the top of the list while the rows
+        scroll under it, carrying the number the reader needs before scrolling at all. The count is
+        stated as a sentence and repeated as `data-row-count`, so "how many rows am I looking at" is
+        answerable twice: the visible line for a human, the attribute for a test.
+
+        The per-source breakdown is the same population counted by SURFACE, and only the surfaces
+        that published something are named. It is not a second total: nothing here sums, reconciles or
+        re-derives a count the box above already published.
+
+        STICKINESS IS INLINE, and deliberately: it is the one property of this block the suite pins,
+        jsdom applies no external stylesheet, and a rule the tests cannot read is a rule whose removal
+        nothing would catch. The paint - the opaque background, the gaps, the padding - stays in
+        `styles.css` with the rest of this section.
+      */}
+      <div className="kg-index__header" style={{ position: "sticky", top: 0, zIndex: 1 }}>
+        <h4 className="kg-index__title">{ingestText("lintKgIndexTitle")}</h4>
+        <SpacedParts
+          as="p"
+          className="kg-index__count"
+          data-testid={`lint-kg-index-${dimension}-count`}
+          data-row-count={rows.length}
+        >
+          <span>{ingestText("lintKgIndexCount")(rows.length)}</span>
+          {sourceCounts.map((entry) => (
+            <span
+              key={entry.source}
+              className="kg-index__count-source"
+              data-source-count={entry.source}
+            >
+              {ingestText("lintKgIndexCountBySource")(entry.source, entry.count)}
+            </span>
+          ))}
+        </SpacedParts>
+      </div>
 
       {/* The legend comes before the rows it qualifies, so the handle column is read as a rule. */}
       <p className="dimension__hint kg-index__legend" data-testid={`lint-kg-index-${dimension}-legend`}>
@@ -1643,7 +1723,9 @@ function KgFindingsIndex({
       >
         {rows.map((row) => (
           <li
-            key={row.detailKey}
+            // The RENDER key, not `detailKey`: every `findings` row points at the same section node,
+            // so the match half would collide as a key. See `KgIndexRow`.
+            key={row.renderKey}
             className="kg-index__row"
             data-testid={`lint-kg-index-${dimension}-row`}
             data-source={row.source}
@@ -1665,18 +1747,39 @@ function KgFindingsIndex({
               </span>
 
               {/*
-                THE IDENTITY IS THE CONTROL. An anchor and not a disclosure, because the detail it
-                points at is drawn whether or not anyone clicks: the target is a real node with a
-                real id (see `detailId`), so this link is navigation inside one document, never a
-                request and never a claim that something is hidden.
+                THE IDENTITY IS THE CONTROL. An anchor and not a disclosure: the target is a real
+                node with a real id (see `detailId`), so this link is navigation inside one
+                document, never a request. For a row whose detail lives behind a closed section the
+                click also OPENS that section first - through the control's own state, which is the
+                only owner of "is it open" - so the anchor lands on something a reader can see. For
+                every other row the handler returns on its first line and the browser's own in-page
+                navigation is the whole behaviour.
               */}
               <a
                 className="kg-index__link"
                 href={`#${row.detailId}`}
                 data-testid={`lint-kg-index-${dimension}-link`}
+                onClick={() => revealThroughControl(row, pageSectionId)}
               >
                 {row.identity}
               </a>
+
+              {/*
+                THE MARKER, AND WHY IT EXISTS BEFORE THE CLICK. A row that points into a closed
+                section looks identical to one that points at visible text, so a reader had no way to
+                know that clicking it would seem to do nothing. This says it while it is true and is
+                GONE the moment the section is open: it is a state of the section, not a label on the
+                row, and a permanent badge would misinform exactly as much as its absence did.
+              */}
+              {row.behindControl && !sectionOpen && (
+                <span
+                  className="kg-index__collapsed"
+                  data-testid={`lint-kg-index-${dimension}-collapsed`}
+                  data-collapsed-section="true"
+                >
+                  {ingestText("lintKgIndexCollapsedMarker")}
+                </span>
+              )}
 
               {/* THE TIER, per row and in the union's own spelling: `HIGH` is the only name it has. */}
               {row.threat !== undefined && (
@@ -1727,6 +1830,103 @@ function KgFindingsIndex({
   );
 }
 
+/**
+ * THE DETAIL KEY OF THE FINDINGS PAGE'S SECTION, and the one node every `findings` row points at.
+ *
+ * It is a SECTION key and not a per-row one because the page publishes no `findingId` yet: the wrapper
+ * is what a `findings` row can honestly claim to match, and giving each such row its own key would
+ * name a node that does not exist - which is the defect the anchor half of this file exists to close.
+ * The row keeps a separate RENDER key so that matching the same node twice cannot collide as a key.
+ */
+const FINDINGS_SECTION_DETAIL_KEY = "findings";
+
+/**
+ * The per-source breakdown of the index's count, in a FIXED order and with empty sources dropped.
+ *
+ * The order is the surfaces' own arrival order (`questions`, `reported`, `findings`), never a sort by
+ * count: the breakdown is a way to find a row, and a list that reorders itself with the data would
+ * make two jobs impossible to compare. A source that published nothing is NOT named with a zero - the
+ * index draws no row for it, and a `findings: 0` beside no rows would read as a surface that had
+ * something to say and lost it.
+ */
+function kgIndexSourceCounts(
+  rows: readonly KgIndexRow[],
+): readonly { readonly source: KgIndexSource; readonly count: number }[] {
+  const sources: readonly KgIndexSource[] = ["questions", "reported", "findings"];
+  return sources
+    .map((source) => ({ source, count: rows.filter((row) => row.source === source).length }))
+    .filter((entry) => entry.count > 0);
+}
+
+/**
+ * WHETHER THE SECTION A ROW POINTS INTO IS OPEN - READ FROM THE CONTROL THAT OWNS THAT STATE.
+ *
+ * The state is `DimensionFindings`'s `useState`, and it says so to the outside world in exactly one
+ * piece of the DOM: the `aria-expanded` on its toggle. So this hook observes THAT ATTRIBUTE and keeps
+ * no opinion of its own: it holds a copy that is written by the observer every time the control
+ * commits a new value, which is why the marker below cannot outlive the collapse it describes and why
+ * opening the section by its own control is the same event as opening it from a row's anchor.
+ *
+ * AN OBSERVER AND NOT A CLICK LISTENER. A click on the control is only one of the ways the attribute
+ * changes - a keyboard activation, a programmatic `.click()` from an anchor, and any future control
+ * all reach the same commit - and listening for clicks would have covered exactly one of them.
+ * Not observing `childList` is deliberate: the rows appearing inside the section are not a change of
+ * "is it open", and observing them would re-render this index on every unrelated commit below it.
+ */
+function useSectionOpen(sectionId: string): boolean {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const section = document.getElementById(sectionId);
+    // No section means nothing to observe: a section that draws no control (a refusal is a sentence,
+    // not a list) is not open, and no row can point into it either.
+    if (section === null) return undefined;
+
+    const read = (): void => {
+      const control = section.querySelector("[aria-expanded]");
+      setOpen(control?.getAttribute("aria-expanded") === "true");
+    };
+
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(section, {
+      attributes: true,
+      attributeFilter: ["aria-expanded"],
+      subtree: true,
+    });
+    return () => observer.disconnect();
+  }, [sectionId]);
+
+  return open;
+}
+
+/**
+ * WHERE AN ANCHOR INTO A CLOSED SECTION LANDS: the section opens FIRST, and the reader lands second.
+ *
+ * `.click()` ON THE EXISTING CONTROL IS THE WHOLE MECHANISM, and it is not a shortcut: the control is
+ * the only owner of "is it open", so activating it is the one way to change that state without
+ * opening a second source of truth beside it. A boolean of our own that the section never reads would
+ * be a second truth with a scroll on top.
+ *
+ * ALREADY OPEN IS A NO-OP, and so is a row whose detail is drawn unconditionally: the selector asks for
+ * a control that says `aria-expanded="false"` and finds nothing in either case, which is why the
+ * already-visible rows need no branch of their own. The scroll runs AFTER the click so that it lands on
+ * a node whose content exists by then - the target itself is the section's wrapper, which is in the DOM
+ * either way, and the rows that fill it arrive with the same commit.
+ */
+function revealThroughControl(row: KgIndexRow, sectionId: string): void {
+  if (!row.behindControl) return;
+
+  const section = document.getElementById(sectionId);
+  if (section === null) return;
+  section.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+
+  const detail = document.getElementById(row.detailId);
+  if (detail !== null && typeof detail.scrollIntoView === "function") {
+    detail.scrollIntoView({ block: "start" });
+  }
+}
+
 /** Where one row of the KG's index came from, in the wire's own vocabulary. */
 type KgIndexSource = "questions" | "reported" | "findings";
 
@@ -1742,10 +1942,27 @@ interface KgIndexRow {
   readonly source: KgIndexSource;
   /** The wire's `findingId`, or the INTERIM `<source> #<ordinal>` when the surface publishes none. */
   readonly identity: string;
-  /** `data-detail-key`: the row's half of the row-to-detail match. */
+  /**
+   * `data-detail-key`: the row's half of the row-to-detail match, written on the detail's node too.
+   *
+   * For a `questions` or `reported` row that node is the row's own detail. For a `findings` row it is
+   * the page's SECTION wrapper - every such row points into the same node - which is why the row also
+   * carries a render key: a match half that repeats must not double as a React key.
+   */
   readonly detailKey: string;
+  /** A key unique to the ROW. Distinct from `detailKey` only where that half names a shared node. */
+  readonly renderKey: string;
   /** The DOM id of the node this row links to. Always a node that exists. */
   readonly detailId: string;
+  /**
+   * Whether that node's CONTENT is drawn behind a control that starts collapsed.
+   *
+   * A real node is not a visible one: the wrapper exists on mount, the page inside it does not. A row
+   * with this set is marked while the section is closed and its anchor expands the section before it
+   * lands (see `revealThroughControl`); a row without it needs neither, because its detail is text on
+   * the page the moment the index is.
+   */
+  readonly behindControl: boolean;
   /** The tier the wire gave THIS row. Absent only for a page entry that published none. */
   readonly threat: string | undefined;
   /** The wire's handle, when the row is a question that still expects an answer. */
@@ -1813,7 +2030,9 @@ function kgIndexRows({
         // named by what an answer would be attributable to.
         identity: question.findingId,
         detailKey: `question:${question.findingId}`,
+        renderKey: `question:${question.findingId}`,
         detailId: questionDetailId(blockId, position),
+        behindControl: false,
         threat: question.threat,
         token: question.token,
         findingId: question.findingId,
@@ -1829,7 +2048,9 @@ function kgIndexRows({
         // ships, this line becomes `identity: finding.findingId` and nothing else changes.
         identity: ingestText("lintKgIndexOrdinalIdentity")("reported", position + 1),
         detailKey: `reported:${position}`,
+        renderKey: `reported:${position}`,
         detailId: reportedDetailId(blockId, position),
+        behindControl: false,
         threat: finding.threat,
         token: undefined,
         findingId: undefined,
@@ -1845,8 +2066,11 @@ function kgIndexRows({
       // inside its own section, behind its own door, so every one of these rows points at THAT
       // SECTION rather than at a per-row anchor the page does not have.
       identity: ingestText("lintKgIndexOrdinalIdentity")("findings", position + 1),
-      detailKey: `findings:${position}`,
+      detailKey: FINDINGS_SECTION_DETAIL_KEY,
+      renderKey: `findings:${position}`,
       detailId: pageSectionId,
+      // The page's rows are behind its own door, so the row says so and the anchor opens it first.
+      behindControl: true,
       threat: finding.threat,
       token: undefined,
       findingId: undefined,
