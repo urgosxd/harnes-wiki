@@ -1245,6 +1245,13 @@ function job(overrides: Partial<IngestJob> = {}): IngestJob {
  * are withheld (`IngestJobView`). These fixtures exist to draw boxes, buckets and lists, so they state
  * the datum that decides it: without it they would be asserting "boxes are drawn" over a payload that
  * cannot be checked. The job's own shape is typed, so this needs no cast.
+ *
+ * `unstampedCount: 0` IS DECLARED FOR THE SAME REASON, and it is TRUE of every fixture here rather
+ * than a zero that makes an assertion pass: each one builds its per-dimension half so that the
+ * dimensions account for the job's total (`sum(byDimension[*].findingCount) === findingCount` - the
+ * wiki's count plus the KG's), which leaves no finding unattributed. A fixture that modelled
+ * unattributed findings would have to publish a POSITIVE count instead; writing `0` there would
+ * fabricate a measurement, which is the defect this datum exists to expose one level down.
  */
 function lint(overrides: Partial<JobLintState> = {}): JobLintState {
   return {
@@ -1252,6 +1259,7 @@ function lint(overrides: Partial<JobLintState> = {}): JobLintState {
     findingsByThreat: {},
     findingCount: 0,
     untieredCount: 0,
+    unstampedCount: 0,
     blocked: false,
     ...overrides,
   };

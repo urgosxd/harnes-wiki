@@ -61,6 +61,16 @@ function lint(overrides: Partial<JobLintState> = {}): JobLintState {
       state omit it on purpose, and that is the whole point of them.
     */
     untieredCount: 0,
+    /*
+      THE OTHER DECLARED DATUM, for the same reason as `untieredCount` above: absent is UNKNOWN, so
+      an absent `unstampedCount` answers `incomplete` even when the dimensions add up to the total.
+      Every fixture below that is about the boxes, the strip or the tier arithmetic attributes ALL of
+      the job's findings to a dimension (`sum(byDimension[*].findingCount) === findingCount`), so
+      there are no unattributed findings for it to publish and the zero is TRUE of the construction
+      rather than a value chosen to make an assertion pass. The cases about the unknown state build
+      their payload as a literal and omit the field on purpose - that absence is their subject.
+    */
+    unstampedCount: 0,
     blocked: false,
     ...overrides,
   };
@@ -1542,15 +1552,20 @@ describe("IngestJobView: each dimension's lint contribution, in its own block", 
     zero.unmount();
 
     // ABSENT is a different claim - this build does not report the field - so it is marked
-    // differently instead of being drawn as a zero it never measured.
+    // differently instead of being drawn as a zero it never measured. The payload is a literal for
+    // that reason: the shared `lint()` helper now DECLARES `unstampedCount: 0`, and the absence is
+    // this case's subject, so it is spelled by omission instead of by a default.
     render(
       <IngestJobView
         job={job({
-          lint: lint({
-            findingCount: 2,
+          lint: {
+            verdict: "proceed",
             findingsByThreat: { HIGH: 2 },
+            findingCount: 2,
+            untieredCount: 0,
+            blocked: false,
             byDimension: { wiki: dim({ findingCount: 2, findingsByThreat: { HIGH: 2 } }), kg: dim() },
-          }),
+          },
         })}
       />,
     );

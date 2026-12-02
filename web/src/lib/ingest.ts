@@ -1582,7 +1582,10 @@ export type LintReconciliation =
  *
  * The total leg is AUTHORITATIVE and STRICTLY equal in every case: it is the one leg where
  * `unstampedCount` is arithmetic instead of a claim about provenance, and no bucket verdict is
- * ever traded against it.
+ * ever traded against it. An ABSENT `unstampedCount` there is UNKNOWN, never `0` and never
+ * `findingCount - attributed`, so that leg answers `incomplete` in BOTH directions - an attributed
+ * sum that equals the reported total included, because the equality is what the check TESTS rather
+ * than a premise it may read `U = 0` out of. Only a provable over-count keeps its `mismatch`.
  *
  * The aggregate and dimension legs are the producer's own identity, and they are checked ONLY WHEN
  * `untieredCount` IS KNOWN, and one of the two directions is checked even when it is NOT.
@@ -1699,12 +1702,17 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
     about a job whose five missing findings could perfectly well be the unattributed ones: a sum the
     payload never published, rendered as a mismatch. An absent addend does not license that, and it
     does not license `ok` either - the two directions are not the same:
- *
+
     - a sum BELOW the reported total is NOT COMPUTABLE without the addend (any non-negative value
       could close it), so it answers `incomplete` and names the field;
     - a sum ABOVE the reported total is still PROVABLE: that addend can only ADD, so nothing it
-      could hold makes a larger dimension sum fit. That direction keeps its mismatch.
- *
+      could hold makes a larger dimension sum fit. That direction keeps its mismatch;
+    - a sum EQUAL to the reported total is NO EXCEPTION, and that is the trap this block exists to
+      close: the identity `A + U = T` is what this check TESTS, never a premise it may use. Reading
+      `U = 0` off the equality and then reporting the equality as verified is circular - with
+      `A = T = 8`, `U = 1` would be a mismatch, so `ok` there is an assumption dressed as a
+      measurement. It answers `incomplete` and names the field like any other absent addend.
+
     A PRESENT `0` is a measurement and takes the unchanged path: the sum is computable, and both
     numbers are stated exactly as before. And `{}` (nothing measured) is exempt on purpose: there is
     no per-dimension sum to add up, and the surface already states that fact in its own words.
@@ -1724,8 +1732,9 @@ export function lintReconciliation(job: Pick<IngestJob, "lint">): LintReconcilia
         reported: jobState.findingCount,
       };
     }
-  } else if (attributedTotal !== jobState.findingCount) {
-    // The two directions are NOT the same answer: over is provable, under is not computable.
+  } else {
+    // The two directions are NOT the same answer: over is provable, everything at or below the
+    // total is not computable without the addend - equality included, see the block above.
     if (attributedTotal > jobState.findingCount) {
       return {
         kind: "mismatch",

@@ -1515,12 +1515,18 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
   });
 
   it("reports ok when the dimensions add up to the job total", () => {
+    // `unstampedCount: 0` is DECLARED, and it is TRUE of this fixture rather than chosen to pass:
+    // the wiki's 3 is the whole job total and the KG contributes 0, so every finding is attributed
+    // to a dimension and there is nothing unattributed for the producer to count. The subject is the
+    // CLOSURE of the total leg, and a closing sum with an ABSENT addend is its own `incomplete` (the
+    // case below pins that), because the identity is what this leg TESTS instead of a premise.
     expect(
       lintReconciliation(
         jobLint({
           findingCount: 3,
           findingsByThreat: { HIGH: 2, LOW: 1 },
           untieredCount: 0,
+          unstampedCount: 0,
           byDimension: {
             wiki: dimension(3, { HIGH: 2, LOW: 1 }, 0),
             kg: dimension(0),
@@ -1732,12 +1738,17 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
   });
 
   it("reports ok when the job's own sum closes, and a mismatch when it is off by one", () => {
+    // `unstampedCount: 0` is DECLARED in both payloads: the dimensions sum to the job's 10, so no
+    // finding is unattributed and the zero is what the construction means. The subject here is the
+    // JOB's own `untieredCount`, and an absent `unstampedCount` would answer `incomplete` before
+    // that leg could be read.
     const withUntiered = (untieredCount: number) =>
       lintReconciliation(
         jobLint({
           findingCount: 10,
           findingsByThreat: { HIGH: 6, LOW: 2 },
           untieredCount,
+          unstampedCount: 0,
           byDimension: { wiki: dimension(8, { HIGH: 6, LOW: 2 }, 0), kg: dimension(2, {}, 2) },
         }),
       );
@@ -1756,11 +1767,15 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
     // complete. What is missing is the JOB's untiered count, and the dimensions' 0 + 2 is not a
     // substitute: a client that added them up would answer `ok` about a check the payload never
     // made possible.
+    // `unstampedCount: 0` is DECLARED so the total leg is COMPUTABLE: the dimensions sum to the
+    // job's 10, so nothing is unattributed and the zero is true of the fixture. Its absence would
+    // answer `incomplete` naming `unstampedCount` too, and this case is about `untieredCount` alone.
     expect(
       lintReconciliation(
         jobLint({
           findingCount: 10,
           findingsByThreat: { HIGH: 6, LOW: 2 },
+          unstampedCount: 0,
           byDimension: { wiki: dimension(8, { HIGH: 6, LOW: 2 }, 0), kg: dimension(2, {}, 2) },
         }),
       ),
@@ -1800,13 +1815,17 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
   });
 
   it("checks a dimension's own sum when it publishes `untieredCount`, present zero included", () => {
-    // HIGH 1 + untiered 2 = 3.
+    // HIGH 1 + untiered 2 = 3. `unstampedCount: 0` is DECLARED in both payloads: the dimensions
+    // account for the job's total in each one, so nothing is unattributed and the zero is true of
+    // the construction. The subject is the DIMENSION's `untieredCount`, and an absent job-level
+    // addend would answer `incomplete` before that leg could be read.
     expect(
       lintReconciliation(
         jobLint({
           findingCount: 3,
           findingsByThreat: { HIGH: 1 },
           untieredCount: 2,
+          unstampedCount: 0,
           byDimension: { wiki: dimension(3, { HIGH: 1 }, 2), kg: dimension(0) },
         }),
       ),
@@ -1819,6 +1838,7 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
           findingCount: 3,
           findingsByThreat: { HIGH: 3 },
           untieredCount: 0,
+          unstampedCount: 0,
           byDimension: { wiki: dimension(3, { HIGH: 3 }, 0), kg: dimension(0) },
         }),
       ),
@@ -1844,12 +1864,16 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
     // 2 of the dimension's 3 findings are tiered and the third could be untiered: NOT a mismatch,
     // because an absent addend is exactly what untiered findings would be. And NOT `ok`, because
     // nothing about that dimension was checked.
+    // `unstampedCount: 0` is DECLARED: the dimensions sum to the job's 3, so nothing is unattributed
+    // and the zero is true of the fixture. Its absence would add a `job`/`unstampedCount` row, and
+    // the missing datum under test here is the dimension's.
     expect(
       lintReconciliation(
         jobLint({
           findingCount: 3,
           findingsByThreat: { HIGH: 2 },
           untieredCount: 1,
+          unstampedCount: 0,
           byDimension: { wiki: dimension(3, { HIGH: 2 }), kg: dimension(0) },
         }),
       ),
@@ -1865,6 +1889,11 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
     was. An absent addend licenses neither a mismatch nor `ok` in the direction it hides, and a
     PRESENT `0` is a measurement that leaves the arithmetic exactly as it was. That asymmetry is the
     whole rule: absent is unknown, zero is measured.
+
+    AND IT HOLDS AT `A === T` TOO. The comfortable reading - "the dimensions already add up, so the
+    unattributed count must be zero" - is the circular one: `A + U = T` is the identity this leg
+    CHECKS, so `U` cannot be derived from it and then reported as verified. The cases below pin the
+    equality, the over-count that absence still cannot hide, and the declared zero side by side.
   */
   const threeOfEight = (unstampedCount?: number) =>
     jobLint({
@@ -1895,6 +1924,61 @@ describe("lintReconciliation: the client enforces the arithmetic instead of trus
       computed: 3,
       reported: 8,
     });
+  });
+
+  it("answers `incomplete` even when the dimensions ALREADY add up, because the identity is what this leg TESTS", () => {
+    /*
+      THE CIRCULARITY, PINNED, and it is the whole reason this case exists.
+
+      `A === T` does NOT make `U` measured. The identity `A + U = T` is the thing the total leg is
+      CHECKING, so reading `U = 0` out of it and then reporting the equality as verified assumes the
+      conclusion - and, worse, it always assumes the comfortable one: with `A = T = 8`, `U = 1` would
+      be a mismatch, so `ok` there is an assumption dressed as a measurement. An absent addend is
+      not computable in EITHER direction; only an over-count stays provable.
+    */
+    const eightOfEight = lintReconciliation(
+      jobLint({
+        findingCount: 8,
+        findingsByThreat: { HIGH: 8 },
+        untieredCount: 0,
+        byDimension: { wiki: dimension(8, { HIGH: 8 }, 0), kg: dimension(0) },
+      }),
+    );
+    expect(eightOfEight.kind).toBe("incomplete");
+    expect(eightOfEight.kind === "incomplete" ? eightOfEight.missing : []).toContainEqual({
+      scope: "job",
+      field: "unstampedCount",
+    });
+
+    // The identical payload with the datum DECLARED closes, and that is the asymmetry: absent is
+    // unknown, zero is measured. The wiki's 8 is the whole job total, so nothing is unattributed
+    // and the declared zero is TRUE of the fixture rather than a substitution.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 8,
+          findingsByThreat: { HIGH: 8 },
+          untieredCount: 0,
+          unstampedCount: 0,
+          byDimension: { wiki: dimension(8, { HIGH: 8 }, 0), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "ok" });
+  });
+
+  it("keeps the provable OVER-count a mismatch while that same addend is absent", () => {
+    // The one direction absence does not hide: `unstampedCount >= 0`, so the sum of the dimensions
+    // is a LOWER bound of `A + U`. Nine attributed against a job total of 8 cannot be repaired by
+    // any non-negative unattributed count, whatever the payload left out.
+    expect(
+      lintReconciliation(
+        jobLint({
+          findingCount: 8,
+          findingsByThreat: { HIGH: 8 },
+          byDimension: { wiki: dimension(9, { HIGH: 8 }), kg: dimension(0) },
+        }),
+      ),
+    ).toEqual({ kind: "mismatch", component: "findings", computed: 9, reported: 8 });
   });
 
   it("never states a bucket SUM as a mismatch when the unattributed addend is absent", () => {
@@ -2158,6 +2242,10 @@ describe("readDimensionContradictions: the STATUS decides, never the emptiness",
       findingsByThreat: { HIGH: 2, MEDIUM: 1 },
       findingCount: 3,
       untieredCount: 0,
+      // `unstampedCount: 0` is DECLARED for the same reason: the two dimensions sum to the job's 3,
+      // so nothing is unattributed. The subject is the counts closing BESIDE the contradictions, and
+      // an absent job-level addend would answer `incomplete` and never reach that `ok`.
+      unstampedCount: 0,
       blocked: true,
       byDimension: {
         wiki: {
