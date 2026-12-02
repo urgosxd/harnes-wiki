@@ -1850,3 +1850,41 @@ fixture, ninguna aserción modificada.
 MUTACIÓN. Restaurar el `ok` temprano del caso que cierra (`if (attributedTotal ===
 jobState.findingCount) return { kind: "ok" };`) pone en rojo el test nuevo con `expected 'ok' to be
 'incomplete'`. Restaurada la línea; suite completa en verde.
+
+L36 — TAXONOMÍA DEL DATO DECLARADO EN UN FIXTURE: **justificado** / **inerte** / **fabricado**
+(base `3e5639c`).
+
+POR QUÉ HACÍA FALTA UN NOMBRE. La entrada L35 dejó escritos setenta y uno `unstampedCount: 0`
+DECLARADOS en fixtures, y la frase «el cero es VERDADERO del fixture» aguanta solo si se puede
+distinguir el caso en que efectivamente lo es del caso en que el valor nunca se lee. Sin nombres, esa
+distinción se pierde en el diff: todo queda como «un `0` más». Quedan tres estados, y son los tres
+que un dato declarado en un fixture puede tener.
+
+1. **justificado** — la declaración es VERDADERA de la construcción del fixture: el fixture modela
+   aritmética y su mitad por dimensión cumple `Σ byDimension[*].findingCount === findingCount`, así
+   que genuinamente no hay findings sin procedencia que publicar. La declaración es un hecho que el
+   fixture demuestra.
+
+2. **inerte** — la mitad por dimensión no se construye en absoluto (fixtures que fijan
+   `findingCount` sin `byDimension`), así que `lintReconciliation` responde `ok` antes de que la pata
+   del total llegue a correr. El valor heredado NO PUEDE alcanzar la aserción: no es verdadero ni
+   falso respecto del fixture, simplemente nunca se lee. Llamarlo *inerte* es la respuesta correcta:
+   justificarlo sería mentir, y borrar la justificación donde sí aplica sería una pérdida.
+
+3. **fabricado** — el fixture SÍ modela findings sin procedencia y el cero declarado los esconde. Es
+   la única categoría que alguna vez es aceptable arreglar cambiándola, y cambiarla es obligatorio:
+   una declaración fabricada es el mismo defecto que se está arreglando, un nivel más abajo,
+   cometido en código de test.
+
+BASE MEDIDA, NO IMPRESIÓN. Setenta y un fixtures declaran `unstampedCount: 0`. Una muestra
+independiente de catorce encontró que cada uno era **justificado** o **inerte**, y ninguno
+**fabricado**. Doce fixtures son el caso **inerte** (`ingest-lint-view.test.tsx`, alrededor de L179,
+213, 226, 258, 278, 346, 432, 653, 870, 896, 919 y 1204 en la numeración previa a la corrección).
+
+LA REGLA QUE SE SIGUE, Y ES LA QUE JUSTIFICA LA MUESTRA. Un dato declarado y un dato supuesto se ven
+idénticos en un diff; lo único que los distingue es la CONSTRUCCIÓN. Por eso la muestra —y no la
+aserción— es lo que hace que la afirmación de «sin debilitar nada» valga la pena de creerse: la
+aserción no puede saber si el cero se lee, y el fixture solo lo dice si alguien mira cómo está hecho.
+
+SUITE AL CERRAR ESTA ENTRADA. `cd web && npx vitest run` → 27 archivos, 788 tests, 788 passed
+(14.96s). Sin cambios de código en este commit: la entrada documenta una taxonomía ya adoptada.
