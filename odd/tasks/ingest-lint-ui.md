@@ -2347,3 +2347,75 @@ GATES (índice propio, `tsc` PRIMERO, node_modules enlazado desde `git checkout-
 (807 + los tres nuevos); `npx vite build` → `✓ built in 2.36s`, exit 0. Las tres corridas sobre
 el índice FINAL (`git checkout-index -a` a un temporal con `web/node_modules` enlazado), nunca
 sobre el worktree que se estaba editando.
+
+L44 — EL INVENTARIO REUTILIZABLE DE LA FILA DE PREGUNTA: 18 ASERCIONES, 3 ROJAS, 15 VERDES POR ANCLA
+(`11933c3`, doc-only: cero código, cero aserción tocada; cubre S21 y la cola visible de L43). Owner
+framing: este inventario existía SÓLO dentro de un reporte de verificación, y un reporte es una pérdida
+conocida — el próximo cambio de forma de la fila lo CONSULTA, no lo re-deriva.
+
+1. EL CONJUNTO, CON SU DEFINICIÓN, para que el 18 sea auditable y no un número recordado. Archivo
+   `web/src/components/ingest-lint-view.test.tsx`: cuenta toda aserción cuyo SUJETO sea el nodo de fila
+   de pregunta (`getByTestId("lint-dimension-contradictions-kg-question")`) o un descendiente suyo. NO
+   cuentan las consultas de CONJUNTO ni las de AUSENCIA (`getAllByTestId(...-question).toHaveLength`,
+   `queryByTestId(...-question)` → `null`, `blockOf()`): cuentan filas, no tocan un subárbol. Una línea
+   por aserción — rango, ANCLA, qué pregunta:
+
+   3133 testid → textContent ∋ `kgf:41` — la identidad que el wire publicó llega a la fila.
+   3134 testid → textContent ∋ `res_9f2` — el handle, cuando el wire lo manda.
+   3231 testid → textContent ∋ `kgf:91` — una HIGH ya respondida (sin token) sigue listada con su id.
+   3232 testid → data-question-id = `kgf:91` — la fila es respondible por id.
+   3234 testid → textContent ∌ `undefined` — ningún placeholder por campo ausente.
+   3235 testid → textContent ∌ `null` — idem.
+   3345 testid → querySelector(`.dimension__contradictions-token`) = `null` — una MEDIUM no inventa handle.
+   3353 testid → querySelector(mismo token)?.textContent = `res_9f2` — y una con token lo dibuja.
+   3369 testid → data-threat = `HIGH` — el tier del hook de estilo.
+   3371-3373 testid → className == className de la fila `reported` — una sola paleta.
+   3374 testid → className = `dimension__contradictions-row` — la clase de fila no se movió.
+   3382 testid → data-threat = `MEDIUM` — una MEDIUM también llega a esta lista.
+   3383 testid → textContent ∋ `kgf:install-ci` — su id.
+   3399 testid → textContent ~ `/(^|\s)HIGH(\s|$)/` — **ROJO**: el tier como TEXTO visible.
+   3406 testid → textContent ~ `/(^|\s)MEDIUM(\s|$)/` — **ROJO**: idem para MEDIUM.
+   3407 testid → textContent ∌ `/HIGH/` — la fila MEDIUM no muestra el tier ajeno (verde por ancla; no ejecutada, ver 3).
+   3425-3426 role+name `/HIGH[\s\S]*kgf:41/` → data-question-id — **ROJO**: el tier entra al NOMBRE accesible.
+   3431-3432 role+name `/MEDIUM[\s\S]*kgf:install-ci/` → data-question-id — verde por ancla (no ejecutada: 3425 ya lanzó).
+
+   `data-rule` existe en la fila (`contradicts-command`) y NINGUNA de las 18 lo consulta.
+
+2. LA MEDICIÓN, medida hoy y no citada. `git archive HEAD` a un temporal con `node_modules` enlazado,
+   se borra ahí la línea del token visible (`<span className="dimension__contradictions-tier">`), NUNCA
+   en el worktree, y se corre el archivo: `Tests 3 failed | 143 passed (146)`. Caen exactamente los tres
+   tests de `11933c3`: `shows a HIGH question's tier as VISIBLE text…` (`AssertionError: expected '"run
+   npm ci" contradicts "run npm ins…' to match /(^|\s)HIGH(\s|$)/`), `shows a MEDIUM question's tier as
+   VISIBLE text…` (idem con MEDIUM) y `names a question row by voice…` (`TestingLibraryElementError:
+   Unable to find an accessible element with the role "listitem" and name /HIGH[\s\S]*kgf:41/`). Las
+   rojas son 3399, 3406 y 3425-3426: TRES, no cuatro.
+
+3. LAS OTRAS QUINCE SON VERDES POR ANCLA, NO POR SUERTE. Cada una ancla en el NODO fila o en un
+   descendiente suyo (`querySelector` del token); ninguna usa un selector que PASE por un wrapper. El
+   único nodo que el cambio agregó, `span.dimension__contradictions-parts`, no lleva `data-testid`, ni
+   clase que alguna aserción consulte, ni rol: es invisible para el conjunto. Y lo que las quince leen
+   —`data-threat`, `data-question-id`, `className`, el `textContent` de la fila, el token— es justo lo
+   que el cambio NO tocó. Dos de las quince (3407, 3431-3432) quedan detrás del primer fallo de su
+   propio test y ni se ejecutan: se declaran verdes por ANCLA, nunca como verdes observadas.
+
+4. LA PRUEBA ESTRUCTURAL, MISMA SONDA EN LOS DOS LADOS (mismo `ONE_OF_EACH`, misma copia temporal,
+   `console.log` del nodo y del bloque). `11933c3` y `11933c3^` reportan lo mismo: `tag=LI`, mismo
+   `data-testid=lint-dimension-contradictions-kg-question`, `data-question-id=kgf:41`,
+   `data-rule=contradicts-command`, `data-threat=HIGH`, misma clase de fila
+   `dimension__contradictions-row`, `isLi=true`, `listitemCount=2` (pregunta + reported),
+   `qidOnNonLi=0`, `classOnNonLi=0`. Lo único distinto es lo que el cambio QUISO cambiar:
+   `aria-labelledby=…-question-0` presente en `11933c3` y `null` en `^`, y el wrapper
+   `span.dimension__contradictions-parts` presente/ausente. Cambió la FORMA, no el ANCLAJE: la fila
+   sigue siendo el mismo `li` con los mismos atributos, y por eso quince aserciones viejas no podían
+   notar el cambio.
+
+5. LA REGLA, EN PALABRAS DEL OWNER: **cuando la forma cambia, no alcanza con que los pines nuevos
+   fallen bien — hay que NOMBRAR cuáles aserciones viejas quedan verdes y por qué.** Su complemento, y
+   el motivo de que este inventario sea el instrumento: **mutá la PROPIEDAD, no el markup.** Mutar el
+   markup (`aria-hidden`, un wrapper de más, un `div` en vez de `li`) sólo demuestra que algo se rompió;
+   la mutación que vale borra la PROPIEDAD que el cambio vino a garantizar —acá, el texto visible del
+   tier— y después muestra, ancla por ancla, qué sobrevive y por qué. Sin este inventario ese "por qué"
+   se re-deriva en cada cambio de forma y se pierde junto con el reporte que lo midió.
+
+GATES (doc-only: ningún archivo de código se tocó, así que la corrida es la suite pre-existente, sobre el
+worktree limpio): `cd web && npx vitest run` → `Test Files 27 passed (27)`, `Tests 810 passed (810)`.
