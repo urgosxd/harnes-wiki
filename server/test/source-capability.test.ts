@@ -205,6 +205,22 @@ describe("selectSourceByCapability: zero, one, many, and the unknown-safe rule",
     assert.equal(decision.outcome === "cannot-determine" && decision.reason, "unreadable-row");
   });
 
+  test("an EMPTY listing and an UNREADABLE body are DIFFERENT outcomes, never one", () => {
+    // The whole point of the unknown-safe rule: `[]` means "the wiki answered and holds
+    // nothing addressable here", `undefined` means "we could not read the answer". A failed
+    // read that collapses into the empty listing is a fault silently reported as a fact,
+    // and the sentence a reader would then see ("there is no source") was never earned.
+    const empty = selectSourceByCapability([], OUR_DOCUMENT, OUR_SECRET);
+    assert.equal(empty.outcome, "cannot-determine");
+    assert.equal(empty.outcome === "cannot-determine" && empty.reason, "capability-absent");
+
+    const unreadable = selectSourceByCapability(undefined, OUR_DOCUMENT, OUR_SECRET);
+    assert.equal(unreadable.outcome, "cannot-determine");
+    assert.equal(unreadable.outcome === "cannot-determine" && unreadable.reason, "unreadable-row");
+
+    assert.notDeepEqual(empty, unreadable, "a failed read must never look like 'there is no source'");
+  });
+
   test("both spellings of every published field are read, under any envelope", () => {
     const published = ourCapability("informe.md");
     const rows = [{ document_id: OUR_DOCUMENT, storage_path: published, source_identity: "sha256:aa", state: "compiled" }];
