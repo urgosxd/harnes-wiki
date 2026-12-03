@@ -149,6 +149,25 @@ export class IngestClient {
   }
 
   /**
+   * Every source the wiki publishes in one Stack, WITH the document each one came from.
+   *
+   * A DIFFERENT resource from the listing above, and the difference is the whole reason this
+   * method exists: `GET /stacks/<stackId>/documents` publishes content hashes (what the mark
+   * compares), while `GET /stacks/<stackId>/sources` publishes, per source,
+   * `{ documentId, storagePath, sourceIdentity, state }` — an `documentId` we can compare to
+   * OUR document id, beside the `storagePath` a deletion addresses.
+   *
+   * The id is a PATH segment and travels encoded, like every other `/stacks/*` call here.
+   * The body is returned unreshaped: reading it is the caller's job
+   * (`readWikiSources`/`selectWikiSource` in `../api/document-ingest-state.ts`), because a
+   * client that reshaped another service's answer is a client that drops the next field the
+   * provider adds.
+   */
+  async listStackSources(stackId: string): Promise<UpstreamResponse> {
+    return this.request("GET", `/stacks/${encodeURIComponent(stackId)}/sources`);
+  }
+
+  /**
    * Delete ONE source the wiki holds, and let it recompile without it.
    *
    * `DELETE /stacks/<stackId>/sources/<identity>`, where identity is the wiki's own
