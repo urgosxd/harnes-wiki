@@ -1289,19 +1289,45 @@ export const INGEST_TEXTS = {
     documentRefusalNotIngested:
       "No hay ninguna ingestión de este documento en este Stack, así que no hay nada que retirar.",
     /**
+     * A document row's OUTCOME. Two verbs, two sentences, and neither may be drawn as the
+     * other — a retraction leaves a tombstone that re-ingesting clears, a file deletion never
+     * will, so one sentence for both would be a false statement about one of them.
+     *
+     * This one is the RETRACTION's: the compiled source went and the wiki recompiled without
+     * it, while the file is still here. The last clause is the rule that separates it from a
+     * deletion.
+     */
+    documentRetracted: (filename: string) =>
+      `Retirada del wiki: se borró el contenido compilado de ${filename} y el wiki recompiló sin él; el archivo sigue aquí. ` +
+      "Volver a ingerir el mismo archivo la deshace: la retirada deja una marca que la próxima ingestión borra.",
+    /**
+     * The FILE DELETION's outcome, and it says the three things a retraction's sentence must
+     * never be borrowed for: nothing was removed from the wiki, the file is gone from this
+     * service, and re-ingesting does not bring it back. This build draws no control for it yet
+     * — the second verb is held — but the sentence exists so the day it lands it cannot render
+     * as a retraction.
+     */
+    documentDeleted: (filename: string) =>
+      `Archivo borrado: ${filename} ya no está en este servicio. No se tocó el wiki, y esto no se deshace: ` +
+      "volver a ingerir no lo devuelve.",
+    /**
      * A deployment gap, stated as the deployment fact it is: it names what the operator can act
      * on, and it must not read as "nothing was there" — nothing was REMOVED.
      */
     retractionUnavailable:
       "Este despliegue no ofrece la retirada de fuentes, así que no se quitó nada del wiki.",
     /**
-     * The retraction refusal that IS a statement about the wiki: the listing was read and holds
-     * no source for these bytes. It must not be confused with the capability sentences above —
-     * the deployment DOES offer the retraction, there is simply no source to name — and it must
-     * not read as "the deployment cannot do this".
+     * The selector's failure, and the sentence is about OUR SEARCH — never about what the wiki
+     * holds. The hash chooses the ROW and `storage_path` is the argument, and two producers
+     * wrote two preimages into that one column, so a row we cannot tie to this document is no
+     * evidence that no source exists: saying "el wiki no lista ninguna fuente" here would be a
+     * claim about another service's inventory that nothing established. The sentence is
+     * cause-neutral on purpose — a capability URL, a filename-only handle and a listing with
+     * nothing we hold all reach it, and it may not hint at which one it was — and it states the
+     * non-conclusion instead of leaving the reader to draw it.
      */
-    retractionNoSource:
-      "El wiki no lista ninguna fuente con el contenido de este documento en este Stack, así que no hay nada que retirar.",
+    retractionIdentityUnresolved:
+      "Nuestra búsqueda en el listado de fuentes del wiki no encontró ninguna fuente que se pueda vincular a este documento, así que no hay identidad que borrar. Eso no establece que el wiki no tenga una fuente para este contenido; no se quitó nada.",
     /**
      * The listing could not be reached or could not be read. It says what happened and stops
      * there: absence of a source is NOT established, which is a different fact from absent, and

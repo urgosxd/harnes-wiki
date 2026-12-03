@@ -2,7 +2,7 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import type { ListedDocument } from "../lib/api.ts";
 import { describeJob, isJobSettled } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
-import { mostRecentlyUpdatedRunning, type UseIngestResult } from "../lib/use-ingest.ts";
+import { mostRecentlyUpdatedRunning, documentOutcomeText, type UseIngestResult } from "../lib/use-ingest.ts";
 import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 
@@ -251,6 +251,30 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
       {ingest.documentsNotice && (
         <p className="jobs-panel__notice jobs-panel__notice--warn" role="alert">
           {ingest.documentsNotice.message}
+        </p>
+      )}
+
+      {/*
+        WHAT HAPPENED, as opposed to why nothing did: the outcome is the success channel, and
+        the sentence is chosen by the outcome's KIND (`documentOutcomeText`), never by this
+        component. That is the whole guard: a retraction and a file deletion leave different
+        things behind — one a tombstone re-ingesting clears, the other nothing at all — so a
+        single "removed" line would be false about one of them.
+
+        Only the retraction has a control on this panel today; the type and this rendering
+        already carry the second outcome, so the verb that lands later cannot be drawn as a
+        retraction. `data-removal-outcome` names which one is on screen, for the same reason.
+
+        `role="status"` and not `alert`: nothing here needs interrupting — the row it is about
+        has already changed.
+      */}
+      {ingest.documentsOutcome && (
+        <p
+          className="jobs-panel__notice"
+          role="status"
+          data-removal-outcome={ingest.documentsOutcome.kind}
+        >
+          {documentOutcomeText(ingest.documentsOutcome)}
         </p>
       )}
 

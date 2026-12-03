@@ -142,6 +142,44 @@ function mergeStackIds(known: string[], resolved: string | null): string[] {
   return ids;
 }
 
+/**
+ * What happened to a document row, as the panel draws it.
+ *
+ * TWO outcomes, and they must never be drawn as one: a RETRACTION removes the wiki's compiled
+ * source and leaves a tombstone that re-ingesting the same file clears, while a FILE DELETION
+ * removes the stored bytes here, touches no wiki source, and is not reversible by re-ingesting.
+ * One shared "removed" sentence would be false about one of them, and the reader would act on
+ * it (re-ingest expecting the content back, or assume the wiki still compiles it).
+ *
+ * The `kind` is the ONLY thing the two sentences are selected by, so a caller that lands the
+ * second verb cannot pick a wording: it declares which outcome it got and the table below
+ * answers. This build's panel exposes ONE verb (the retraction), so nothing produces a
+ * `deleted` outcome yet — the type and the rendering are ready for the day it does, and
+ * `DOCUMENT_OUTCOME_TEXT` is exhaustive, so a new kind without a sentence is a compile error.
+ */
+export type DocumentRemovalOutcome =
+  | { kind: "retracted"; documentId: string; filename: string }
+  | { kind: "deleted"; documentId: string; filename: string };
+
+/**
+ * One sentence per outcome kind, in the texts module and nowhere else.
+ *
+ * `Record<DocumentRemovalOutcome["kind"], …>` is the guard, not a convenience: adding a kind
+ * without adding its sentence does not typecheck, and no branch here can answer with another
+ * kind's words.
+ */
+const DOCUMENT_OUTCOME_TEXT: Readonly<
+  Record<DocumentRemovalOutcome["kind"], (filename: string) => string>
+> = {
+  retracted: ingestText("documentRetracted"),
+  deleted: ingestText("documentDeleted"),
+};
+
+/** What the panel says about one document row's outcome. The kind decides, and only the kind. */
+export function documentOutcomeText(outcome: DocumentRemovalOutcome): string {
+  return DOCUMENT_OUTCOME_TEXT[outcome.kind](outcome.filename);
+}
+
 export interface UseIngestResult {
   /**
    * The tenant Stack, read once from the link and never defaulted or remembered.
@@ -200,6 +238,15 @@ export interface UseIngestResult {
   ingestDocument(id: string, options?: IngestWriteOptions): Promise<void>;
   /** Set when an upload or listing failed. Distinct from a poll notice. */
   documentsNotice: IngestNotice;
+  /**
+   * The outcome of the last document removal that SUCCEEDED, or `null`.
+   *
+   * Separate from `documentsNotice` on purpose: a notice is a refusal (nothing happened), this
+   * is what did happen. Optional only so a hand-built result object written before the second
+   * outcome existed still satisfies the type; the hook always sets it, to `null` until one
+   * succeeds.
+   */
+  documentsOutcome?: DocumentRemovalOutcome | null;
 
   jobs: IngestJob[];
   activeJob: IngestJob | null;
@@ -268,6 +315,21 @@ export function useIngest({
   const blocked = stackId === null;
 
   const [documents, setDocuments] = useState<ListedDocument[]>([]);
+  // The last successful removal, held APART from `documentsNotice`: a refusal and an outcome
+  // are two different facts, and one state for both would let a stale outcome sit under the
+  // refusal that explains why nothing happened.
+  const [documentsOutcome, setDocumentsOutcome] = useState<DocumentRemovalOutcome | null>(null);
+  /**
+   * The listed rows as they are NOW, for a callback that must not depend on them.
+   *
+   * A removal has to say WHICH file it was about (`filename`), and re-creating `retractDocument`
+   * on every list read would change its identity under the panel. One ref carries the name
+   * without adding a dependency that only one of the two facts needs.
+   */
+  const documentsRef = useRef<ListedDocument[]>([]);
+  useEffect(() => {
+    documentsRef.current = documents;
+  }, [documents]);
   const [uploading, setUploading] = useState(false);
   const [documentsNotice, setDocumentsNotice] = useState<IngestNotice>(null);
   const [jobs, setJobs] = useState<IngestJob[]>([]);
@@ -579,11 +641,21 @@ export function useIngest({
       inFlight.current.add(key);
       setRetractingIds((current) => withId(current, id));
       setDocumentsNotice(null);
+      // The previous outcome describes a removal that is no longer the last thing that
+      // happened; leaving it up would let it read as the answer to THIS click.
+      setDocumentsOutcome(null);
       try {
         const jobId = await client.retractDocument(id, targetStackId);
         // Accepted: the deletion and the recompile that follows it are ONE job upstream,
         // and this panel is the only surface that can watch it.
         if (jobId) follow(jobId, { stackId: targetStackId });
+        // The one outcome this build can produce, and it names its own kind: the row was
+        // RETRACTED — tombstoned, not deleted — so nothing may draw it as a deletion.
+        setDocumentsOutcome({
+          kind: "retracted",
+          documentId: id,
+          filename: documentsRef.current.find((row) => row.id === id)?.filename ?? id,
+        });
         await listDocuments();
       } catch (error) {
         setDocumentsNotice(noticeFor(error));
@@ -787,6 +859,7 @@ export function useIngest({
     retractDocument,
     ingestDocument,
     documentsNotice,
+    documentsOutcome,
     jobs,
     activeJob,
     activeId,
@@ -1020,10 +1093,21 @@ function retryNamedNoJobNotice(): IngestNotice {
  * mattered on the server: a CAPABILITY gap is honest advice to an operator, while an
  * unread LISTING says nothing about what the wiki holds and must not read as "there is
  * nothing there".
+ *
+ * The selector's own failure has ONE code and ONE cause-neutral sentence, and the older name
+ * for that cause (`source_retraction_unavailable`) resolves to it too: the sentence that name
+ * used to carry claimed the wiki lists no source, which the column behind the selector — two
+ * producers, two preimages — stopped establishing.
  */
 const RETRACTION_FALLBACKS: Readonly<Record<string, string>> = {
-  // The listing WAS read and holds no source for these bytes.
-  source_retraction_unavailable: ingestText("retractionNoSource"),
+  // The SELECTOR failed: no source we can tie to this document. The sentence is about our
+  // search and refuses the conclusion — the column carries two producers' preimages, so this
+  // is not a statement about the wiki's inventory (see the texts module's key).
+  source_identity_unresolved: ingestText("retractionIdentityUnresolved"),
+  // The name this deployment answered BEFORE `source_identity_unresolved` existed. Mapped to
+  // the same honest sentence on purpose: the claim it used to carry needed a reliable selector
+  // and no longer has one, so inheriting an older server's code must not resurrect it here.
+  source_retraction_unavailable: ingestText("retractionIdentityUnresolved"),
   retraction_not_configured: ingestText("retractionUnavailable"),
   retraction_disabled: ingestText("retractionUnavailable"),
   retraction_route_not_served: ingestText("retractionUnavailable"),

@@ -2356,7 +2356,7 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
       "to let the wiki delete a compiled source and recompile without it";
     const { client, seen } = removalClient((wire) =>
       wire.method === "POST" && wire.url === RETRACT_PATH
-        ? jsonResponse({ error: "source_retraction_unavailable", message: SAID }, 503)
+        ? jsonResponse({ error: "retraction_disabled", message: SAID }, 503)
         : undefined,
     );
 
@@ -2403,6 +2403,58 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
     );
 
     expect(retractions(seen)).toHaveLength(1);
+  });
+
+  it("says WHAT HAPPENED after an accepted retraction: retirada, not borrada", async () => {
+    // The success channel, which this panel had none of: the acceptance used to be silent
+    // apart from the job that appeared. The sentence is the retraction's own and names the
+    // one thing that separates it from a file deletion — re-ingesting the same file clears it.
+    const { client } = removalClient((wire) =>
+      wire.method === "POST" && wire.url === RETRACT_PATH
+        ? jsonResponse({ jobId: "job_retract_7" }, 202)
+        : undefined,
+    );
+
+    render(<StackPanel client={client} stackId="A" />);
+    fireEvent.click(await removeButton());
+
+    const outcome = await waitFor(() => {
+      const node = document.querySelector('[data-removal-outcome="retracted"]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(outcome.textContent).toBe(ingestText("documentRetracted")("contrato.pdf"));
+    expect(outcome.textContent).toContain("contrato.pdf");
+    expect(outcome.textContent).toMatch(/Volver a ingerir el mismo archivo la deshace/);
+    // NOT the deletion's sentence: this row was tombstoned, not deleted.
+    expect(outcome.textContent).not.toBe(ingestText("documentDeleted")("contrato.pdf"));
+    // And not the failure channel: an accepted retraction is not a notice.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("cannot draw a file deletion as a retraction: the kind selects the sentence", async () => {
+    // The second verb is HELD by the owner, so no control produces this outcome — the panel is
+    // mounted with the hook's result as it would be the day one does. What it must not do is
+    // reuse the retraction's words: a deleted file is gone from this service, was never removed
+    // from the wiki, and re-ingesting does not bring it back.
+    render(
+      <IngestJobsPanel
+        ingest={fakeIngest({
+          documents: [listedDocument()],
+          documentsOutcome: { kind: "deleted", documentId: "d1", filename: "contrato.pdf" },
+        })}
+        onClose={() => {}}
+      />,
+    );
+
+    const outcome = document.querySelector('[data-removal-outcome="deleted"]') as HTMLElement | null;
+    expect(outcome).not.toBeNull();
+    expect(outcome!.textContent).toBe(ingestText("documentDeleted")("contrato.pdf"));
+    expect(outcome!.textContent).toMatch(/No se tocó el wiki/);
+    expect(outcome!.textContent).not.toBe(ingestText("documentRetracted")("contrato.pdf"));
+    expect(outcome!.textContent).not.toMatch(/Volver a ingerir el mismo archivo la deshace/);
+    // One outcome on screen at a time, and it is this one.
+    expect(document.querySelectorAll("[data-removal-outcome]")).toHaveLength(1);
   });
 
   it("keeps the accessible name stable while the visible words say what it does", async () => {

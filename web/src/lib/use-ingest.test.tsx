@@ -4,7 +4,7 @@ import { ApiClient, ApiError } from "./api.ts";
 import type { IngestJob } from "./ingest.ts";
 import { POLL_MAX_MS, pollJob } from "./ingest.ts";
 import { ingestText } from "./ingest-texts.ts";
-import { noticeFor, noticeForOutcome, useIngest } from "./use-ingest.ts";
+import { documentOutcomeText, noticeFor, noticeForOutcome, useIngest } from "./use-ingest.ts";
 
 /**
  * WHY THESE ASSERTIONS
@@ -1401,10 +1401,14 @@ describe("the poll sequence settles, and says so in the order the wire sent it",
  *
  * The server answers ONE `503` code per cause and splits them ADDITIVELY, so a panel built
  * before a code existed receives a code it does not know. If an unknown code fell through
- * to the sentence of the cause it was NOT — `retractionNoSource`, "the wiki lists no source
- * for these bytes" — a mismatched deploy would make this product assert something about the
+ * to the sentence of the cause it was NOT — the selector's failure, "no source we can tie to
+ * this document" — a mismatched deploy would make this product assert something about the
  * wiki that nobody established, and the operator would act on it by re-uploading or by
  * assuming there is nothing to retract.
+ *
+ * The sentence that claimed the wiki's inventory is GONE, so it is no longer in that list: no
+ * code — known, legacy or unknown — may reach it any more. What the selector's own code says
+ * is asserted below, sentence by sentence.
  *
  * So the fallback is the safety: an unrecognised code must stay a LIMITATION ("this build
  * cannot place this answer") and never a claim about the wiki's contents. Both halves are
@@ -1426,6 +1430,7 @@ const HONEST_LIMITATION_SENTENCES: readonly string[] = [
   ingestText("noticeNotConfigured"),
   ingestText("retractionUnavailable"),
   ingestText("retractionListingUnread"),
+  ingestText("retractionIdentityUnresolved"),
 ];
 
 /** The codes a NEWER server can send at a panel that predates them. */
@@ -1468,8 +1473,6 @@ describe("an unrecognised retraction code falls back to a limitation, never to a
     expect(notice?.message ?? "").not.toBe("");
     // No claim about the wiki's contents...
     expect(notice?.message).not.toMatch(WIKI_ABSENCE_WORDING);
-    // ...and not the sentence that makes one, byte for byte.
-    expect(notice?.message).not.toBe(ingestText("retractionNoSource"));
     // What it does say is honest about not knowing: one of the declared limitations.
     expect(HONEST_LIMITATION_SENTENCES).toContain(notice?.message);
   });
@@ -1484,9 +1487,62 @@ describe("an unrecognised retraction code falls back to a limitation, never to a
         const message = noticeFor(new ApiError(503, code, said))?.message ?? "";
         expect(message).not.toBe("");
         expect(message).not.toMatch(WIKI_ABSENCE_WORDING);
-        expect(message).not.toBe(ingestText("retractionNoSource"));
         expect(HONEST_LIMITATION_SENTENCES).toContain(message);
       }
     }
+  });
+
+  it("answers the selector's own failure with OUR search, and refuses the wiki conclusion", () => {
+    // The server's code for "found no source we can tie to this document", plus the name it
+    // answered before that code existed. BOTH resolve to the same sentence here: an older
+    // deployment's code must not resurrect the claim the column behind it stopped supporting.
+    for (const code of ["source_identity_unresolved", "source_retraction_unavailable"]) {
+      for (const said of ["", "request failed with 503"]) {
+        const message = noticeFor(new ApiError(503, code, said))?.message ?? "";
+        expect(message).not.toBe("");
+        // Our search is the subject...
+        expect(message).toMatch(/no encontró ninguna fuente/);
+        // ...and the non-conclusion is stated instead of implied.
+        expect(message).toMatch(/no establece/);
+        expect(message).not.toMatch(WIKI_ABSENCE_WORDING);
+      }
+    }
+  });
+});
+
+/**
+ * TWO OUTCOMES, TWO SENTENCES, AND NEITHER CAN BE THE OTHER'S.
+ *
+ * A retraction leaves a tombstone that re-ingesting clears; a file deletion never will. If the
+ * two were rendered by one function, or by two sentences that said the same thing, the reader
+ * would act on the wrong one — re-ingest expecting a deleted file back, or assume the wiki
+ * still compiles content it no longer holds. So the KIND selects the sentence, exhaustively.
+ */
+describe("useIngest: a retraction and a file deletion are two outcomes, never one", () => {
+  it("gives each outcome its own sentence, and only the retraction promises reversibility", () => {
+    const retracted = documentOutcomeText({
+      kind: "retracted",
+      documentId: "d1",
+      filename: "contrato.pdf",
+    });
+    const deleted = documentOutcomeText({
+      kind: "deleted",
+      documentId: "d1",
+      filename: "contrato.pdf",
+    });
+
+    expect(retracted).toBe(ingestText("documentRetracted")("contrato.pdf"));
+    expect(deleted).toBe(ingestText("documentDeleted")("contrato.pdf"));
+    expect(retracted).not.toBe(deleted);
+
+    // The retraction's half: it can be cleared by re-ingesting the same file.
+    expect(retracted).toMatch(/Volver a ingerir el mismo archivo la deshace/);
+    expect(retracted).toMatch(/el archivo sigue aquí/);
+
+    // The deletion's half: no wiki source moved, and nothing brings the file back.
+    expect(deleted).toMatch(/No se tocó el wiki/);
+    expect(deleted).toMatch(/volver a ingerir no lo devuelve/);
+    // Neither may borrow the other's promise.
+    expect(deleted).not.toMatch(/Volver a ingerir el mismo archivo la deshace/);
   });
 });
