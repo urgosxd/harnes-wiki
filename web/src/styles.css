@@ -1625,6 +1625,17 @@ body {
 }
 
 /*
+ * A `findings` ROW'S ORDINAL IS A LABEL, SO IT WEARS NO AFFORDANCE: same mono token, NO underline.
+ * The dotted underline above is the one thing on this surface that says "this text is a door", and
+ * a row that stopped being one must stop looking like one - the page's own section holds the door.
+ */
+.kg-index__ordinal {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+/*
  * THE TIER CHIP, AND THE TWO TIERS DO NOT LOOK ALIKE.
  *
  * `HIGH` is the tier that can block a run, so it wears the weight and the solid edge; `MEDIUM` (and

@@ -960,14 +960,13 @@ export const INGEST_TEXTS = {
     /**
      * THE MARKER ON A ROW WHOSE DETAIL IS BEHIND A CLOSED SECTION, and the reason it is a STATE.
      *
-     * A row that points into a section nobody has opened looks exactly like a row that points at
-     * visible text, so a reader had to click one to find out - and the click looked like it did
-     * nothing, because the thing it pointed at was in the DOM and not on the screen. This says which
-     * rows those are BEFORE the click, and it disappears the moment the section opens: a permanent
-     * badge would misinform exactly as much as its absence did. The second half of the fix is the
-     * anchor itself, which opens the section through its own control and then lands.
+     * A row whose detail lives in a section nobody has opened looks exactly like a row whose detail
+     * is text right there, so this says which it is BEFORE anything is opened, and it disappears the
+     * moment the section opens: a permanent badge would misinform exactly as much as its absence
+     * did. The door is the SECTION'S OWN CONTROL (`dimensionFindingsToggle`), which is why this
+     * sentence names it instead of promising a click on the row: the row is a label, not a door.
      */
-    lintKgIndexCollapsedMarker: "detalle en una sección colapsada, el clic la abre",
+    lintKgIndexCollapsedMarker: "detalle en una sección colapsada, se abre con su control",
     /**
      * A row's source, in the WIRE'S OWN VOCABULARY and never translated: `questions`, `reported`
      * and `findings` are the producer's three surfaces, and a Spanish word here would be an
@@ -985,6 +984,17 @@ export const INGEST_TEXTS = {
      */
     lintKgIndexOrdinalIdentity: (source: "reported" | "findings", ordinal: number) =>
       `${source} #${ordinal}`,
+    /**
+     * The ordinal a `findings` row CARRIES AS ITS LABEL - and why it is a label and not a door.
+     *
+     * The findings page publishes no per-row node and no `findingId`, so every one of its rows used
+     * to be an anchor pointing at the SAME node: the page's own section. A real job draws 73 of
+     * those rows, which means 73 controls to one destination, on a screen where that destination
+     * already has its own door (`dimensionFindingsToggle`, `ver findings (73)`). A row therefore
+     * names WHERE the finding sits and nothing else, in the shortest form that reads as a position:
+     * `#1` ... `#73`, 1-based in RENDER order, because that is the order the reader counts.
+     */
+    lintKgIndexOrdinal: (ordinal: number) => `#${ordinal}`,
     /**
      * THE ONE LINE THAT KEEPS A HIGH AND A MEDIUM FROM LOOKING LIKE THE SAME THING.
      *

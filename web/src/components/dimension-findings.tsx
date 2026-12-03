@@ -119,11 +119,11 @@ export const DIMENSION_FINDINGS_TESTID = "lint-dimension-findings";
 /**
  * THE TOGGLE'S TEST ID, AND IT IS EXPORTED BECAUSE IT IS A CROSS-COMPONENT CONTRACT.
  *
- * The control lives in this file, but it is RESOLVED from another one: the KG's index opens a
- * collapsed section through that section's own control (`IngestJobView`, `revealThroughControl`),
- * and it has to find the control by a STABLE IDENTITY rather than by a loose `[aria-expanded]`
- * attribute - any future collapsible control rendered inside the section would match the attribute
- * too, and being clicked instead would look like an anchor that does nothing.
+ * The control lives in this file, but it is RESOLVED from another one: the KG's index reads this
+ * section's state off its own control (`IngestJobView`, `useSectionOpen`), and it has to find the
+ * control by a STABLE IDENTITY rather than by a loose `[aria-expanded]` attribute - any future
+ * collapsible control rendered inside the section would match the attribute too, and its state would
+ * be read as this section's.
  *
  * Once the selector is a test id, the string lives on two sides, and a bare literal written in both
  * would be the same lax coupling one level down - except it would fail at RUNTIME, on a click,

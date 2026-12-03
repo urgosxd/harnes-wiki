@@ -1482,10 +1482,10 @@ function DimensionLintCard({
         FOR THE KG the order IS the design: the INDEX first (one row per finding, which surface
         published it, its tier and its handle), the CONTRADICTIONS BLOCK directly below it as those
         rows' expansion - the message, the tier's hook and the token, drawn once - and the findings
-        page last, as a population of its own with its own door. The index's `findings` rows point at
-        that section, so the wrapper carries the id they land on AND the `data-detail-key` they match,
-        whether or not the page inside it is open (see `KgFindingsIndex`: a real node is not a visible
-        one, so the row says the section is closed and the anchor opens it before landing).
+        page last, as a population of its own with its own door. The index's `findings` rows carry
+        that section's `data-detail-key`, so a row still declares which node accounts for it, but
+        they are LABELS and not anchors: the page has no per-row node to land on, so its rows name
+        their ordinal and the section's own control remains the only way in.
 
         FOR THE WIKI nothing changes: it carries no contradictions (the producer judges them in the
         KG), so there is no index to draw and the page keeps the one list it always had.
@@ -1602,22 +1602,22 @@ function DimensionLintCard({
  * collapsed by its text: dropping a row because its message matches another would delete the fact
  * that a second surface informed it, which is the one thing these rows exist to show.
  *
- * ## A real node is not a VISIBLE node, and this index has both kinds of target
+ * ## A real node is not a VISIBLE node, and the `findings` rows are LABELS
  *
- * The `findings` rows point at the findings page's wrapper, and that wrapper is in the DOM while the
+ * The `findings` rows named the findings page's wrapper, and that wrapper is in the DOM while the
  * page inside it is not: the page draws its rows behind its own control, which starts closed. So an
- * anchor to it used to jump to a node with nothing in it and read as a dead row - the click appeared
- * to do nothing because the thing it pointed at was not on screen.
+ * anchor to it jumped to a node with nothing in it, and - because ONE section accounts for ALL of
+ * the page's rows - a real job drew 73 anchors to that same node. The section's own control
+ * (`ver findings (73)`) is the door; a row that shares it is not one.
  *
- * BOTH HALVES ARE NEEDED, and each answers a different moment:
+ * SO the `findings` row carries its ordinal as TEXT (`#1` ... `#73`, in render order) and no anchor,
+ * while a `questions` or `reported` row keeps its own per-row anchor, because those really do have a
+ * node of their own to land on.
  *
- *   - BEFORE the click, the row SAYS it belongs to a section that is closed (see the marker below),
- *     so the reader is not asked to click a row to find out;
- *   - ON the click, the anchor EXPANDS that section through the control's own state and then lands
- *     (see `revealThroughControl`). This file owns no "is it open" boolean: the marker is read off
- *     the control's own `aria-expanded` (see `useSectionOpen`), so the two halves cannot disagree
- *     with the control, and the marker disappears the moment the section opens instead of becoming
- *     a permanent label on a row that no longer needs one.
+ * THE MARKER STILL ANSWERS A DIFFERENT MOMENT: before anything is opened, the row SAYS its detail
+ * lives in a section that is closed. This file owns no "is it open" boolean - the marker is read off
+ * the control's own `aria-expanded` (see `useSectionOpen`), so it cannot disagree with the control,
+ * and it disappears the moment the section opens instead of becoming a permanent label.
  *
  * ## Scannable, not truncated
  *
@@ -1652,7 +1652,6 @@ function KgFindingsIndex({
     contradictions,
     pageRows: readKgPageRows(findingCount, page),
     blockId,
-    pageSectionId,
   });
   // ONE line for every way the same finding can reach this list twice: a collapsed `findingId`, or
   // two rows carrying the producer's own sentence. The notice never merges anything itself.
@@ -1747,29 +1746,41 @@ function KgFindingsIndex({
               </span>
 
               {/*
-                THE IDENTITY IS THE CONTROL. An anchor and not a disclosure: the target is a real
-                node with a real id (see `detailId`), so this link is navigation inside one
-                document, never a request. For a row whose detail lives behind a closed section the
-                click also OPENS that section first - through the control's own state, which is the
-                only owner of "is it open" - so the anchor lands on something a reader can see. For
-                every other row the handler returns on its first line and the browser's own in-page
-                navigation is the whole behaviour.
+                THE IDENTITY, AND WHICH KIND OF THING IT IS.
+
+                A `questions` or `reported` row is an ANCHOR: its detail is a node of its own, its id
+                written by the same helper the detail writes it with, so the link is navigation
+                inside one document and never a request.
+
+                A `findings` row is a LABEL, and it is NOT a door. The page publishes no per-row node
+                and no `findingId`, so every such row used to point at the SAME section - a real job
+                draws 73 of them, and 73 controls to one destination say nothing about the row they
+                sit on. The section below keeps its own control (`ver findings (N)`) as the ONLY way
+                in, and this row keeps its ordinal instead of pretending to be one.
               */}
-              <a
-                className="kg-index__link"
-                href={`#${row.detailId}`}
-                data-testid={`lint-kg-index-${dimension}-link`}
-                onClick={() => revealThroughControl(row, pageSectionId, dimension)}
-              >
-                {row.identity}
-              </a>
+              {row.detailId === undefined ? (
+                <span
+                  className="kg-index__ordinal"
+                  data-testid={`lint-kg-index-${dimension}-ordinal`}
+                >
+                  {row.identity}
+                </span>
+              ) : (
+                <a
+                  className="kg-index__link"
+                  href={`#${row.detailId}`}
+                  data-testid={`lint-kg-index-${dimension}-link`}
+                >
+                  {row.identity}
+                </a>
+              )}
 
               {/*
-                THE MARKER, AND WHY IT EXISTS BEFORE THE CLICK. A row that points into a closed
-                section looks identical to one that points at visible text, so a reader had no way to
-                know that clicking it would seem to do nothing. This says it while it is true and is
-                GONE the moment the section is open: it is a state of the section, not a label on the
-                row, and a permanent badge would misinform exactly as much as its absence did.
+                THE MARKER, AND WHY IT EXISTS BEFORE ANYTHING IS OPENED. A row whose detail lives in
+                a closed section looks identical to one whose detail is text right there, and this
+                says which it is while it is true. It is GONE the moment the section is open: it is a
+                state of the section, not a label on the row, and a permanent badge would misinform
+                exactly as much as its absence did.
               */}
               {row.behindControl && !sectionOpen && (
                 <span
@@ -1914,46 +1925,13 @@ function useSectionOpen(sectionId: string, dimension: DimensionName): boolean {
  * would be reported as "the anchor does nothing". A test id names the control itself, so a decoy
  * cannot capture either half of this pair.
  *
- * BOTH HALVES GO THROUGH HERE ON PURPOSE. `revealThroughControl` activates this control and
- * `useSectionOpen` reads its state; resolving it twice with two selectors is how the two would drift
- * apart into two opinions about the same section.
+ * resolves the control itself and reads its state; a second selector somewhere else is how the two
+ * would drift apart into two opinions about the same section.
  */
 function sectionControl(section: HTMLElement, dimension: DimensionName): HTMLElement | null {
   return section.querySelector<HTMLElement>(
     `[data-testid="${dimensionFindingsToggleTestId(dimension)}"]`,
   );
-}
-
-/**
- * WHERE AN ANCHOR INTO A CLOSED SECTION LANDS: the section opens FIRST, and the reader lands second.
- *
- * `.click()` ON THE EXISTING CONTROL IS THE WHOLE MECHANISM, and it is not a shortcut: the control is
- * the only owner of "is it open", so activating it is the one way to change that state without
- * opening a second source of truth beside it. A boolean of our own that the section never reads would
- * be a second truth with a scroll on top.
- *
- * ALREADY OPEN IS A NO-OP, and so is a row whose detail is drawn unconditionally: the control is now
- * found by identity and its own state decides, so the guard is `aria-expanded="false"` ON THAT
- * CONTROL - an already-open section is left open, and a row with no `behindControl` never gets here.
- * The scroll runs AFTER the click so that it lands on a node whose content exists by then - the target
- * itself is the section's wrapper, which is in the DOM either way, and the rows that fill it arrive
- * with the same commit.
- */
-function revealThroughControl(row: KgIndexRow, sectionId: string, dimension: DimensionName): void {
-  if (!row.behindControl) return;
-
-  const section = document.getElementById(sectionId);
-  if (section === null) return;
-  // FOUND BY IDENTITY (see `sectionControl`), so nothing else inside the section can be clicked on
-  // this row's behalf. The guard asks the control itself and not a remembered flag: clicking a
-  // control that is already open would CLOSE it, so "already open" stays a no-op.
-  const control = sectionControl(section, dimension);
-  if (control?.getAttribute("aria-expanded") === "false") control.click();
-
-  const detail = document.getElementById(row.detailId);
-  if (detail !== null && typeof detail.scrollIntoView === "function") {
-    detail.scrollIntoView({ block: "start" });
-  }
 }
 
 /** Where one row of the KG's index came from, in the wire's own vocabulary. */
@@ -1981,15 +1959,14 @@ interface KgIndexRow {
   readonly detailKey: string;
   /** A key unique to the ROW. Distinct from `detailKey` only where that half names a shared node. */
   readonly renderKey: string;
-  /** The DOM id of the node this row links to. Always a node that exists. */
-  readonly detailId: string;
+  /** The DOM id of the node this row links to, or absent when the row names a shared section. */
+  readonly detailId?: string;
   /**
    * Whether that node's CONTENT is drawn behind a control that starts collapsed.
    *
    * A real node is not a visible one: the wrapper exists on mount, the page inside it does not. A row
-   * with this set is marked while the section is closed and its anchor expands the section before it
-   * lands (see `revealThroughControl`); a row without it needs neither, because its detail is text on
-   * the page the moment the index is.
+   * with this set is MARKED while the section is closed (see the marker); a row without it is not,
+   * because its detail is text on the page the moment the index is.
    */
   readonly behindControl: boolean;
   /** The tier the wire gave THIS row. Absent only for a page entry that published none. */
@@ -2018,12 +1995,10 @@ function kgIndexRows({
   contradictions,
   pageRows,
   blockId,
-  pageSectionId,
 }: {
   contradictions: DimensionContradictionsReading | undefined;
   pageRows: readonly { readonly message: string; readonly threat: string | undefined }[];
   blockId: string;
-  pageSectionId: string;
 }): { readonly rows: readonly KgIndexRow[]; readonly collapsed: boolean } {
   const rows: KgIndexRow[] = [];
   const identified = new Set<string>();
@@ -2091,14 +2066,15 @@ function kgIndexRows({
   pageRows.forEach((finding, position) => {
     push({
       source: "findings",
-      // INTERIM for the same reason, and with one more consequence: the page draws its own rows
-      // inside its own section, behind its own door, so every one of these rows points at THAT
-      // SECTION rather than at a per-row anchor the page does not have.
-      identity: ingestText("lintKgIndexOrdinalIdentity")("findings", position + 1),
+      // INTERIM for the same reason, and with one consequence the anchor half used to hide: the
+      // page publishes no per-row node, so every one of these rows pointed at the SAME section - 73
+      // controls to one destination. The row therefore carries its ordinal as TEXT and no anchor
+      // (see `lintKgIndexOrdinal`); the section's own control is the only way in.
+      identity: ingestText("lintKgIndexOrdinal")(position + 1),
       detailKey: FINDINGS_SECTION_DETAIL_KEY,
       renderKey: `findings:${position}`,
-      detailId: pageSectionId,
-      // The page's rows are behind its own door, so the row says so and the anchor opens it first.
+      // NO `detailId`: there is no node of this row's own to land on, and naming the shared section
+      // here is exactly what turned every row into a door to it.
       behindControl: true,
       threat: finding.threat,
       token: undefined,
@@ -2117,7 +2093,17 @@ function kgIndexRows({
     )
     .map((entry) => entry.row);
 
-  return { rows: ordered, collapsed };
+  // THE PAGE'S ORDINALS ARE NUMBERED OVER THE RENDERED ORDER, not over the page's: the page's own
+  // position is provisional (a tier split inside the page would print `#7` above `#2`), and this
+  // number is what the reader counts on screen. Every other source keeps its own identity.
+  let ordinal = 0;
+  const numbered = ordered.map((row) =>
+    row.source === "findings"
+      ? { ...row, identity: ingestText("lintKgIndexOrdinal")(++ordinal) }
+      : row,
+  );
+
+  return { rows: numbered, collapsed };
 }
 
 /**

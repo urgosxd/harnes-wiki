@@ -3834,6 +3834,19 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     return within(index()).getAllByTestId("lint-kg-index-kg-row");
   }
 
+  /**
+   * The ordinal a `findings` row CARRIES AS TEXT.
+   *
+   * Read through its own test id and never through the row's `textContent`, because the row also
+   * carries the producer's message, the source chip and the handle: a `toContain("#1")` over the
+   * whole row would pass on a row that repeats the number in a chip and names nothing.
+   */
+  function ordinalOf(row: HTMLElement): string | null {
+    return (
+      row.querySelector<HTMLElement>('[data-testid="lint-kg-index-kg-ordinal"]')?.textContent ?? null
+    );
+  }
+
   it("draws ONE row per finding from all three surfaces, each naming the surface that published it", () => {
     renderKg({ questions: [question()], reported: [reported()], pageFindings: [listedFinding()], kgCount: 1 });
 
@@ -3881,7 +3894,8 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     expect(index().textContent ?? "").not.toContain(MESSAGE);
     // Every link lands on a node that EXISTS, and the question's link lands on the detail itself.
     const links = [...index().querySelectorAll("a[href^='#']")];
-    expect(links).toHaveLength(3);
+    // TWO links for three rows: the `findings` row is a LABEL, not a door (see the ordinal test).
+    expect(links).toHaveLength(2);
     for (const link of links) {
       const id = (link.getAttribute("href") ?? "").slice(1);
       expect(document.getElementById(id)).not.toBeNull();
@@ -4153,58 +4167,101 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
   });
 
   /*
+    THE ROW IS A LABEL, NOT A DOOR.
+
+    A `findings` row used to be an ANCHOR, and every one of them pointed at the SAME node: the page's
+    own section. A real job draws 73 of those rows, so the index drew 73 controls to ONE destination
+    - and the destination was the section the reader was already standing in front of, whose own
+    control already says `ver findings (73)`. The page publishes no per-row node and no `findingId`,
+    so the row can say WHERE the finding sits and nothing more: the ordinal, as TEXT. The section
+    keeps its own door, and the row keeps its source, its tier and its handle.
+  */
+  it("labels a findings row with its ordinal as text, and draws no door to the shared section", () => {
+    renderKg({
+      pageFindings: [listedFinding(), listedFinding({ message: '"x" contradicts "y"' })],
+      kgCount: 2,
+    });
+
+    const rows = indexRows();
+    expect(rows).toHaveLength(2);
+    // 1-based and READ OFF THE RENDER ORDER, not a constant: `#1` then `#2`.
+    expect(rows.map(ordinalOf)).toEqual(["#1", "#2"]);
+    // NO DOOR, and not merely a door that leads somewhere else: the row holds no anchor at all, and
+    // in particular none pointing at the one node all of them used to share.
+    for (const row of rows) {
+      expect(row.querySelectorAll("a")).toHaveLength(0);
+      expect(row.querySelector('a[href="#lint-dimension-page-findings-kg"]')).toBeNull();
+    }
+    // EVERYTHING ELSE ON THE ROW IS UNCHANGED: source, tier chip and the MEDIUM's absent handle.
+    const first = rows[0] as HTMLElement;
+    expect(within(first).getByTestId("lint-kg-index-kg-source").textContent).toBe(
+      ingestText("lintKgIndexSource")("findings"),
+    );
+    expect(within(first).getByTestId("lint-kg-index-kg-tier").getAttribute("data-threat")).toBe(
+      "MEDIUM",
+    );
+    expect(within(first).getByTestId("lint-kg-index-kg-handle").textContent).toBe(
+      ingestText("lintKgIndexInformational"),
+    );
+    // And the header still states the page's own population, in the wire's own words.
+    expect(within(index()).getByTestId("lint-kg-index-kg-count").textContent).toContain(
+      ingestText("lintKgIndexCountBySource")("findings", 2),
+    );
+  });
+
+  /*
     A REAL NODE IS NOT A VISIBLE NODE.
 
     The findings page's wrapper is in the DOM on mount; the page inside it is behind its own control,
-    which starts closed. So a `findings` index row used to point at a node that existed and showed
-    nothing: the click appeared to do nothing, because the thing it pointed at was not on screen. The
-    two halves of the fix are asserted separately below - the anchor OPENS the section before it
-    lands, and the row SAYS it belongs to a closed section until it is open - and the marker's second
-    assertion is what keeps it from turning into a permanent label.
+    which starts closed. A `findings` index row therefore names a section whose CONTENT is not on
+    screen, and the marker below is the row saying so while it is true. The door is the section's own
+    control - the row is a label and holds no anchor - and the marker is read off that control's
+    state, which is why it disappears the moment the section opens and never becomes a permanent
+    badge.
   */
-  it("opens the collapsed section its row points into, then lands on the detail", () => {
+  it("names the section that accounts for a findings row, and leaves the only door to it open", () => {
     renderKg({ questions: [question()], pageFindings: [listedFinding()], kgCount: 1 });
 
     const toggle = screen.getByTestId("lint-dimension-findings-kg-toggle");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    // Closed is ABSENT, not hidden: the rows the row points at are not in the DOM yet.
+    // Closed is ABSENT, not hidden: the rows the row belongs to are not in the DOM yet.
     expect(screen.queryAllByTestId("lint-dimension-findings-row")).toHaveLength(0);
 
     const row = indexRows().find((indexed) => indexed.getAttribute("data-source") === "findings");
     expect(row).toBeDefined();
-    const link = within(row as HTMLElement).getByTestId("lint-kg-index-kg-link");
-    fireEvent.click(link);
-
-    // THE SECTION'S OWN CONTROL reports it: the anchor went through the only owner of that state.
-    expect(screen.getByTestId("lint-dimension-findings-kg-toggle").getAttribute("aria-expanded")).toBe(
-      "true",
-    );
-    // The detail node exists AND carries the key this row matches, so the anchor is not a dead click.
-    const detail = document.getElementById((link.getAttribute("href") ?? "").slice(1));
+    // THE ROW NAMES a node that EXISTS, and that node carries the very key the row declares.
+    const detail = document.getElementById("lint-dimension-page-findings-kg");
     expect(detail).not.toBeNull();
     expect(detail?.getAttribute("data-detail-key")).toBe(
       (row as HTMLElement).getAttribute("data-detail-key"),
     );
-    // And what the door was hiding is now drawn: the section opened before the landing.
+    // AND THE DOOR IS THE SECTION'S OWN: the row holds no anchor, so the only way in is the control
+    // whose state the marker above reads.
+    expect((row as HTMLElement).querySelector("a")).toBeNull();
+    fireEvent.click(toggle);
+
+    // THE SECTION'S OWN CONTROL reports it: it is the only owner of "is it open".
+    expect(screen.getByTestId("lint-dimension-findings-kg-toggle").getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    // And what the door was hiding is drawn now.
     expect(screen.getAllByTestId("lint-dimension-findings-row")).toHaveLength(1);
   });
 
   /*
-    THE ANCHOR BINDS THE SECTION'S CONTROL BY IDENTITY, NOT BY ATTRIBUTE.
+    THE MARKER'S STATE IS READ FROM THE SECTION'S CONTROL BY IDENTITY, NOT BY ATTRIBUTE.
 
-    `revealThroughControl` used to resolve the control with `[aria-expanded="false"]`, which is a
-    dependency on DOM neighbours the anchor does not own: the first collapsible control anyone
-    rendered inside that section would be the one activated, and the symptom - "the anchor does
-    nothing" - names neither the row nor the decoy. This fixture puts exactly such a control inside
-    the section and FIRST in document order, so the loose attribute selector resolves to it.
+    `useSectionOpen` resolves the control with `[data-testid=...]`, and it used to be the anchor's
+    mechanism that did so with a loose `[aria-expanded]`: a dependency on DOM neighbours the reader
+    does not own, where the first collapsible control anyone rendered inside that section would be
+    the one read. This fixture puts exactly such a control inside the section and FIRST in document
+    order, so a loose attribute selector reads the decoy and never sees the section open.
 
-    THE THREE FACTS ARE READ IN THE ONLY ORDER THAT MEANS ANYTHING, and they are asserted together:
-    the section's control opened, the decoy did NOT, and the detail the row promises is present with
-    the key the row declared. (1) is what makes (2) a fact rather than an absence - "the decoy was
-    not clicked" would also pass if the anchor had clicked nothing at all, which is the dead link
-    this whole fix exists to prevent.
+    THE THREE FACTS ARE READ IN THE ONLY ORDER THAT MEANS ANYTHING: the marker was there, the
+    section's control opened, and the decoy was touched by nobody. (1) is what makes (3) a fact
+    rather than an absence - "the decoy was not clicked" would also pass if nothing had happened.
   */
-  it("clicks the section's own control, not a decoy inside it that also declares aria-expanded", () => {
+  it("reads the section's own control for the marker, not a decoy inside it that also says aria-expanded", async () => {
     renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
 
     const section = document.getElementById("lint-dimension-page-findings-kg") as HTMLElement;
@@ -4216,28 +4273,21 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     decoy.addEventListener("click", () => decoy.setAttribute("aria-expanded", "true"));
     section.prepend(decoy);
 
-    const row = indexRows().find((indexed) => indexed.getAttribute("data-source") === "findings");
-    expect(row).toBeDefined();
-    const link = within(row as HTMLElement).getByTestId("lint-kg-index-kg-link");
-    fireEvent.click(link);
+    const row = indexRows()[0] as HTMLElement;
+    // (1) THE MARKER IS THERE, read off the section's own control and not off the decoy.
+    expect(within(row).getByTestId("lint-kg-index-kg-collapsed")).toBeDefined();
 
-    // (1) THE SECTION'S OWN CONTROL opened: the anchor went through the only owner of that state.
-    expect(screen.getByTestId("lint-dimension-findings-kg-toggle").getAttribute("aria-expanded")).toBe(
-      "true",
-    );
-    // (2) THE DECOY IS UNTOUCHED, read off the decoy's own attribute and not off a spy.
+    fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
+
+    // (2) THE SECTION'S OWN CONTROL opened, and the state it reports reaches the row.
+    await waitFor(() => {
+      expect(within(row).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
+    });
+    // (3) THE DECOY IS UNTOUCHED, read off its own attribute and not off a spy.
     expect(decoy.getAttribute("aria-expanded")).toBe("false");
-    // (3) AND THE LANDING IS REAL: the detail node exists and carries the row's own match key.
-    const detail = document.getElementById((link.getAttribute("href") ?? "").slice(1));
-    expect(detail).not.toBeNull();
-    expect(detail?.getAttribute("data-detail-key")).toBe(
-      (row as HTMLElement).getAttribute("data-detail-key"),
-    );
-    // The door really opened: what it was hiding is drawn now.
-    expect(screen.getAllByTestId("lint-dimension-findings-row")).toHaveLength(1);
   });
 
-  it("marks a row whose detail is collapsed, and stops marking it once the section is open", async () => {
+  it("marks a findings row while its section is collapsed, and stops once the section is open", async () => {
     renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
 
     const row = indexRows()[0] as HTMLElement;
@@ -4246,22 +4296,11 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
       ingestText("lintKgIndexCollapsedMarker"),
     );
 
-    // OPENED BY THE ROW'S OWN ANCHOR: the marker is a STATE of the section, so it goes with it.
-    fireEvent.click(within(row).getByTestId("lint-kg-index-kg-link"));
-    await waitFor(() => {
-      expect(within(row).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
-    });
-
-    cleanup();
-
-    // OPENED BY THE SECTION'S OWN CONTROL: the same disappearance, because there is ONE source of
-    // truth for "is it open" and this marker is read off it.
-    renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
-    const again = indexRows()[0] as HTMLElement;
-    expect(within(again).getByTestId("lint-kg-index-kg-collapsed")).toBeDefined();
+    // OPENED BY THE SECTION'S OWN CONTROL: there is ONE source of truth for "is it open", and this
+    // marker is read off it, so it goes when the section goes.
     fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
     await waitFor(() => {
-      expect(within(again).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
+      expect(within(row).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
     });
   });
 
