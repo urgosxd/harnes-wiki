@@ -3332,9 +3332,18 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
     /*
       WHAT IS FORBIDDEN IS THE TOTAL, not the duplicate row. `2` here would be the one number this
       block must never draw: it counts a single finding twice and reports the sum as a measurement.
-      The fixture carries no digit of its own, so every number found IS a number the block drew.
+      The rule is now read off the DECLARED COUNTS - every digit in the block is not a usable set any
+      more, because the rows inside it carry ordinals (`reported #1`) that are identities and not
+      counts - so the pin names the count nodes themselves: one per surface, each its own number,
+      and no node anywhere that states the total.
     */
-    expect(text.match(/\d+/g) ?? []).toEqual(["1", "1"]);
+    const declared = [...(blockOf() as HTMLElement).querySelectorAll<HTMLElement>("[data-source-count]")]
+      .map((node) => node.textContent);
+    expect(declared).toEqual([
+      ingestText("lintKgIndexCountBySource")("questions", 1),
+      ingestText("lintKgIndexCountBySource")("reported", 1),
+    ]);
+    expect((blockOf() as HTMLElement).querySelectorAll("[data-row-count]")).toHaveLength(0);
   });
 
   it("draws the token only when the wire carries one, and never an `undefined` or a `NaN`", () => {
@@ -3486,32 +3495,53 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
     /*
       A resolve action, if one is ever added, MUST be gated on `token` presence and NEVER on threat:
       a MEDIUM question arrives with no handle, so a threat-based gate would draw a control that
-      resolves nothing. Until that gate exists there is no control here at all - the block is text.
+      resolves nothing. Until that gate exists there is no ACTING control here at all - the only
+      control the block draws is a row's anchor into this same document, which navigates and rules
+      on nothing.
     */
     expect(
-      (block as HTMLElement).querySelectorAll("button, a, input, select, textarea, form"),
+      (block as HTMLElement).querySelectorAll(
+        'button, input, select, textarea, form, [role="button"], [contenteditable]',
+      ),
     ).toHaveLength(0);
+    const links = [...(block as HTMLElement).querySelectorAll("a")];
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      // A LINK, and never a route: in-document, and it lands on a node that exists.
+      const id = (link.getAttribute("href") ?? "").slice(1);
+      expect((link.getAttribute("href") ?? "").startsWith("#")).toBe(true);
+      expect(document.getElementById(id)).not.toBeNull();
+    }
   });
 
   /*
-    THE DETAIL BLOCK ITSELF STILL CARRIES NO CONTROL, and the re-scoped pin for the WHOLE arrangement
-    - index plus detail - lives in the index suite below, where it can see both sections. What is
-    asserted HERE is only that the block below is text: a row that carries a `res_` handle is a row,
-    not a button, and a link to it lives above.
+    THE DETAIL ROWS THEMSELVES STILL CARRY NO CONTROL, and the pin for the WHOLE arrangement lives in
+    the index suite below, where it can see both sections and every row. What is asserted HERE is
+    only that the detail is text: a row that carries a `res_` handle is a row, not a button, and the
+    link to it is the row above it - the one the section draws for itself.
   */
-  it("keeps the detail block text-only: the link to it lives above, the acting control lives nowhere", () => {
+  it("keeps the detail rows text-only: the link to them lives in the rows above, no control acts", () => {
     // A fixture that DOES carry a token, so the pin stands exactly where the temptation is.
     renderKg(parse(ONE_OF_EACH));
 
     const block = blockOf();
     expect(block).not.toBeNull();
+    const detail = [
+      ...(block as HTMLElement).querySelectorAll<HTMLElement>(
+        '[data-testid="lint-dimension-contradictions-kg-question"]',
+      ),
+      ...(block as HTMLElement).querySelectorAll<HTMLElement>(
+        '[data-testid="lint-dimension-contradictions-kg-reported"]',
+      ),
+    ];
+    expect(detail.length).toBeGreaterThan(0);
     const ACTING =
       "button, a, input, select, textarea, form, " +
       '[role="button"], [role="link"], [role="textbox"], [role="searchbox"], ' +
       '[role="combobox"], [role="checkbox"], [role="radio"], [role="switch"], ' +
       '[role="slider"], [role="spinbutton"], [role="menuitem"], [role="option"], ' +
       "[contenteditable], [tabindex]";
-    expect((block as HTMLElement).querySelectorAll(ACTING)).toHaveLength(0);
+    for (const node of detail) expect(node.querySelectorAll(ACTING)).toHaveLength(0);
   });
 
   /*
@@ -3708,24 +3738,25 @@ describe("IngestJobView: the KG's semantic contradictions, a separate origin bes
 /**
  * WHAT THIS SUITE PINS, AND WHY THE SPLIT IS THE POINT
  *
- * The KG's findings were painted in five places and none of them was the index: three tier rows in
+ * The KG's findings were painted in five places and none of them was an index: three tier rows in
  * the box, the findings page in its own block behind its own door, and `questions`/`reported` in a
  * contradictions block further down. A HIGH that lived only in `contradictions.questions[]` DID
  * render - below the tiers, in a third shape - while the list an operator reads as the index sat
  * collapsed somewhere else. Nothing was missing; nothing was together.
  *
- * So the top is now ONE row per finding from all three surfaces, each row naming the surface that
- * published it and carrying the tier the wire gave it, ORDERED by `THREAT_ORDER` (HIGH before
- * MEDIUM) instead of partitioned into sections. Below it sits the contradictions block, which is
- * those rows' EXPANSION and not a second rendering of them: the row is an ANCHOR to the detail's id,
- * and the detail carries the message that quotes both assertions, the tier's row hook and the token
- * - once. The findings page keeps its own section, its own door and its own counts, because it is a
- * different population and it is not joined to the contradictions block.
+ * The rows were then collected into ONE list above both sections, and each row named its surface and
+ * carried the tier the wire gave it, ordered by `THREAT_ORDER` (HIGH before MEDIUM). The rows are now
+ * drawn INSIDE the section that owns them - the `questions` and `reported` rows in the contradictions
+ * block, the `findings` rows in the findings page's own section - and the DETAIL below each list is
+ * those rows' expansion and not a second rendering of them: a `questions` row is an ANCHOR to the
+ * detail's id, and the detail carries the message that quotes both assertions, the tier's row hook
+ * and the token - once. The findings page keeps its own section, its own door and its own counts,
+ * because it is a different population and it is not joined to the contradictions block.
  *
  * The pins below are written so each one dies on the defect it exists for: a row per surface instead
  * of per finding, a section named after a tier, a row that copies the detail, a link that lands
- * nowhere, a silently dropped row, a MEDIUM that reads as a HIGH missing a field, and an index that
- * moved a number.
+ * nowhere, a silently dropped row, a MEDIUM that reads as a HIGH missing a field, an index that
+ * moved a number, and - since the split - a row drawn in the section next door.
  */
 describe("IngestJobView: the KG's index, one row per finding, and the block below as its detail", () => {
   function dimension(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
@@ -3826,12 +3857,40 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     );
   }
 
+  /**
+   * The contradictions section's own list - the block's oldest id, and it still names one list.
+   *
+   * A row lives in the section that expands it, so there are TWO lists and each has its own ids: a
+   * query can never read one section's population as the other's.
+   */
   function index(): HTMLElement {
     return screen.getByTestId("lint-kg-index-kg");
   }
 
   function indexRows(): readonly HTMLElement[] {
     return within(index()).getAllByTestId("lint-kg-index-kg-row");
+  }
+
+  /** The findings section's own list, inside the page's wrapper. */
+  function findingsIndex(): HTMLElement {
+    return screen.getByTestId("lint-kg-index-kg-findings");
+  }
+
+  function findingsRows(): readonly HTMLElement[] {
+    return within(findingsIndex()).getAllByTestId("lint-kg-index-kg-findings-row");
+  }
+
+  /** The DETAIL rows the contradictions section draws below its own list: the expansion, not a copy. */
+  function contradictionsDetailRows(): readonly HTMLElement[] {
+    const block = screen.getByTestId("lint-dimension-contradictions-kg");
+    return [
+      ...block.querySelectorAll<HTMLElement>(
+        '[data-testid="lint-dimension-contradictions-kg-question"]',
+      ),
+      ...block.querySelectorAll<HTMLElement>(
+        '[data-testid="lint-dimension-contradictions-kg-reported"]',
+      ),
+    ];
   }
 
   /**
@@ -3843,32 +3902,40 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
    */
   function ordinalOf(row: HTMLElement): string | null {
     return (
-      row.querySelector<HTMLElement>('[data-testid="lint-kg-index-kg-ordinal"]')?.textContent ?? null
+      row.querySelector<HTMLElement>('[data-testid="lint-kg-index-kg-findings-ordinal"]')
+        ?.textContent ?? null
     );
   }
 
-  it("draws ONE row per finding from all three surfaces, each naming the surface that published it", () => {
+  it("draws ONE row per finding from all three surfaces, each inside the section that owns it", () => {
     renderKg({ questions: [question()], reported: [reported()], pageFindings: [listedFinding()], kgCount: 1 });
 
-    const rows = indexRows();
-    // Three surfaces, three rows - and the population is counted PER SOURCE, never summed.
-    expect(rows).toHaveLength(3);
-    expect(rows.map((row) => row.getAttribute("data-source"))).toEqual([
+    // Three surfaces, three rows - and every row is in the section that expands it, never in both.
+    const contradictions = indexRows();
+    const page = findingsRows();
+    expect(contradictions.map((row) => row.getAttribute("data-source"))).toEqual([
       "questions",
       "reported",
-      "findings",
     ]);
-    for (const source of ["questions", "reported", "findings"] as const) {
-      expect(rows.filter((row) => row.getAttribute("data-source") === source)).toHaveLength(1);
-    }
+    expect(page.map((row) => row.getAttribute("data-source"))).toEqual(["findings"]);
+    // The population is counted PER SOURCE, and each count is stated where its rows live.
+    expect([...index().querySelectorAll("[data-source-count]")].map((node) => node.textContent)).toEqual([
+      ingestText("lintKgIndexCountBySource")("questions", 1),
+      ingestText("lintKgIndexCountBySource")("reported", 1),
+    ]);
+    expect(
+      [...findingsIndex().querySelectorAll("[data-source-count]")].map((node) => node.textContent),
+    ).toEqual([ingestText("lintKgIndexCountBySource")("findings", 1)]);
     // The label is VISIBLE, and it is the wire's own token, not a translation of it.
     expect(
-      rows.map((row) => within(row).getByTestId("lint-kg-index-kg-source").textContent),
+      contradictions.map((row) => within(row).getByTestId("lint-kg-index-kg-source").textContent),
     ).toEqual([
       ingestText("lintKgIndexSource")("questions"),
       ingestText("lintKgIndexSource")("reported"),
-      ingestText("lintKgIndexSource")("findings"),
     ]);
+    expect(within(page[0] as HTMLElement).getByTestId("lint-kg-index-kg-findings-source").textContent).toBe(
+      ingestText("lintKgIndexSource")("findings"),
+    );
   });
 
   it("orders the rows HIGH before MEDIUM through `THREAT_ORDER`, and names no section after a tier", () => {
@@ -3881,10 +3948,12 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     });
 
     expect(indexRows().map((row) => row.getAttribute("data-threat"))).toEqual(["HIGH", "MEDIUM"]);
-    // ONE list and ONE heading: a heading named HIGH or MEDIUM would be a second owner of a
-    // row-level fact, and two owners drift.
+    // ONE list and ONE heading per section: a heading named HIGH or MEDIUM would be a second owner
+    // of a row-level fact, and two owners drift.
     expect(index().querySelectorAll("ul")).toHaveLength(1);
     expect(index().querySelectorAll("h4, h5")).toHaveLength(1);
+    // No findings row was published, so that section draws no list at all - never an empty one.
+    expect(screen.queryByTestId("lint-kg-index-kg-findings")).toBeNull();
   });
 
   it("POINTS at the detail instead of copying it: the message lives in the block below, once", () => {
@@ -3939,18 +4008,19 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
 
     const rows = indexRows();
     // NO TEXT-BASED DEDUPE: dropping a row by its message would delete the surface that sent it.
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(2);
+    // The page's row is the third one, and it is in ITS section: the split moves rows, it drops none.
+    expect(findingsRows()).toHaveLength(1);
     // What makes it read as one finding reported twice is the SOURCE, visible on every row.
-    expect(rows.map((row) => row.getAttribute("data-source"))).toEqual([
-      "questions",
-      "reported",
-      "findings",
-    ]);
+    expect(rows.map((row) => row.getAttribute("data-source"))).toEqual(["questions", "reported"]);
+    // The explanation lives with the rows it explains: the two surfaces that share a sentence.
     const explained = within(index()).getByTestId("lint-kg-index-kg-duplicate");
     expect(explained.textContent).toBe(ingestText("lintKgIndexDuplicate"));
     // It says a finding informed by two surfaces is ONE finding, and names no row.
     expect(explained.textContent).not.toContain("kgf:install-ci");
     expect(explained.textContent).not.toContain(MESSAGE);
+    // A single row has nothing to explain, so its own section says nothing about repetition.
+    expect(within(findingsIndex()).queryByTestId("lint-kg-index-kg-findings-duplicate")).toBeNull();
   });
 
   it("collapses rows that share a `findingId`, and only those", () => {
@@ -4045,10 +4115,11 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
   it("draws the index and the detail OPEN by default, and leaves the page to its own door", () => {
     renderKg({ questions: [question()], pageFindings: [listedFinding()], kgCount: 1 });
 
-    // No click anywhere: the index and the block below are in the DOM on mount.
-    expect(indexRows()).toHaveLength(2);
+    // No click anywhere: each section's row list and the detail it expands are in the DOM on mount.
+    expect(indexRows()).toHaveLength(1);
+    expect(findingsRows()).toHaveLength(1);
     expect(screen.getByTestId("lint-dimension-contradictions-kg-question")).toBeDefined();
-    // The findings page is a population of its own: its rows stay behind ITS control, unchanged.
+    // The findings page's PRODUCER rows are its own population: they stay behind ITS control.
     expect(screen.queryAllByTestId("lint-dimension-findings-row")).toHaveLength(0);
     expect(screen.getByTestId("lint-dimension-findings-kg-toggle")).toBeDefined();
     fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
@@ -4075,7 +4146,12 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
       kgCount: 1,
     });
 
-    const scope = [index(), screen.getByTestId("lint-dimension-contradictions-kg")];
+    const scope = [
+      index(),
+      findingsIndex(),
+      screen.getByTestId("lint-dimension-contradictions-kg"),
+      screen.getByTestId("lint-dimension-box-kg"),
+    ];
     const ACTING =
       "form, input, select, textarea, [contenteditable], " +
       '[role="button"], [role="textbox"], [role="searchbox"], [role="combobox"], ' +
@@ -4095,16 +4171,22 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     }
 
     // The one kind of control here is a link INTO THIS DOCUMENT, never a route and never a request.
-    const links = [...index().querySelectorAll("a")];
-    expect(links.length).toBeGreaterThan(0);
-    for (const link of links) {
-      expect((link.getAttribute("href") ?? "").startsWith("#")).toBe(true);
+    // Both sections are read: a row's anchor is allowed wherever its section draws it.
+    for (const section of [index(), findingsIndex()]) {
+      for (const link of section.querySelectorAll("a")) {
+        expect((link.getAttribute("href") ?? "").startsWith("#")).toBe(true);
+      }
     }
+    expect([...index().querySelectorAll("a")].length).toBeGreaterThan(0);
+    // The section that holds the page's rows draws NO anchor at all: those rows are labels.
+    expect(findingsIndex().querySelectorAll("a")).toHaveLength(0);
 
     // The handle is drawn and NEVER wired: the token's own node is text, and it is in the block.
     const detail = screen.getByTestId("lint-dimension-contradictions-kg");
     expect(detail.querySelector(".dimension__contradictions-token")?.textContent).toBe("res_9f2");
-    expect(detail.querySelectorAll("button, a, [tabindex]")).toHaveLength(0);
+    for (const row of contradictionsDetailRows()) {
+      expect(row.querySelectorAll("button, a, [tabindex]")).toHaveLength(0);
+    }
   });
 
   it("changes NO count: the box's numbers and `lintReconciliation` answer the same with and without the index", () => {
@@ -4159,7 +4241,9 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
   it("draws no index at all when the KG published nothing to point at", () => {
     renderKg();
 
+    // Neither section draws a list: a section with no rows is not drawn as an empty one.
     expect(screen.queryByTestId("lint-kg-index-kg")).toBeNull();
+    expect(screen.queryByTestId("lint-kg-index-kg-findings")).toBeNull();
     // The contradictions block still answers for itself: its verdict is not the index's.
     expect(screen.getByTestId("lint-dimension-contradictions-kg-strip").textContent).toBe(
       ingestText("lintContradictionsClear"),
@@ -4182,8 +4266,10 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
       kgCount: 2,
     });
 
-    const rows = indexRows();
+    // The rows live in the findings section - the one whose page they belong to - and nowhere else.
+    const rows = findingsRows();
     expect(rows).toHaveLength(2);
+    expect(screen.queryByTestId("lint-kg-index-kg")).toBeNull();
     // 1-based and READ OFF THE RENDER ORDER, not a constant: `#1` then `#2`.
     expect(rows.map(ordinalOf)).toEqual(["#1", "#2"]);
     // NO DOOR, and not merely a door that leads somewhere else: the row holds no anchor at all, and
@@ -4194,17 +4280,17 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     }
     // EVERYTHING ELSE ON THE ROW IS UNCHANGED: source, tier chip and the MEDIUM's absent handle.
     const first = rows[0] as HTMLElement;
-    expect(within(first).getByTestId("lint-kg-index-kg-source").textContent).toBe(
+    expect(within(first).getByTestId("lint-kg-index-kg-findings-source").textContent).toBe(
       ingestText("lintKgIndexSource")("findings"),
     );
-    expect(within(first).getByTestId("lint-kg-index-kg-tier").getAttribute("data-threat")).toBe(
-      "MEDIUM",
-    );
-    expect(within(first).getByTestId("lint-kg-index-kg-handle").textContent).toBe(
+    expect(
+      within(first).getByTestId("lint-kg-index-kg-findings-tier").getAttribute("data-threat"),
+    ).toBe("MEDIUM");
+    expect(within(first).getByTestId("lint-kg-index-kg-findings-handle").textContent).toBe(
       ingestText("lintKgIndexInformational"),
     );
-    // And the header still states the page's own population, in the wire's own words.
-    expect(within(index()).getByTestId("lint-kg-index-kg-count").textContent).toContain(
+    // And the header still states the page's own population, in the wire's own words - as ITS number.
+    expect(within(findingsIndex()).getByTestId("lint-kg-index-kg-findings-count").textContent).toBe(
       ingestText("lintKgIndexCountBySource")("findings", 2),
     );
   });
@@ -4227,8 +4313,12 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     // Closed is ABSENT, not hidden: the rows the row belongs to are not in the DOM yet.
     expect(screen.queryAllByTestId("lint-dimension-findings-row")).toHaveLength(0);
 
-    const row = indexRows().find((indexed) => indexed.getAttribute("data-source") === "findings");
-    expect(row).toBeDefined();
+    // The row is INSIDE the very section it names: the wrapper holds its list.
+    const row = findingsRows()[0] as HTMLElement;
+    expect(row.getAttribute("data-source")).toBe("findings");
+    expect((document.getElementById("lint-dimension-page-findings-kg") as HTMLElement).contains(row)).toBe(
+      true,
+    );
     // THE ROW NAMES a node that EXISTS, and that node carries the very key the row declares.
     const detail = document.getElementById("lint-dimension-page-findings-kg");
     expect(detail).not.toBeNull();
@@ -4237,7 +4327,7 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     );
     // AND THE DOOR IS THE SECTION'S OWN: the row holds no anchor, so the only way in is the control
     // whose state the marker above reads.
-    expect((row as HTMLElement).querySelector("a")).toBeNull();
+    expect(row.querySelector("a")).toBeNull();
     fireEvent.click(toggle);
 
     // THE SECTION'S OWN CONTROL reports it: it is the only owner of "is it open".
@@ -4273,15 +4363,15 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     decoy.addEventListener("click", () => decoy.setAttribute("aria-expanded", "true"));
     section.prepend(decoy);
 
-    const row = indexRows()[0] as HTMLElement;
+    const row = findingsRows()[0] as HTMLElement;
     // (1) THE MARKER IS THERE, read off the section's own control and not off the decoy.
-    expect(within(row).getByTestId("lint-kg-index-kg-collapsed")).toBeDefined();
+    expect(within(row).getByTestId("lint-kg-index-kg-findings-collapsed")).toBeDefined();
 
     fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
 
     // (2) THE SECTION'S OWN CONTROL opened, and the state it reports reaches the row.
     await waitFor(() => {
-      expect(within(row).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
+      expect(within(row).queryByTestId("lint-kg-index-kg-findings-collapsed")).toBeNull();
     });
     // (3) THE DECOY IS UNTOUCHED, read off its own attribute and not off a spy.
     expect(decoy.getAttribute("aria-expanded")).toBe("false");
@@ -4290,9 +4380,9 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
   it("marks a findings row while its section is collapsed, and stops once the section is open", async () => {
     renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
 
-    const row = indexRows()[0] as HTMLElement;
+    const row = findingsRows()[0] as HTMLElement;
     expect(row.getAttribute("data-source")).toBe("findings");
-    expect(within(row).getByTestId("lint-kg-index-kg-collapsed").textContent).toBe(
+    expect(within(row).getByTestId("lint-kg-index-kg-findings-collapsed").textContent).toBe(
       ingestText("lintKgIndexCollapsedMarker"),
     );
 
@@ -4300,7 +4390,7 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     // marker is read off it, so it goes when the section goes.
     fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
     await waitFor(() => {
-      expect(within(row).queryByTestId("lint-kg-index-kg-collapsed")).toBeNull();
+      expect(within(row).queryByTestId("lint-kg-index-kg-findings-collapsed")).toBeNull();
     });
   });
 
@@ -4334,25 +4424,108 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     );
     renderKg({ pageFindings: many, kgCount: 250 });
 
-    const header = index().querySelector(".kg-index__header");
+    const header = findingsIndex().querySelector(".kg-index__header");
     expect(header).not.toBeNull();
-    // The header is the FIRST thing in the index, and the heading and the count are both inside it.
-    expect(index().firstElementChild).toBe(header);
+    // The header is the FIRST thing in the list, and the heading and the count are both inside it.
+    expect(findingsIndex().firstElementChild).toBe(header);
     expect(header?.querySelector(".kg-index__title")).not.toBeNull();
 
-    const rows = indexRows();
-    const count = within(index()).getByTestId("lint-kg-index-kg-count");
+    const rows = findingsRows();
+    const count = within(findingsIndex()).getByTestId("lint-kg-index-kg-findings-count");
     expect(header?.contains(count)).toBe(true);
-    // NO CAP: the count is the number of rows RENDERED, and it is stated in words and as a hook.
+    // NO CAP: the count is the number of rows RENDERED, stated per surface and never as a total.
     expect(rows).toHaveLength(250);
-    expect(count.getAttribute("data-row-count")).toBe(String(rows.length));
     expect(count.textContent).toContain(String(rows.length));
+    expect(count.textContent).toBe(ingestText("lintKgIndexCountBySource")("findings", 250));
     // Nothing is declared as withheld, because nothing is: no truncation sentence anywhere here.
-    expect(index().textContent ?? "").not.toMatch(/mostrando|omitid|truncad/i);
+    expect(findingsIndex().textContent ?? "").not.toMatch(/mostrando|omitid|truncad/i);
     // And it STICKS: the declaration is inline precisely so this pin can exist - jsdom applies no
     // external stylesheet, so a rule in `styles.css` would be a claim no test could contradict.
     expect((header as HTMLElement).style.position).toBe("sticky");
     expect((header as HTMLElement).style.top).toBe("0px");
+  });
+
+  /*
+    EVERY ROW LIVES IN ITS OWN SECTION.
+
+    The rows were ONE list above both sections that expand them: a `questions` row, a `reported` row
+    and a page row sat in the same `<ul>`, and the section each one belongs to was drawn somewhere
+    else on the screen. The split is WHERE a row lives and not what a row says, so these pins are
+    written against the SECTION CONTAINER - the row is looked for INSIDE the section that owns it.
+
+    AND THE SELECTOR IS NOT A BLOCK'S TEST ID, on purpose: `[data-source][data-detail-key]` is the
+    marker of an index row wherever a block draws it, so a query that comes back empty says "no row
+    of this section is in its section" instead of "this build stopped naming a node" - the second
+    would be a missing id wearing the first's failure.
+  */
+  function indexedRowsIn(section: HTMLElement): readonly HTMLElement[] {
+    return [...section.querySelectorAll<HTMLElement>("[data-source][data-detail-key]")];
+  }
+
+  /** The findings page's own section: the wrapper the page's detail key names. */
+  function findingsSection(): HTMLElement {
+    const section = document.getElementById("lint-dimension-page-findings-kg");
+    expect(section).not.toBeNull();
+    return section as HTMLElement;
+  }
+
+  function contradictionsSection(): HTMLElement {
+    return screen.getByTestId("lint-dimension-contradictions-kg");
+  }
+
+  it("renders a contradictions row INSIDE the contradictions section", () => {
+    renderKg({ questions: [question()] });
+
+    // The row that belongs to this section is IN it, and it is the only one there.
+    expect(indexedRowsIn(contradictionsSection()).map((row) => row.getAttribute("data-source"))).toEqual([
+      "questions",
+    ]);
+    expect(findingsSection().querySelectorAll("[data-source][data-detail-key]")).toHaveLength(0);
+  });
+
+  it("renders a findings row INSIDE the findings section, and NOT inside the contradictions one", () => {
+    renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
+
+    expect(indexedRowsIn(findingsSection()).map((row) => row.getAttribute("data-source"))).toEqual([
+      "findings",
+    ]);
+    expect(indexedRowsIn(contradictionsSection())).toHaveLength(0);
+  });
+
+  it("states, in EACH section, a count per surface equal to the rows that section holds", () => {
+    renderKg({
+      questions: [question()],
+      reported: [reported()],
+      pageFindings: [listedFinding(), listedFinding({ message: '"x" contradicts "y"' })],
+      kgCount: 2,
+    });
+
+    /*
+      What one section DECLARES about a surface, beside what it actually HOLDS of it. Equal, or the
+      section is lying about its own population - and the number is the SURFACE'S OWN: the two
+      surfaces that hold one finding each declare 1 and 1, never the 2 they add up to, because a
+      total over surfaces counts a single finding twice (see the block's own no-total pin).
+    */
+    const declared = (section: HTMLElement, source: "questions" | "reported" | "findings") => {
+      const held = indexedRowsIn(section).filter(
+        (row) => row.getAttribute("data-source") === source,
+      ).length;
+      const node = section.querySelector<HTMLElement>(`[data-source-count="${source}"]`);
+      return { declared: node?.textContent ?? null, held };
+    };
+    const expected = (source: "questions" | "reported" | "findings", held: number) => ({
+      declared: ingestText("lintKgIndexCountBySource")(source, held),
+      held,
+    });
+    expect(declared(contradictionsSection(), "questions")).toEqual(expected("questions", 1));
+    expect(declared(contradictionsSection(), "reported")).toEqual(expected("reported", 1));
+    expect(declared(findingsSection(), "findings")).toEqual(expected("findings", 2));
+    // NOTHING SUMS THEM: no node states the 4 rows the two sections hold between them, and no node
+    // states the 2 rows the contradictions section holds either.
+    const stated = [...document.querySelectorAll<HTMLElement>("[data-row-count]")].map((node) =>
+      node.getAttribute("data-row-count"),
+    );
+    expect(stated).toEqual([]);
   });
 });
 

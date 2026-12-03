@@ -942,18 +942,17 @@ export const INGEST_TEXTS = {
     /** The list's own accessible name, so a reader of the page by voice hears what the rows are. */
     lintKgIndexLabel: "Hallazgos del KG, cada fila con su superficie, su tier y su handle",
     /**
-     * THE COUNT, AT THE TOP, AND WHY THE ANSWER TO 250 ROWS IS A NUMBER AND NOT A CAP.
+     * The same population counted by SURFACE, and the ONLY count these rows state.
      *
      * `questions[]` is uncapped on purpose: 250 HIGH rows is the honest picture of a job with 250
      * blocking questions, and hiding rows to look tidy would hide the one thing that must never be
      * hidden. So a long list is made SCANNABLE - a sticky header that says how many rows there are,
-     * one ordered list, the tier on every row - and never shorter. This sentence is the number, stated
-     * where the reader meets the list instead of at the end of a scroll nobody finishes.
-     */
-    lintKgIndexCount: (total: number) => `${total} filas en el índice, una por hallazgo`,
-    /**
-     * The same population counted by SURFACE. The source word stays the wire's own (`questions`,
-     * `reported`, `findings`) for the same reason the row's chip does: it is an identifier, not prose.
+     * one ordered list, the tier on every row - and never shorter.
+     *
+     * AND THE NUMBER IS THE SURFACE'S OWN. A total over a list's surfaces would count a finding
+     * published by two of them twice and report the sum as a measurement, so each surface states its
+     * number and nothing adds them up. The source word stays the wire's own (`questions`, `reported`,
+     * `findings`) for the same reason the row's chip does: it is an identifier, not prose.
      */
     lintKgIndexCountBySource: (source: "questions" | "reported" | "findings", total: number) =>
       `${source}: ${total}`,

@@ -1372,6 +1372,34 @@ function DimensionLintCard({
   const floor = measurementState === "not-measured";
 
   /*
+    THE KG'S ROWS, READ ONCE HERE AND SPLIT BY THE SECTION THAT OWNS THEM.
+
+    They used to be read inside the ONE index above both sections, which is exactly what the split
+    removes: a row belongs to the block that expands it, so the population is read in one place and
+    handed to the two sections. Reading it twice would be two opinions about one list.
+
+    `contradictionRows` is every row a `questions` or `reported` member published; `pageIndexRows`
+    is one per entry the findings page published. The collapse (by `findingId`, and by nothing else)
+    can only ever fire inside the contradictions slice, because `reported[]` and the page publish no
+    id yet, so the flag travels with the rows it describes.
+
+    NOTHING ELSE CHANGES WITH THE MOVE: the order is still `THREAT_ORDER`'s, a `questions` row keeps
+    its `findingId` as its identity and its anchor to its own detail, and a `findings` row keeps its
+    ordinal as TEXT and no anchor at all (see `kgIndexRows`).
+  */
+  const kgRows =
+    name === "kg"
+      ? kgIndexRows({
+          contradictions: entry.contradictions,
+          pageRows: readKgPageRows(pageFindingCount, findingsPage),
+          blockId: contradictionsBlockId(name),
+        })
+      : undefined;
+  const contradictionRows = (kgRows?.rows ?? []).filter((row) => row.source !== "findings");
+  const pageIndexRows = (kgRows?.rows ?? []).filter((row) => row.source === "findings");
+  const collapsedRows = kgRows?.collapsed ?? false;
+
+  /*
     THE IGNORANCE, MACHINE-READABLE, and it carries the RAW reason instead of a boolean.
 
     The prose already says "esta compilación no conoce", but words are a channel only a reader can
@@ -1479,28 +1507,31 @@ function DimensionLintCard({
         `no-entry` carry no reliable count, which is why the expression is `0` for them: a list under
         a box that says "did not run" would contradict it.
 
-        FOR THE KG the order IS the design: the INDEX first (one row per finding, which surface
-        published it, its tier and its handle), the CONTRADICTIONS BLOCK directly below it as those
-        rows' expansion - the message, the tier's hook and the token, drawn once - and the findings
-        page last, as a population of its own with its own door. The index's `findings` rows carry
-        that section's `data-detail-key`, so a row still declares which node accounts for it, but
-        they are LABELS and not anchors: the page has no per-row node to land on, so its rows name
-        their ordinal and the section's own control remains the only way in.
+        FOR THE KG the split is WHERE A ROW LIVES: the contradictions block holds the `questions` and
+        `reported` rows, and the findings page's own section holds the `findings` rows, with the
+        producer's page behind that section's own control. Each section states its OWN count - the
+        number of rows it holds, plus that population counted by surface - and no number here is the
+        sum of the two sections'. A row says exactly what it said before: its surface, its identity
+        (the ordinal as TEXT for a `findings` row, which has no node of its own to land on), its tier
+        and its handle.
 
         FOR THE WIKI nothing changes: it carries no contradictions (the producer judges them in the
         KG), so there is no index to draw and the page keeps the one list it always had.
       */}
       {name === "kg" ? (
         <>
-          <KgFindingsIndex
+          {/*
+            THE ROWS LIVE IN THE SECTION THAT OWNS THEM, and that is the whole split: a
+            `questions` or `reported` row is drawn INSIDE the contradictions block, and a
+            `findings` row INSIDE the findings page's own section. Each section keeps its own
+            control, so the collapse behaviour below is untouched.
+          */}
+          <DimensionContradictions
             dimension={name}
-            blockId={contradictionsBlockId(name)}
-            pageSectionId={findingsPageSectionId(name)}
-            contradictions={entry.contradictions}
-            findingCount={pageFindingCount}
-            page={findingsPage}
+            reading={entry.contradictions}
+            rows={contradictionRows}
+            repeated={collapsedRows || kgIndexRepeatsMessage(contradictionRows)}
           />
-          <DimensionContradictions dimension={name} reading={entry.contradictions} />
           {/*
             THE SECTION'S NODE, and it carries the detail key its index rows match. The wrapper is
             here whether or not the page inside it is open - which is exactly why those rows also say
@@ -1512,6 +1543,13 @@ function DimensionLintCard({
             className="dimension__page-findings"
             data-detail-key={FINDINGS_SECTION_DETAIL_KEY}
           >
+            <KgIndexSection
+              dimension={name}
+              testidPrefix={`lint-kg-index-${name}-findings`}
+              sectionId={findingsPageSectionId(name)}
+              rows={pageIndexRows}
+              repeated={kgIndexRepeatsMessage(pageIndexRows)}
+            />
             <DimensionFindings
               dimension={name}
               findingCount={pageFindingCount}
@@ -1559,7 +1597,7 @@ function DimensionLintCard({
 }
 
 /**
- * THE KG'S INDEX: ONE ROW PER FINDING, ABOVE, AND THE BLOCK BELOW IS ITS DETAIL.
+ * ONE SECTION'S ROWS, AND THE SPLIT IS THE WHOLE POINT.
  *
  * ## What was wrong, measured
  *
@@ -1569,14 +1607,21 @@ function DimensionLintCard({
  * render - below the tiers, in a third shape - while the list an operator reads as the index sat
  * collapsed somewhere else. Nothing was missing; nothing was together.
  *
- * ## Two sections, and the split is the whole point
+ * ## Each row lives in the section that expands it
  *
- * THIS is the top: one row per finding, from all three surfaces that publish one, each row naming
- * its source in the wire's own vocabulary (`questions`, `reported`, `findings`) and carrying the
- * tier the wire gave it. BELOW it sits the contradictions block, which is these rows' EXPANSION and
- * not a second rendering of them: the row is a CONTROL - an anchor to the detail's id - and the
- * detail carries what only the detail can carry, the message that quotes both assertions verbatim,
- * the tier's row hook and the token's own node. A finding therefore appears as a row ONCE.
+ * The rows were then collected into ONE list above both sections, and a row's own section sat
+ * somewhere else on the screen: the list said "this is a question" while the question itself was
+ * drawn in another block. So this list is drawn PER SECTION and rendered INSIDE it - the `questions`
+ * and `reported` rows in the contradictions block, the `findings` rows in the findings page's own
+ * section - and each row still names its source in the wire's own vocabulary (`questions`,
+ * `reported`, `findings`) and carries the tier the wire gave it. The details each section draws are
+ * those rows' EXPANSION and not a second rendering of them: a `questions` row is a CONTROL - an
+ * anchor to the detail's id - and the detail carries what only the detail can carry, the message
+ * that quotes both assertions verbatim, the tier's row hook and the token's own node.
+ *
+ * A LIST IS A SECTION'S OWN: `testidPrefix` names it, `rows` is exactly what that section holds, and
+ * the count in the header counts THOSE rows - never the two sections added together, which no
+ * surface publishes.
  *
  * ## The tier is a ROW fact, and the order is `THREAT_ORDER`'s
  *
@@ -1628,61 +1673,59 @@ function DimensionLintCard({
  * on each row. There are no HIGH and MEDIUM sections (a second owner of a row-level fact) and no
  * truncation sentence, because nothing is truncated.
  */
-function KgFindingsIndex({
+function KgIndexSection({
   dimension,
-  blockId,
-  pageSectionId,
-  contradictions,
-  findingCount,
-  page,
+  testidPrefix,
+  sectionId,
+  rows,
+  repeated,
 }: {
   dimension: DimensionName;
-  /** The contradictions block's own id, which is where a question's and a reported row's detail lives. */
-  blockId: string;
-  /** The findings page section's id: the target of every `findings` row's link. */
-  pageSectionId: string;
-  /** `entry.contradictions`, already read by `readDimensionContradictions`. */
-  contradictions: DimensionContradictionsReading | undefined;
-  /** `byDimension.kg.findingCount`, the total the findings page has to account for. */
-  findingCount: number;
-  /** `findingsByDimension.kg`, still raw: read here through the same guard the page section uses. */
-  page?: unknown;
+  /**
+   * The test-id PREFIX of this list, and it is a prop because there are TWO lists now: the rows of
+   * the contradictions section and the rows of the findings section. Each keeps its own ids, so a
+   * query can never read one section's population as the other's.
+   */
+  testidPrefix: string;
+  /** The id of the section these rows live IN: the one whose control owns "is it open". */
+  sectionId: string;
+  /** THIS section's rows, already ordered by `THREAT_ORDER` and numbered by `kgIndexRows`. */
+  rows: readonly KgIndexRow[];
+  /**
+   * Whether the same finding, or the same producer sentence, reached THIS list twice. The notice
+   * never merges anything itself: it says what the rows in front of it are, and nothing more.
+   */
+  repeated: boolean;
 }) {
-  const { rows, collapsed } = kgIndexRows({
-    contradictions,
-    pageRows: readKgPageRows(findingCount, page),
-    blockId,
-  });
-  // ONE line for every way the same finding can reach this list twice: a collapsed `findingId`, or
-  // two rows carrying the producer's own sentence. The notice never merges anything itself.
-  const repeated = collapsed || kgIndexRepeatsMessage(rows);
   // The section's own state, OBSERVED and never owned here (see `useSectionOpen`), and the per-source
   // breakdown of the count the header states. Both are read before the early return below, because a
   // hook may not be skipped by a branch.
-  const sectionOpen = useSectionOpen(pageSectionId, dimension);
+  const sectionOpen = useSectionOpen(sectionId, dimension);
   const sourceCounts = kgIndexSourceCounts(rows);
 
-  // Nothing to index: a box whose KG published nothing draws no section, not an empty one.
+  // Nothing to index: a section whose members published nothing draws no list, not an empty one.
   if (rows.length === 0) return null;
 
   return (
     <section
       className="kg-index"
       aria-label={ingestText("lintKgIndexTitle")}
-      data-testid={`lint-kg-index-${dimension}`}
+      data-testid={testidPrefix}
     >
       {/*
-        THE HEADER STICKS, AND THE COUNT IS IN IT.
+        THE HEADER STICKS, AND THE COUNT IS IN IT - COUNTED BY SURFACE AND NEVER SUMMED.
 
         A job can publish 250 blocking questions and this list draws every one of them, so the answer
         to length is not a cap - it is a header that stays at the top of the list while the rows
-        scroll under it, carrying the number the reader needs before scrolling at all. The count is
-        stated as a sentence and repeated as `data-row-count`, so "how many rows am I looking at" is
-        answerable twice: the visible line for a human, the attribute for a test.
+        scroll under it, carrying the numbers the reader needs before scrolling at all.
 
-        The per-source breakdown is the same population counted by SURFACE, and only the surfaces
-        that published something are named. It is not a second total: nothing here sums, reconciles or
-        re-derives a count the box above already published.
+        AND THE NUMBERS ARE PER SURFACE, one span each, because a section can hold rows from more
+        than one surface and the same finding can be published by two of them. One total here would
+        count that finding twice and report the sum as a measurement, which is the one number this
+        surface may never draw - so `questions: 1` and `reported: 1` are stated, side by side, and no
+        node states the `2` they add up to. The section's own population is therefore declared
+        surface by surface, and the count of each surface is the number of THAT surface's rows in
+        this list.
 
         STICKINESS IS INLINE, and deliberately: it is the one property of this block the suite pins,
         jsdom applies no external stylesheet, and a rule the tests cannot read is a rule whose removal
@@ -1694,10 +1737,8 @@ function KgFindingsIndex({
         <SpacedParts
           as="p"
           className="kg-index__count"
-          data-testid={`lint-kg-index-${dimension}-count`}
-          data-row-count={rows.length}
+          data-testid={`${testidPrefix}-count`}
         >
-          <span>{ingestText("lintKgIndexCount")(rows.length)}</span>
           {sourceCounts.map((entry) => (
             <span
               key={entry.source}
@@ -1711,14 +1752,14 @@ function KgFindingsIndex({
       </div>
 
       {/* The legend comes before the rows it qualifies, so the handle column is read as a rule. */}
-      <p className="dimension__hint kg-index__legend" data-testid={`lint-kg-index-${dimension}-legend`}>
+      <p className="dimension__hint kg-index__legend" data-testid={`${testidPrefix}-legend`}>
         {ingestText("lintKgIndexLegend")}
       </p>
 
       <ul
         className="kg-index__rows"
         aria-label={ingestText("lintKgIndexLabel")}
-        data-testid={`lint-kg-index-${dimension}-rows`}
+        data-testid={`${testidPrefix}-rows`}
       >
         {rows.map((row) => (
           <li
@@ -1726,7 +1767,7 @@ function KgFindingsIndex({
             // so the match half would collide as a key. See `KgIndexRow`.
             key={row.renderKey}
             className="kg-index__row"
-            data-testid={`lint-kg-index-${dimension}-row`}
+            data-testid={`${testidPrefix}-row`}
             data-source={row.source}
             data-detail-key={row.detailKey}
             data-threat={row.threat}
@@ -1740,7 +1781,7 @@ function KgFindingsIndex({
               */}
               <span
                 className="kg-index__source"
-                data-testid={`lint-kg-index-${dimension}-source`}
+                data-testid={`${testidPrefix}-source`}
               >
                 {ingestText("lintKgIndexSource")(row.source)}
               </span>
@@ -1761,7 +1802,7 @@ function KgFindingsIndex({
               {row.detailId === undefined ? (
                 <span
                   className="kg-index__ordinal"
-                  data-testid={`lint-kg-index-${dimension}-ordinal`}
+                  data-testid={`${testidPrefix}-ordinal`}
                 >
                   {row.identity}
                 </span>
@@ -1769,7 +1810,7 @@ function KgFindingsIndex({
                 <a
                   className="kg-index__link"
                   href={`#${row.detailId}`}
-                  data-testid={`lint-kg-index-${dimension}-link`}
+                  data-testid={`${testidPrefix}-link`}
                 >
                   {row.identity}
                 </a>
@@ -1785,7 +1826,7 @@ function KgFindingsIndex({
               {row.behindControl && !sectionOpen && (
                 <span
                   className="kg-index__collapsed"
-                  data-testid={`lint-kg-index-${dimension}-collapsed`}
+                  data-testid={`${testidPrefix}-collapsed`}
                   data-collapsed-section="true"
                 >
                   {ingestText("lintKgIndexCollapsedMarker")}
@@ -1796,7 +1837,7 @@ function KgFindingsIndex({
               {row.threat !== undefined && (
                 <span
                   className="kg-index__tier"
-                  data-testid={`lint-kg-index-${dimension}-tier`}
+                  data-testid={`${testidPrefix}-tier`}
                   data-threat={row.threat}
                 >
                   {row.threat}
@@ -1816,7 +1857,7 @@ function KgFindingsIndex({
                     ? "kg-index__handle"
                     : "kg-index__handle kg-index__handle--informational"
                 }
-                data-testid={`lint-kg-index-${dimension}-handle`}
+                data-testid={`${testidPrefix}-handle`}
               >
                 {row.threat === "HIGH"
                   ? row.token === undefined
@@ -1832,7 +1873,7 @@ function KgFindingsIndex({
       {repeated && (
         <p
           className="dimension__hint kg-index__duplicate"
-          data-testid={`lint-kg-index-${dimension}-duplicate`}
+          data-testid={`${testidPrefix}-duplicate`}
         >
           {ingestText("lintKgIndexDuplicate")}
         </p>
@@ -2266,6 +2307,8 @@ function findingsPageSectionId(dimension: DimensionName): string {
 function DimensionContradictions({
   dimension,
   reading,
+  rows,
+  repeated,
 }: {
   dimension: DimensionName;
   /**
@@ -2276,6 +2319,16 @@ function DimensionContradictions({
    * than as silence, because silence is the one reading this block exists to refuse.
    */
   reading: DimensionContradictionsReading | undefined;
+  /**
+   * THIS SECTION'S ROWS: one per entry the `questions` and `reported` members published.
+   *
+   * They are drawn HERE - inside this block, above the details they point at - because a row belongs
+   * to the section that expands it. The order is `THREAT_ORDER`'s and the identity is the wire's own;
+   * this component adds no row and drops none.
+   */
+  rows: readonly KgIndexRow[];
+  /** Whether the same finding, or the same sentence, reached this list twice. Explained, not merged. */
+  repeated: boolean;
 }) {
   const blockId = contradictionsBlockId(dimension);
 
@@ -2398,6 +2451,24 @@ function DimensionContradictions({
           {ingestText("lintContradictionsClear")}
         </p>
       )}
+
+      {/*
+        THIS SECTION'S ROWS, INSIDE THIS SECTION.
+
+        They used to be lifted into one list above both blocks, so a `questions` row sat above the
+        block that expands it and named a section the reader had to scroll to find. The row now lives
+        where its detail lives: source chip, identity (the wire's `findingId`, or `reported #N`), tier
+        chip and handle, ordered by `THREAT_ORDER` and anchored to the detail below - and the count in
+        its own header is the number of rows THIS block holds. `questions` and `reported` are still
+        counted separately in that header: two surfaces, two numbers, never one total.
+      */}
+      <KgIndexSection
+        dimension={dimension}
+        testidPrefix={`lint-kg-index-${dimension}`}
+        sectionId={blockId}
+        rows={rows}
+        repeated={repeated}
+      />
 
       {/*
         QUESTIONS: THE WHOLE LIST THE PAYLOAD SHIPPED, under a cap that is DECLARED beside it. No
