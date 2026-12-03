@@ -15,10 +15,16 @@
  * request an owner makes, and a handler that refused it would be deciding, on the wiki's
  * behalf, that there was nothing to retract.
  *
- * The comparison against `source_hash` below is NOT that decision. It answers a different
- * question — "which of the wiki's sources ARE these bytes?", i.e. the identity a deletion
- * must address — and when it finds nothing there is no identity to send, so the request is
- * refused rather than guessed.
+ * Which source is OURS is not that decision either, and it is not a hash comparison: it
+ * answers a different question — "which of the wiki's sources IS the row we built?" — and
+ * the answer is a LOOKUP. The capability URL we hand the ingest service
+ * (`/documents/<id>/<secret>/<filename>`) is published back as the row's `storagePath`, so
+ * the selector anchors on those two values inside it
+ * (`selectSourceByCapability` in `src/ingest/source-capability.ts`). A content hash never
+ * could: two producers wrote two preimages into `source_hash`, so a hash chose a ROW while
+ * `storage_path` was the argument sent. When no row carries our anchor there is no identity
+ * to send, so the request is refused rather than guessed — and the refusal says what OUR
+ * search found, never what the wiki holds.
  *
  * ## Why the identity is the wiki's `storage_path`
  *
@@ -45,21 +51,18 @@
  * an answer was told a fact about another service that nothing established.
  *
  * So the codes are ADDITIVE (nothing was renamed away) and each one is true of its own
- * cause. `source_retraction_unavailable` survives with exactly the meaning it earns: the
- * listing WAS read, and it holds no source for this content. The two causes that never
- * reached the listing answer with codes that say so, and their sentences state what WE
- * know — we could not reach it / could not read its answer — and say explicitly that the
- * ABSENCE OF A SOURCE IS NOT ESTABLISHED, which is a different fact from "absent".
+ * cause. The two causes that never reached the listing answer with codes that say so, and
+ * their sentences state what WE know — we could not reach it / could not read its answer —
+ * and say explicitly that the ABSENCE OF A SOURCE IS NOT ESTABLISHED, which is a different
+ * fact from "absent". The two causes that DID read the listing answer `source_identity_unresolved`
+ * and speak about OUR SEARCH: a capability path is not an axis that can establish absence.
  */
 
 import { HttpError } from "../http/router.ts";
 import type { DocumentIngest } from "../db/document-store.ts";
 import { IngestServiceUnreachable, newJobId, type UpstreamResponse } from "../ingest/client.ts";
-import {
-  matchingWikiSource,
-  readWikiRows,
-  type WikiSourceRow,
-} from "./document-ingest-state.ts";
+import { readWikiRows, type WikiSourceRow } from "./document-ingest-state.ts";
+import { selectSourceByCapability } from "../ingest/source-capability.ts";
 
 /**
  * The two wiki calls a retraction needs, and nothing else.
@@ -69,7 +72,8 @@ import {
  * without a network.
  */
 export interface RetractionClient {
-  listStackDocuments(stackId: string): Promise<UpstreamResponse>;
+  /** `GET /stacks/:stackId/sources`: the listing that carries each source's `storagePath`. */
+  listStackSources(stackId: string): Promise<UpstreamResponse>;
   deleteSource(stackId: string, identity: string): Promise<UpstreamResponse>;
 }
 
@@ -120,8 +124,19 @@ const CODE = {
   /** It answered, and the answer could not be read as a listing of sources. */
   listingUnreadable: "source_listing_unreadable",
   /**
-   * The listing WAS read and holds no source for this content. The one cause the original
-   * sentence was ever true of, so the code keeps it.
+   * The listing WAS read and no row carries OUR capability path — so there is no identity
+   * to delete. A fact about our search, never a claim about what the wiki holds.
+   *
+   * TWO shapes refuse with this one code because ONE sentence is true of both and the
+   * caller's next move is identical: nothing was found, or several rows claim our anchor
+   * and picking one would be a rule invented here. The messages differ; the code does not,
+   * because "send nothing and look again" is the same answer either way.
+   */
+  identityUnresolved: "source_identity_unresolved",
+  /**
+   * NO LONGER EMITTED. It meant "the listing holds no source for these bytes", a claim the
+   * capability selector cannot earn — a content hash is not an identity for a FILE. Declared
+   * only so the retired code stays visible, and so nothing re-uses the string by accident.
    */
   noSourceForContent: "source_retraction_unavailable",
 } as const;
@@ -150,8 +165,11 @@ export class DocumentRetraction {
     documentId: string;
     userId: string;
     stackId: string;
-    /** The stored sha256 of this document's bytes, or null for a pre-hash row. */
-    contentHash: string | null;
+    /**
+     * The document's capability secret. Half of the anchor the wiki publishes back inside
+     * `storagePath`, and the half that makes it ONE file instead of one document's worth.
+     */
+    secret: string;
   }): Promise<{ jobId: string }> {
     const { documentId, userId, stackId } = input;
     const client = this.requireCapability();
@@ -167,7 +185,7 @@ export class DocumentRetraction {
       );
     }
 
-    const identity = await this.sourceIdentity(client, stackId, input.contentHash, documentId);
+    const identity = await this.sourceIdentity(client, stackId, input.secret, documentId);
     const answer = await this.deleteSource(client, stackId, identity);
 
     if (answer.status === 202 || answer.status === 200) {
@@ -268,34 +286,47 @@ export class DocumentRetraction {
   }
 
   /**
-   * The wiki's identity for OUR bytes in this Stack.
+   * The wiki's identity for OUR source in this Stack: the `storagePath` of the row that IS
+   * the one we built.
    *
-   * Read fresh, from the Stack's listing, with no cache: a retraction is the operation
-   * right after a compile, and a listing reused from five seconds ago may not carry the
-   * source it has just written.
+   * Read fresh, from the Stack's sources listing, with no cache: a retraction is the
+   * operation right after a compile, and a listing reused from five seconds ago may not
+   * carry the source it has just written.
    *
    * FOUR causes refuse here, and they are kept APART. Two of them never obtained a listing
    * at all, so nothing may be said about what the wiki holds — the sentence says what WE
-   * know and that absence is not established. The other two read the listing and found no
-   * identity for our bytes, which is the only case where "the wiki lists no source" is a
-   * fact we can state. Nothing is sent in any of the four: the alternative is addressing a
-   * source nobody named.
+   * know and that absence is not established. The other two DID read it and could not name
+   * an identity, which is a fact about our SEARCH: a capability path is not an axis that can
+   * establish absence, so neither sentence claims the wiki holds nothing. Nothing is sent in
+   * any of the four: the alternative is addressing a source nobody named.
    */
   private async sourceIdentity(
     client: RetractionClient,
     stackId: string,
-    contentHash: string | null,
+    secret: string,
     documentId: string,
   ): Promise<string> {
     let rows: WikiSourceRow[] | undefined;
+    /**
+     * The listing's body, UNSHAPED, for the selector.
+     *
+     * `readWikiRows` answers the narrower question the causes above need (`could this be
+     * read at all?`) and drops every row that publishes no `source_hash`; the selector needs
+     * `storagePath` — and, on a listing that carries it, `state` — so it reads the body as
+     * the wiki wrote it. One body, two readers, no second fetch.
+     */
+    let listing: unknown = undefined;
     /** The status the listing answered, when it answered at all. */
     let answered: number | undefined;
     try {
-      const response = await client.listStackDocuments(stackId);
+      const response = await client.listStackSources(stackId);
       answered = response.status;
       // Only a 200 is a statement about what the wiki holds; anything else is it saying
       // it could not answer, which is not an empty Stack.
-      if (response.status === 200) rows = readWikiRows(response.body);
+      if (response.status === 200) {
+        rows = readWikiRows(response.body);
+        listing = response.body;
+      }
     } catch {
       rows = undefined;
     }
@@ -326,25 +357,40 @@ export class DocumentRetraction {
       );
     }
 
-    // CAUSES 3 and 4: the listing WAS read. From here on a sentence about what it holds is
-    // earned, and these are the only two branches that earn one.
-    const matched = matchingWikiSource(contentHash, rows);
-    const identity = matched?.storagePath?.trim();
-    if (!identity) {
+    // CAUSES 3 and 4 are ONE question with three answers, and the CAPABILITY SELECTOR owns
+    // it. Both halves of the anchor are required: the id alone is not an identity for a FILE
+    // (one document may be ingested more than once) and the filename alone is not one either
+    // (names repeat). Zero matches is UNKNOWN, not absence — this selector has no axis that
+    // could establish absence — and it never falls back to the content hash.
+    const selection = selectSourceByCapability(listing, documentId, secret);
+
+    if (selection.outcome === "ambiguous") {
+      // SEVERAL rows carry our capability path. Two ingests of one document with different
+      // bodies look exactly like this, and picking by position would be a rule invented
+      // here, so every candidate is reported and NOTHING is sent.
       throw new HttpError(
         503,
-        CODE.noSourceForContent,
-        matched
-          ? // A row DOES hold these bytes and names no handle: the identity is missing, not
-            // the source. Saying "the wiki lists no source" here would be the same false
-            // claim in the other direction.
-            `the wiki lists a source in Stack "${stackId}" holding the content of document ` +
-              `"${documentId}" but names no storage path for it, so there is no identity to delete`
-          : `the wiki lists no source in Stack "${stackId}" that holds the content of document ` +
-              `"${documentId}", so there is no source to retract`,
+        CODE.identityUnresolved,
+        `${selection.candidates.length} sources in Stack "${stackId}" carry the capability ` +
+          `path of document "${documentId}", so we cannot tell which of them to delete for it. ` +
+          "No deletion was sent.",
       );
     }
-    return identity;
+
+    if (selection.outcome !== "selected") {
+      // Our search found no anchor. The sentence is about OUR SEARCH on purpose: a listing
+      // that does not carry our capability path does not establish that the wiki holds no
+      // source for this document, and saying it did is the defect this wording removes.
+      throw new HttpError(
+        503,
+        CODE.identityUnresolved,
+        `our search of the source listing for Stack "${stackId}" found no source we can tie ` +
+          `to document "${documentId}", so there is no identity to delete. That does not ` +
+          "establish that the wiki holds no source for this document, and no deletion was sent.",
+      );
+    }
+
+    return selection.storagePath;
   }
 
   /** One upstream deletion, with unreachable reported as the failure it is (a `502`). */

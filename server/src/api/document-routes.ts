@@ -295,9 +295,11 @@ export function registerDocumentRoutes(router: Router, deps: DocumentRouteDeps):
       documentId: id,
       userId: ctx.userId,
       stackId,
-      // The identity the wiki is asked to delete is resolved from OUR bytes, not from the
-      // upload's filename: the two are not the same name upstream.
-      contentHash: owned.contentHash,
+      // The identity the wiki is asked to delete is resolved from OUR OWN capability, not
+      // from our bytes and not from the upload's filename: the capability path we handed
+      // the ingest service is what the wiki publishes back as the row's `storagePath`, so
+      // the pair (id, secret) is the anchor a selection is made by.
+      secret: owned.secret,
     });
 
     // The listing's cached wiki rows describe the Stack as it was BEFORE this call, so a

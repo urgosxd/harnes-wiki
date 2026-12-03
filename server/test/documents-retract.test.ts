@@ -2,11 +2,11 @@ import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createDatabase, type Database } from "../src/db/pool.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { DocumentStore } from "../src/db/document-store.ts";
-import { registerDocumentRoutes } from "../src/api/document-routes.ts";
+import { capabilityPath, registerDocumentRoutes } from "../src/api/document-routes.ts";
 import { DocumentRetraction } from "../src/api/document-retraction.ts";
 import { IngestClient } from "../src/ingest/client.ts";
 import { createRouter } from "../src/http/router.ts";
@@ -37,6 +37,13 @@ import { databaseReady, testUser } from "./support/harness.ts";
  *     `404 source_not_found` becomes our `409 document_not_ingested`, carrying the
  *     upstream's own sentence: one client-visible code, and no `retracted` row for a
  *     deletion that never happened.
+ *  6. SELECTING THE SOURCE BY THE WRONG AXIS. `storage_path` is the argument a deletion
+ *     sends, so the row chosen must be OUR row — the one whose `storagePath` carries the
+ *     capability URL we built (`/documents/<id>/<secret>/<filename>`). A content hash
+ *     chooses a ROW, not a file, and two producers wrote two preimages into it. The cases
+ *     below pin the selection, the ambiguity when two rows share one path, the near-miss
+ *     (`<ourId>x` must NOT match), and that a listing without our anchor is answered as a
+ *     fact about OUR SEARCH rather than a claim about what the wiki holds.
  *  5. READING ANY `404` AS THAT ANSWER. A `404` is also what a route the deployment
  *     does not serve answers, and reporting THAT as "there was nothing to retract" is
  *     a false statement about the caller's data made about a deletion nobody attempted.
@@ -54,20 +61,33 @@ const OTHER = testUser("retract-foreign");
 const OTHER_TOKEN = "other-token-value-1234";
 const STACK = "stack-retract-0001";
 
-/** The wiki's own handle for a source, which is what a retraction addresses. */
-const STORAGE_PATH = "wiki/sources/informe.md";
 const RETRACT_JOB = "ing_retract_1";
 
-/** The bytes one upload holds, and the digest the wiki publishes for them. */
+/** The bytes one upload holds. */
 const INGESTED_BYTES = Buffer.from("%PDF-1.4 retractable content");
-const INGESTED_HASH = createHash("sha256").update(INGESTED_BYTES).digest("hex");
 
-const listingBody = (rows: WikiRow[]) => ({ documents: rows });
+/**
+ * The NEGATIVE pin for every refusal that is a fact about our search.
+ *
+ * None of these shapes establishes that the wiki holds no source for the document, so a
+ * sentence claiming it — or telling the caller there was nothing to retract — is a fact
+ * nobody verified, about another service.
+ */
+const claimsAbsence = /lists no source|no source in Stack|nothing to retract/i;
 
-interface WikiRow {
-  source_hash: string;
-  ingested_at: string | null;
-  storage_path: string | null;
+/** The listing body `GET /stacks/:stackId/sources` answers with. */
+const sourcesBody = (rows: SourceRow[]) => ({ sources: rows });
+
+/**
+ * One row as the sources endpoint publishes it, reduced to the fields this file reads.
+ *
+ * A content hash is NOT here on purpose: it is not what selects a source, and a fixture that
+ * kept one would let a hash-based selector pass this file.
+ */
+interface SourceRow {
+  documentId: string | null;
+  storagePath: string | null;
+  state: string | null;
 }
 
 type WikiAnswer = { status: number; body: unknown } | "explode";
@@ -119,14 +139,14 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
       for await (const _chunk of req) void _chunk;
       const url = req.url ?? "";
 
-      const listing = /^\/stacks\/([^/]+)\/documents$/.exec(url);
+      const listing = /^\/stacks\/([^/]+)\/sources$/.exec(url);
       if (listing) {
         const stackId = decodeURIComponent(listing[1]!);
         listingCalls.push(stackId);
         const answer = wikiListings.get(stackId);
         if (answer === undefined) {
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify(listingBody([])));
+          res.end(JSON.stringify(sourcesBody([])));
           return;
         }
         if (answer === "explode") {
@@ -221,11 +241,31 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     userId = USER,
   ) => store.recordIngest({ documentId, stackId, userId, jobId: `job_${stackId}`, status });
 
-  /** The wiki row that describes these bytes, with the identity a retraction needs. */
-  const wikiRow = (storagePath = STORAGE_PATH): WikiRow => ({
-    source_hash: INGESTED_HASH,
-    ingested_at: "2026-09-21T10:00:00.000Z",
-    storage_path: storagePath,
+  /** The capability URL we handed the ingest service for one document. */
+  const capabilityOf = async (documentId: string, filename = "informe.pdf") => {
+    const owned = await store.findOwned(documentId, USER);
+    assert.ok(owned, `document ${documentId} must exist to know its capability path`);
+    return capabilityPath({ id: owned.id, secret: owned.secret, filename });
+  };
+
+  /** Where the wiki stores it: our path survives verbatim, under the wiki's own prefix. */
+  const storedAt = async (documentId: string, filename = "informe.pdf") =>
+    `wiki${await capabilityOf(documentId, filename)}`;
+
+  /**
+   * The wiki row that IS our source: its `storagePath` carries the anchor we built.
+   *
+   * `storagePath === undefined` means "the row we built"; `null` means a row that published
+   * no handle at all, and a string is used verbatim by the near-miss cases.
+   */
+  const sourceRow = async (
+    documentId: string | null,
+    storagePath?: string | null,
+    state: string | null = "compiled",
+  ): Promise<SourceRow> => ({
+    documentId,
+    storagePath: storagePath === undefined ? await storedAt(documentId!) : storagePath,
+    state,
   });
 
   const rows = async (documentId: string) =>
@@ -274,7 +314,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const documentId = await upload(INGESTED_BYTES);
     // The wiki DOES hold these bytes. That is irrelevant: nothing is recorded here, and
     // whether there was "something to retract" is not our question to answer.
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow()]) });
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([await sourceRow(documentId)]) });
 
     const res = await retract(documentId, { stackId, upstream: false });
 
@@ -319,7 +359,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const stackId = freshStack("disabled");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow()]) });
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([await sourceRow(documentId)]) });
 
     const res = await retract(documentId, { stackId, server: "disabled", upstream: false });
 
@@ -363,11 +403,22 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
   });
 
-  test("enabled, with a matching wiki row: 202 with the job id, and the row becomes retracted", async () => {
+  test("enabled, with the row that carries OUR capability path: 202, and the DELETE addresses its path", async () => {
     const stackId = freshStack("ok");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow()]) });
+    // THE SELECTION, end to end: the id is present and the `storagePath` carries the anchor
+    // we built, so the row IS ours and its path is the identity the deletion addresses.
+    const storagePath = await storedAt(documentId);
+    wikiListings.set(stackId, {
+      status: 200,
+      body: sourcesBody([
+        { documentId, storagePath, state: "compiled" },
+        // A second, FOREIGN row on purpose: a selector that took the first row it saw, or
+        // any row at all, would send this one.
+        { documentId: "doc_otro", storagePath: "wiki/documentos/otro/otro.md", state: "compiled" },
+      ]),
+    });
     deleteAnswer = { status: 202, body: { deleted: true, jobId: RETRACT_JOB } };
     const before = deleteCalls.length;
 
@@ -378,8 +429,12 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     assert.equal(deleteCalls.length, before + 1, "exactly one deletion");
     const sent = deleteCalls[before]!;
     assert.equal(sent.stackId, stackId);
-    assert.equal(sent.identity, STORAGE_PATH);
-    assert.equal(sent.rawPath, `/stacks/${stackId}/sources/${encodeURIComponent(STORAGE_PATH)}`);
+    assert.equal(sent.identity, storagePath, "the row's own path, byte for byte");
+    assert.equal(
+      sent.rawPath,
+      `/stacks/${stackId}/sources/${encodeURIComponent(storagePath)}`,
+      "and it travelled as ONE encoded segment",
+    );
     assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "retracted" }]);
   });
 
@@ -387,7 +442,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const stackId = freshStack("upstream404");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow()]) });
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([await sourceRow(documentId)]) });
     const said = `no source "wiki/sources/informe.md" in Stack "${stackId}"`;
     deleteAnswer = { status: 404, body: { error: { code: "source_not_found", message: said } } };
     const before = deleteCalls.length;
@@ -410,10 +465,12 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const stackId = freshStack("upstream404msg");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow()]) });
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([await sourceRow(documentId)]) });
     // The marker spelled into a SENTENCE, with no recognisable code at all: the wiki's
     // word for the fact is what decides, not the envelope's shape.
-    const said = `Source "${STORAGE_PATH}" was not found in Stack "${stackId}"`;
+    // The wiki's OWN sentence about ITS handle: the recogniser reads the wording, and it
+    // names one source, singular, saying it is not there.
+    const said = `Source "wiki/sources/informe.md" was not found in Stack "${stackId}"`;
     deleteAnswer = { status: 404, body: { error: { message: said } } };
     const before = deleteCalls.length;
 
@@ -433,7 +490,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const stackId = freshStack("upstream404route");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow()]) });
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([await sourceRow(documentId)]) });
     // A body of the kind an undeployed route answers with: it names the PATH it could not
     // match (plural `sources`), and says nothing about any source existing or not. Reading
     // this as the wiki's "nothing to retract" would tell the caller their data is not in
@@ -476,7 +533,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const stackId = freshStack("busy");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow()]) });
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([await sourceRow(documentId)]) });
     const said = "a compile for this Stack is running; the retraction was not applied";
     deleteAnswer = { status: 409, body: { error: { code: "busy", message: said } } };
 
@@ -491,20 +548,21 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     );
   });
 
-  test("no wiki row holds our content hash: 503 source_retraction_unavailable, and no identity is guessed", async () => {
-    const stackId = freshStack("nohash");
+  test("no row carries our capability path: 503 source_identity_unresolved, and no identity is guessed", async () => {
+    const stackId = freshStack("absent");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    // The wiki answered, and its only row describes DIFFERENT bytes. There is no
-    // identity to address, so nothing may be sent: an empty path segment would name a
-    // collection, not a source.
+    // The wiki answered, and every row is somebody ELSE's source: an id we do not hold and
+    // a path carrying no anchor of ours. There is no identity to address, so nothing may be
+    // sent — and what we say is about OUR SEARCH, never about the wiki's inventory, because
+    // a capability path has no axis that could establish absence.
     wikiListings.set(stackId, {
       status: 200,
-      body: listingBody([
+      body: sourcesBody([
         {
-          source_hash: createHash("sha256").update("otras cosas").digest("hex"),
-          ingested_at: "2026-09-21T10:00:00.000Z",
-          storage_path: "wiki/sources/otro.md",
+          documentId: "doc_otro",
+          storagePath: "wiki/documents/doc_otro/s3cr3t-de-otro/otro.md",
+          state: "compiled",
         },
       ]),
     });
@@ -514,61 +572,89 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
 
     assert.equal(res.status, 503);
     const body = res.body as { error: string; message: string };
-    // CAUSE 4 of the split: the listing WAS read, and it holds no source for our bytes.
-    // This is the ONE cause where that sentence is a fact rather than a guess.
-    assert.equal(body.error, "source_retraction_unavailable");
-    assert.match(
-      body.message,
-      /lists no source in Stack .* that holds the content of document/,
-      "the sentence is earned here, and only here",
-    );
+    assert.equal(body.error, "source_identity_unresolved");
+    assert.match(body.message, /our search of the source listing/);
+    assert.match(body.message, /found no source we can tie to document/);
+    assert.match(body.message, /does not establish/i);
+    assert.match(body.message, /no deletion was sent/i);
+    assert.doesNotMatch(body.message, claimsAbsence, "our search is not the wiki's inventory");
     assert.equal(deleteCalls.length, before, "no identity, no request");
     assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
   });
 
-  test("a wiki row with a `sha256:` prefixed hash does NOT match: the refusal is pinned, not guessed", async () => {
-    const stackId = freshStack("prefixed");
+  test("a path whose id segment STARTS with ours does NOT match: whole segments, never substrings", async () => {
+    const stackId = freshStack("nearmiss");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    // THE SAME BYTES, the same hex, and the wiki's own spelling with its algorithm prefix.
-    // Stripping the prefix would make this match and the retraction would "succeed" — by a
-    // rule this side invented. That is why the comparison is left exactly as it is: the
-    // durable fix is a PUBLISHED identity both sides agree on, not a smarter guess here, and
-    // a guess that succeeds looks exactly like an identity on every screen that reads it.
-    wikiListings.set(stackId, {
-      status: 200,
-      body: listingBody([
-        { source_hash: `sha256:${INGESTED_HASH}`, ingested_at: null, storage_path: STORAGE_PATH },
-      ]),
-    });
+    // ONE extra character in the id segment and nothing else different. A substring test
+    // (`includes(documentId)`) would select this row and hand the wiki a handle for a file
+    // that is not ours; the anchor is compared segment by segment, so it cannot.
+    const nearMiss = {
+      documentId: `${documentId}x`,
+      storagePath: `wiki/documents/${documentId}x/s3cr3t-de-otro/informe.pdf`,
+      state: "compiled",
+    };
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([nearMiss]) });
     const before = deleteCalls.length;
 
     const res = await retract(documentId, { stackId, upstream: true });
 
-    assert.equal(res.status, 503, "no normalisation: the prefixed hash is not an identity we hold");
+    assert.equal(res.status, 503, "a near miss is not an identity");
     const body = res.body as { error: string; message: string };
-    assert.equal(body.error, "source_retraction_unavailable");
-    assert.match(body.message, /lists no source in Stack/, "absence is what we report");
-    assert.equal(deleteCalls.length, before, "nothing was deleted on a guessed identity");
+    assert.equal(body.error, "source_identity_unresolved");
+    assert.doesNotMatch(body.message, claimsAbsence, "our search is not the wiki's inventory");
+    assert.equal(deleteCalls.length, before, "nothing was deleted on a near miss");
     assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
   });
 
-  test("an EMPTY listing (cause 3) answers 503 source_retraction_unavailable, and says it is empty", async () => {
+  test("an EMPTY listing does not establish absence either: 503 source_identity_unresolved", async () => {
     const stackId = freshStack("empty");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    // The wiki answered 200 with no rows at all: the Stack really holds nothing.
-    wikiListings.set(stackId, { status: 200, body: listingBody([]) });
+    // The wiki answered 200 with no rows at all. On an ID axis that WOULD establish absence;
+    // a capability path cannot, so the answer stays a fact about our search.
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([]) });
     const before = deleteCalls.length;
 
     const res = await retract(documentId, { stackId, upstream: true });
 
     assert.equal(res.status, 503);
     const body = res.body as { error: string; message: string };
-    assert.equal(body.error, "source_retraction_unavailable");
-    assert.match(body.message, /lists no source in Stack .* that holds the content of document/);
-    assert.doesNotMatch(body.message, /NOT established/);
+    assert.equal(body.error, "source_identity_unresolved");
+    assert.match(body.message, /our search of the source listing/);
+    assert.match(body.message, /does not establish/i);
+    assert.doesNotMatch(body.message, claimsAbsence, "an empty search is not an empty wiki");
     assert.equal(deleteCalls.length, before, "no identity, no request");
+  });
+
+  test("two rows carrying ONE capability path: 503 naming both, and neither is picked", async () => {
+    const stackId = freshStack("ambiguous");
+    const documentId = await upload(INGESTED_BYTES);
+    await record(documentId, stackId);
+    // Two ingests of the same document with different bodies publish the same `storagePath`.
+    // A deletion of either deletes the same file, but WHICH row to address is a question
+    // only the wiki can answer, so a pick by position would be a rule invented here.
+    const storagePath = await storedAt(documentId);
+    wikiListings.set(stackId, {
+      status: 200,
+      body: sourcesBody([
+        { documentId, storagePath, state: "compiled" },
+        { documentId, storagePath, state: "compiling" },
+      ]),
+    });
+    const before = deleteCalls.length;
+
+    const res = await retract(documentId, { stackId, upstream: true });
+
+    assert.equal(res.status, 503);
+    const body = res.body as { error: string; message: string };
+    assert.equal(body.error, "source_identity_unresolved");
+    assert.match(body.message, /\b2\b/, "the COUNT of candidates is named");
+    assert.match(body.message, /cannot tell which/i);
+    assert.match(body.message, /No deletion was sent/);
+    assert.doesNotMatch(body.message, claimsAbsence, "an ambiguity is not an absence");
+    assert.equal(deleteCalls.length, before, "an ambiguity is never resolved by picking one");
+    assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
   });
 
   test("the wiki call FAILS (cause 1): 503 source_listing_unreachable, and absence is NOT claimed", async () => {
@@ -608,6 +694,11 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     assert.equal(res.status, 503);
     const body = res.body as { error: string; message: string };
     assert.equal(body.error, "source_listing_unreadable");
+    assert.notEqual(
+      body.error,
+      "source_identity_unresolved",
+      "an unread answer is not a search that found nothing",
+    );
     assert.match(body.message, /could not be read as sources/i);
     assert.match(body.message, /NOT established/);
     // And the status it answered is carried, because it is all we actually know.
@@ -616,13 +707,15 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     assert.equal(deleteCalls.length, before, "no identity, no request");
   });
 
-  test("a row that HOLDS our bytes but names no storage path: no identity, and no false claim", async () => {
+  test("a row carrying OUR id but NO storage path: no identity, and no claim about the wiki", async () => {
     const stackId = freshStack("nopath");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
+    // Our id, and no handle: an anchor we could not even test, which is the weaker claim
+    // again — an empty path segment would name a collection, not a source.
     wikiListings.set(stackId, {
       status: 200,
-      body: listingBody([{ source_hash: INGESTED_HASH, ingested_at: null, storage_path: null }]),
+      body: sourcesBody([{ documentId, storagePath: null, state: "compiled" }]),
     });
     const before = deleteCalls.length;
 
@@ -630,10 +723,9 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
 
     assert.equal(res.status, 503);
     const body = res.body as { error: string; message: string };
-    assert.equal(body.error, "source_retraction_unavailable");
-    // The source IS listed: an empty path segment would name a collection, not a source.
-    assert.match(body.message, /lists a source in Stack .* holding the content of document/);
-    assert.match(body.message, /names no storage path/);
+    assert.equal(body.error, "source_identity_unresolved");
+    assert.match(body.message, /our search of the source listing/);
+    assert.doesNotMatch(body.message, claimsAbsence, "a row we could not test is not an absence");
     assert.equal(deleteCalls.length, before, "no identity, no request");
   });
 
@@ -641,7 +733,7 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const stackId = freshStack("reversible");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow()]) });
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([await sourceRow(documentId)]) });
     deleteAnswer = { status: 202, body: { deleted: true, jobId: RETRACT_JOB } };
     await retract(documentId, { stackId });
     assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "retracted" }]);
@@ -664,10 +756,11 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     const stackId = freshStack("encoding");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    // A real storage path with a slash AND a space. Sent raw, this addresses three
-    // segments and one with a space, neither of which the wiki has.
-    const identity = "wiki/sources/informe final.md";
-    wikiListings.set(stackId, { status: 200, body: listingBody([wikiRow(identity)]) });
+    // A real storage path: slashes AND a filename with a space. Sent raw, this addresses
+    // four segments and one with a space, neither of which the wiki has. `capabilityPath`
+    // percent-encodes the filename segment, so the handle itself already carries a `%`.
+    const identity = await storedAt(documentId, "informe final.md");
+    wikiListings.set(stackId, { status: 200, body: sourcesBody([await sourceRow(documentId, identity)]) });
     deleteAnswer = { status: 202, body: { deleted: true, jobId: RETRACT_JOB } };
     const before = deleteCalls.length;
 
@@ -675,7 +768,11 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
 
     assert.equal(res.status, 202);
     const sent = deleteCalls[before]!;
-    assert.equal(sent.rawPath, `/stacks/${stackId}/sources/wiki%2Fsources%2Finforme%20final.md`);
+    assert.equal(
+      sent.rawPath,
+      `/stacks/${stackId}/sources/${encodeURIComponent(identity)}`,
+      "the path the DELETE carried, byte for byte",
+    );
     assert.equal(sent.identity, identity, "and it decodes back to the wiki's own handle");
     assert.ok(!sent.rawPath.includes("/sources/wiki/"), "a raw slash would address a different source");
   });
