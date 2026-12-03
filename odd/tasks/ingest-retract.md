@@ -64,6 +64,57 @@ S8 — Un documento, N estados de ingesta, uno por stack. (Decision humana, L2.)
 
 ## Log
 
+L13 (fix agent, Judgment Day round 1 of 2): THE SELECTOR IS THE CAPABILITY PATH NOW, not the
+  content hash, and the panel learned to name TWO removal outcomes instead of one. This entry
+  records the branch as it stands, including the one unit this agent did not author.
+  THE WIRING, `20fe6d7` (`feat(api): select the retraction source by its capability path, not
+  by content hash`): `document-retraction.ts` calls
+  `selectSourceByCapability(listing, documentId, secret)` and no longer calls
+  `matchingWikiSource`; `POST /documents/:id/retract` threads `owned.secret` instead of
+  `contentHash`; and the wiki call moved to `GET /stacks/:id/sources`, the resource that
+  actually carries `storagePath`. The commit body names its PRE-STATE `54f628d`, so a rollback
+  is a named commit and not something remembered.
+  THE TWO UNRESOLVED SHAPES, both `503 source_identity_unresolved` and both ending "No
+  deletion was sent.": AMBIGUITY names the candidate COUNT and never picks one — `{count}
+  sources in Stack "{stackId}" carry the capability path of document "{documentId}", so we
+  cannot tell which of them to delete for it` — because picking by position would be a rule
+  invented in this codebase. ABSENCE speaks about OUR SEARCH and says outright that it does
+  NOT establish that the wiki holds no source for the document; zero matches is UNKNOWN, not
+  absence, because the selector has no axis that could establish absence. That distinction is
+  the whole difference between the old sentence and these two.
+  EVIDENCE FOR THE FILE: the retraction tests were RED 7 pass / 14 fail against `54f628d`, and
+  GREEN 21/21 at `20fe6d7`.
+  FORCED DEVIATION, recorded so it is not rediscovered as a bug: `selectSourceByCapability`
+  receives the RAW listing body, because `readWikiRows` drops every row without a
+  `source_hash` and `/sources` rows do not carry one. With the old reader in the middle the
+  good row vanished and the happy path answered `503` — that reader was part of the
+  false-503 cause, not a neutral filter. `readWikiRows` is retained only as the cause-1/cause-2
+  readability gate: did we receive a listing at all, and could it be read as sources.
+  THE OUTCOME UNIT, `dd4c482` (`feat(web): adopt document removal outcomes and honest selector
+  wording`): the panel now distinguishes `retracted` from `deleted`, and the failure paths say
+  which one happened instead of sharing one sentence. ADOPTED FROM AN UNCOMMITTED WORKING
+  TREE — provenance UNKNOWN, not authored by this agent. One writer only, by the mtime ladder
+  18:32:40 -> 18:34:48, monotone in dependency order; 259 insertions / 17 deletions across 5
+  files. It entered through a three-rule review on entry — no text dedupe, no hash-prefix
+  normalisation, no cross-surface counts — all three PASS, so it entered UNMODIFIED. Preserved
+  diff sha256 `60c7bb11f25fc784ecaaa59a25c2cbd548f21056139f98d21bcfef4e848566e1`.
+  ALSO ON THE BRANCH, each with what it is actually worth: `bc2910f` — the new module
+  `server/src/ingest/source-capability.ts` plus its tests, carrying 333 inherited reader lines
+  it did not author; additive-only, proven by `git archive 76e8e29` + tsc 0. `118649b` — the 29
+  selection cases, RED ON ITS OWN INDEX because it was created before its gate ran; `0b59b7c`
+  is the `listStackSources` client call that repairs it. `54f628d` — the empty-vs-unreadable
+  pin: an EMPTY listing and a FAILED READ are different outcomes, proven by mutation.
+  GATE ON THE HEAD `dd4c482`'S OWN INDEX, once, both surfaces TOGETHER: `git checkout-index -a`
+  into one scratch dir, `node_modules` symlinked for `server/` and `web/`, then in fixed order
+  `npx tsc --noEmit` (server) exit 0; `docker build --target test ./server` exit 0 (layers
+  cached, same content); the server suite `# tests 639 / # pass 635 / # fail 0 / # skipped 4`
+  exit 0; `npx tsc --noEmit` (web) exit 0; `npm run build` (web) exit 0; `npx vitest run` (web)
+  `Test Files 27 passed (27)` / `Tests 839 passed (839)` exit 0. Scratch dir deleted.
+  STILL OPEN, named rather than closed: the panel reads `state` as an OPAQUE `string | null` —
+  no union, no validation — so a producer change to that field's type or name would be SILENT;
+  and `sourceIdentity`/`source_identity` is read but never used to select. Neither is a defect
+  proven today; both are places where a future contract change fails quietly instead of loudly.
+
 L12 (fix agent, Judgment Day round 1 of 2): THE FALSE SENTENCES ARE THE DEFECT, not the
   missing codes, and this entry records each one that stopped lying.
   THE SPLIT. `POST /documents/:id/retract` answered ONE `503 source_retraction_unavailable`
