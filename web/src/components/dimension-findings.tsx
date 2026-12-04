@@ -45,7 +45,10 @@
  *
  * The group heading wears the EXISTING tier hook (`data-threat` + `.lint-tier`). Findings live on
  * the threat axis, so they reuse the palette the strip already has; the corpus panel's severity
- * palette is a different axis and is not touched from here.
+ * palette is a different axis and is not touched from here. A HIGH ROW ALSO WEARS THAT PALETTE, as
+ * a chip carrying the word `HIGH`: the colour comes from `--threat-high`, the same variable
+ * `.lint-tier[data-threat="HIGH"]` uses, so HIGH keeps one meaning. MEDIUM and LOW rows wear no
+ * chip and no `data-threat`: their heading already said it, and repeating it per row is noise.
  *
  * ## A tier this build cannot place is DECLARED, and it is never LOW
  *
@@ -425,6 +428,18 @@ export function DimensionFindings({
  * verbatim: nothing here translates, trims or reformats them. The row goes through `SpacedParts`,
  * the project's one mechanism for parts on a row, so the parts cannot weld - `textContent` is what a
  * copy-paste and a screen reader carry, and a flex `gap` would not fix it.
+ *
+ * ## The tier chip is HIGH's alone
+ *
+ * A row under the MEDIUM heading is already labelled MEDIUM by the group above it; a chip repeating
+ * that on every row is exactly the noise this list was cleaned of. HIGH is the exception: it is the
+ * tier a reader acts on, and it gets its own word on the row (`HIGH`, in TEXT - the channel that
+ * survives a colourblind reader, a printout and a copy-paste) plus the stylesheet hook below.
+ *
+ * The key is `finding.threat`, the ONE field the producer publishes as a tier this build groups by.
+ * It is NOT `rowTier(finding)`, which falls back to `unknownThreat` and then `untiered`: a `threat`
+ * that is absent, blank or a token this build cannot place is a DECLARED row, and a chip there would
+ * claim a tier the payload never published.
  */
 function FindingRow({ finding }: { finding: ListedFinding }) {
   const location = locationOf(finding);
@@ -436,6 +451,15 @@ function FindingRow({ finding }: { finding: ListedFinding }) {
       data-rule={finding.rule}
       data-threat-row={rowTier(finding)}
     >
+      {finding.threat === "HIGH" && (
+        <span
+          className="lint-findings__tier"
+          data-tier-chip="HIGH"
+          data-testid={testId("tier")}
+        >
+          {finding.threat}
+        </span>
+      )}
       <span className="lint-findings__rule">{finding.rule}</span>
       <span className="lint-findings__message">{finding.message}</span>
       {/* No file named: no location element, no placeholder, nothing to read as one. */}

@@ -1372,6 +1372,33 @@ body {
   overflow-wrap: anywhere;
 }
 
+/*
+ * THE ROW'S OWN TIER CHIP, AND IT IS HIGH'S ALONE.
+ *
+ * The colour is `--threat-high`: the SAME variable `.lint-tier[data-threat="HIGH"]` paints the group
+ * heading with, so the tier keeps one meaning on this surface and there is no second palette. A
+ * MEDIUM or LOW row carries no chip at all - the heading above it already said the word, and a chip
+ * per row would repeat it once per finding, which is the noise this list was cleaned of.
+ *
+ * THE COLOUR IS NOT THE CHANNEL. The chip's own text is `HIGH`, so a greyscale print, a colourblind
+ * reader and a copy-paste all carry the tier; the hue is redundant on top of the word.
+ */
+.lint-findings__tier {
+  color: var(--threat-high);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/*
+ * A HIGH ROW IS MARKED BY LAYOUT TOO, and the hook is the row's own `data-threat-row` - no extra
+ * attribute is added for the stylesheet's convenience. A subtle left border is a shape, not a hue:
+ * it survives a monochrome screen, where the chip's red does not.
+ */
+.lint-findings__finding[data-threat-row="HIGH"] {
+  border-left: 2px solid var(--threat-high);
+  padding-left: 6px;
+}
+
 .lint-findings__message {
   color: var(--text-dim);
   overflow-wrap: anywhere;

@@ -103,6 +103,17 @@ function headings(root: HTMLElement): Element[] {
   return [...root.querySelectorAll(`[data-testid^="${ID}-heading-"]`)];
 }
 
+/**
+ * The tier chip a ROW may wear, or `null` when it wears none.
+ *
+ * The chip is not every row's property: only a HIGH finding carries it, because only HIGH has
+ * something to say on a row that the group it sits under has already said. A MEDIUM row inside the
+ * MEDIUM group repeating "MEDIUM" is the noise this list was cleaned of.
+ */
+function chipOf(row: Element): Element | null {
+  return row.querySelector(`[data-testid="${ID}-tier"]`);
+}
+
 /** A rendered section, failing loudly when the component drew nothing at all. */
 function drawn(name: "wiki" | "kg" = "wiki"): HTMLElement {
   const root = section(name);
@@ -229,6 +240,108 @@ describe("DimensionFindings: the producer's order survives being grouped", () =>
       "bravo",
       "lima",
     ]);
+  });
+});
+
+describe("DimensionFindings: the tier chip belongs to HIGH rows, and only to them", () => {
+  it("S1: a HIGH row says HIGH as TEXT, and says it before the rule", () => {
+    /*
+      THE WORD IS THE POINT, NOT THE COLOUR. A reader who cannot see the hue, a copy-paste and a
+      screen reader all get "HIGH" from `textContent`: the tier is a word on the row, and the chip's
+      paint is a second, redundant channel over it.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={1}
+        page={page({
+          findings: [
+            finding({ rule: "broken-citation", threat: "HIGH", message: "no such page" }),
+          ],
+        })}
+      />,
+    );
+
+    const row = rows(open())[0];
+    if (row === undefined) throw new Error("the HIGH row was not rendered");
+    const chip = chipOf(row);
+    expect(chip?.textContent).toBe("HIGH");
+    // Reading order, asserted on the text a copy-paste carries: the tier comes first, then the rule.
+    expect(row.textContent?.startsWith("HIGH broken-citation")).toBe(true);
+    const rule = row.querySelector(".lint-findings__rule");
+    if (rule === null) throw new Error("the rule part was not rendered");
+    expect(
+      (chip?.compareDocumentPosition(rule) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("S2: a MEDIUM row wears NO chip, not even the word it sits under", () => {
+    /*
+      MEDIUM AND LOW ARE ALREADY LABELLED BY THEIR HEADING. A chip repeating "MEDIUM" on every row
+      of the MEDIUM group is the noise that was just removed from this list, so it is not drawn - and
+      the row's text starts at the rule, not at a tier word.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={1}
+        page={page({
+          findings: [finding({ rule: "medium-rule", threat: "MEDIUM", message: "medium row" })],
+        })}
+      />,
+    );
+
+    const row = rows(open())[0];
+    if (row === undefined) throw new Error("the MEDIUM row was not rendered");
+    expect(chipOf(row)).toBeNull();
+    expect(row.querySelector("[data-tier-chip]")).toBeNull();
+    expect(row.textContent?.startsWith("MEDIUM")).toBe(false);
+    expect(row.textContent?.startsWith("medium-rule")).toBe(true);
+  });
+
+  it("S3: the chip carries the stable hook the stylesheet targets", () => {
+    /*
+      THE COLOUR IS NOT WHAT A TEST CAN SEE HERE. jsdom applies no stylesheet, so what is pinned is
+      the CONTRACT: an attribute and a class on the chip, and the CSS rule that keys on them.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={1}
+        page={page({ findings: [finding({ rule: "hooked", threat: "HIGH", message: "high row" })] })}
+      />,
+    );
+
+    const row = rows(open())[0];
+    if (row === undefined) throw new Error("the HIGH row was not rendered");
+    const chip = chipOf(row);
+    expect(chip?.getAttribute("data-tier-chip")).toBe("HIGH");
+    expect(chip?.classList.contains("lint-findings__tier")).toBe(true);
+    // The row keeps `data-threat-row` as its own statement, and never borrows `data-threat`: that
+    // hook is the palette's and it stays on the heading (see the grouping tests above).
+    expect(row.getAttribute("data-threat-row")).toBe("HIGH");
+    expect(row.hasAttribute("data-threat")).toBe(false);
+  });
+
+  it("a tier this build cannot place gets no chip: only the three tiers it groups by have one", () => {
+    /*
+      `CRITICAL` and a blank `threat` are DECLARED rows, not HIGH ones. A chip here would claim a
+      tier the producer never published, which is the same defect the buckets refuse.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={2}
+        page={rawPage([
+          untiered({ rule: "critical-rule", threat: "CRITICAL" }),
+          untiered({ rule: "blank-rule", threat: "" }),
+        ])}
+      />,
+    );
+
+    for (const row of rows(open())) {
+      expect(chipOf(row)).toBeNull();
+    }
   });
 });
 
@@ -924,6 +1037,10 @@ describe("DimensionFindings: wire values reach the screen verbatim", () => {
       panel speaks severity, and a row mixing the two axes would ask a reader to compare counts
       nobody compared. `toBe` on the whole row is the strongest form of that: any extra word, any
       translated value, any invented label fails here.
+
+      THE ONE WORD THE ROW ADDS IS THE TIER IT ALREADY HAS. This fixture is HIGH, so the row opens
+      with the chip's `HIGH` - the payload's own token, not a translation - and everything after it
+      is the producer's text untouched.
     */
     render(
       <DimensionFindings
@@ -946,7 +1063,7 @@ describe("DimensionFindings: wire values reach the screen verbatim", () => {
 
     const row = rows(open())[0] as HTMLElement;
     expect(row.textContent).toBe(
-      "broken-citation Links to a page that does not exist web/docs/a.md:12",
+      "HIGH broken-citation Links to a page that does not exist web/docs/a.md:12",
     );
     expect(row.getAttribute("data-rule")).toBe("broken-citation");
     // No Spanish rendering of a wire value, and no severity hook or word anywhere in the section.

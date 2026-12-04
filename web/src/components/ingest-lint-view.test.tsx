@@ -2742,8 +2742,10 @@ describe("IngestJobView: the job's declared runs, and the measurement under each
     expect(screen.getByTestId("lint-dimension-findings-kg")).toBeDefined();
     // The floor changed nothing about the door either: the list is opened by the user, as always.
     fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
+    // The row is the HIGH it always was: its own chip is `HIGH`, and every word after it is the
+    // producer's, unchanged by the floor.
     expect(screen.getByTestId("lint-dimension-findings-row").textContent).toBe(
-      "broken-citation citation target missing page.md:4",
+      "HIGH broken-citation citation target missing page.md:4",
     );
   });
 
