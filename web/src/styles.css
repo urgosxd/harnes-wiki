@@ -401,6 +401,43 @@ body {
   white-space: pre;
 }
 
+/* A fence keeps its own `pre` root — the streaming caret rule below is written for one — so
+   the language label rides inside it, pinned out of the text's way. */
+.message--assistant .message__text pre.code-block {
+  position: relative;
+  padding-top: 28px;
+}
+
+.message--assistant .message__text .code-block__lang {
+  position: absolute;
+  top: 7px;
+  left: 10px;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.72em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* A drawn diagram is an image in the flow: it never widens the transcript, and a wide graph
+   scrolls sideways instead of squeezing itself. */
+.message--assistant .message__text .diagram {
+  margin: 0 0 10px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.message--assistant .message__text .diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.message--assistant .message__text .diagram__pending,
+.message--assistant .message__text .diagram__note {
+  color: var(--text-dim);
+  font-size: 0.9em;
+}
+
 .message--assistant .message__text table {
   display: block;
   border-collapse: collapse;
