@@ -4339,6 +4339,49 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
   });
 
   /*
+    THE ROW IS A ROW, NOT A SENTENCE ABOUT THE SECTION.
+
+    A real job draws 232 `findings` rows, and the collapsed-section marker used to be drawn on EVERY
+    ONE of them: the same sentence 232 times, for a fact that holds once for the whole list. So the
+    row carries none of it - no marker phrasing in its text, no collapsed-state node inside it - and
+    the section states it at most once, beside the control that owns the state.
+
+    BOTH HALVES ARE ASSERTED, because removing the marker and forgetting to keep it anywhere would
+    pass a test that only forbids it on the row: the reader still has to be told, once, that the
+    detail they are looking for is behind a closed control.
+  */
+  it("keeps the collapsed-section marker off the rows and states it at most once for the section", async () => {
+    renderKg({
+      questions: [question()],
+      pageFindings: [listedFinding(), listedFinding()],
+      kgCount: 2,
+    });
+
+    const rows = findingsRows();
+    expect(rows.length).toBeGreaterThan(1);
+    rows.forEach((row) => {
+      // (1) THE MARKER PHRASING IS NOT IN THE ROW'S TEXT - 232 rows cannot repeat one sentence.
+      expect(row.textContent ?? "").not.toContain(ingestText("lintKgIndexCollapsedMarker"));
+      // (2) AND NO COLLAPSED-STATE NODE IS INSIDE THE ROW: scoped to the ROW, never the section.
+      expect(row.querySelector('[data-testid$="-collapsed"]')).toBeNull();
+    });
+
+    // (3) THE SECTION SAYS IT, ONCE, WHILE THE SECTION IS CLOSED.
+    expect(
+      screen.getAllByTestId("lint-kg-index-kg-findings-collapsed").length,
+    ).toBeLessThanOrEqual(1);
+    expect(screen.getByTestId("lint-kg-index-kg-findings-collapsed").textContent).toBe(
+      ingestText("lintKgIndexCollapsedMarker"),
+    );
+
+    // (4) AND IT GOES WHEN THE SECTION OPENS: the state is the control's, not the row's.
+    fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
+    await waitFor(() => {
+      expect(screen.queryAllByTestId("lint-kg-index-kg-findings-collapsed")).toHaveLength(0);
+    });
+  });
+
+  /*
     THE MARKER'S STATE IS READ FROM THE SECTION'S CONTROL BY IDENTITY, NOT BY ATTRIBUTE.
 
     `useSectionOpen` resolves the control with `[data-testid=...]`, and it used to be the anchor's
@@ -4363,34 +4406,34 @@ describe("IngestJobView: the KG's index, one row per finding, and the block belo
     decoy.addEventListener("click", () => decoy.setAttribute("aria-expanded", "true"));
     section.prepend(decoy);
 
-    const row = findingsRows()[0] as HTMLElement;
-    // (1) THE MARKER IS THERE, read off the section's own control and not off the decoy.
-    expect(within(row).getByTestId("lint-kg-index-kg-findings-collapsed")).toBeDefined();
+    // (1) THE MARKER IS THERE, read off the section's own control and not off the decoy. It is the
+    // SECTION's marker, so it is read from the section's index and not from a row.
+    expect(within(findingsIndex()).getByTestId("lint-kg-index-kg-findings-collapsed")).toBeDefined();
 
     fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
 
-    // (2) THE SECTION'S OWN CONTROL opened, and the state it reports reaches the row.
+    // (2) THE SECTION'S OWN CONTROL opened, and the state it reports reaches the marker.
     await waitFor(() => {
-      expect(within(row).queryByTestId("lint-kg-index-kg-findings-collapsed")).toBeNull();
+      expect(within(findingsIndex()).queryByTestId("lint-kg-index-kg-findings-collapsed")).toBeNull();
     });
     // (3) THE DECOY IS UNTOUCHED, read off its own attribute and not off a spy.
     expect(decoy.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("marks a findings row while its section is collapsed, and stops once the section is open", async () => {
+  it("states a collapsed section once, in its header, and stops once the section is open", async () => {
     renderKg({ pageFindings: [listedFinding()], kgCount: 1 });
 
-    const row = findingsRows()[0] as HTMLElement;
-    expect(row.getAttribute("data-source")).toBe("findings");
-    expect(within(row).getByTestId("lint-kg-index-kg-findings-collapsed").textContent).toBe(
-      ingestText("lintKgIndexCollapsedMarker"),
-    );
+    const marker = within(findingsIndex()).getByTestId("lint-kg-index-kg-findings-collapsed");
+    expect(marker.textContent).toBe(ingestText("lintKgIndexCollapsedMarker"));
+    // ONCE FOR THE SECTION, never once per row: the marker sits outside the list of rows.
+    expect(marker.closest('[data-testid="lint-kg-index-kg-findings-row"]')).toBeNull();
+    expect(findingsRows().length).toBeGreaterThan(0);
 
     // OPENED BY THE SECTION'S OWN CONTROL: there is ONE source of truth for "is it open", and this
     // marker is read off it, so it goes when the section goes.
     fireEvent.click(screen.getByTestId("lint-dimension-findings-kg-toggle"));
     await waitFor(() => {
-      expect(within(row).queryByTestId("lint-kg-index-kg-findings-collapsed")).toBeNull();
+      expect(within(findingsIndex()).queryByTestId("lint-kg-index-kg-findings-collapsed")).toBeNull();
     });
   });
 

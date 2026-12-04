@@ -1534,9 +1534,8 @@ function DimensionLintCard({
           />
           {/*
             THE SECTION'S NODE, and it carries the detail key its index rows match. The wrapper is
-            here whether or not the page inside it is open - which is exactly why those rows also say
-            the section is collapsed and their anchors open it before landing: a real node is not a
-            visible one.
+            here whether or not the page inside it is open - which is exactly why the index states,
+            once, that the section is collapsed: a real node is not a visible one.
           */}
           <div
             id={findingsPageSectionId(name)}
@@ -1702,6 +1701,9 @@ function KgIndexSection({
   // hook may not be skipped by a branch.
   const sectionOpen = useSectionOpen(sectionId, dimension);
   const sourceCounts = kgIndexSourceCounts(rows);
+  // Whether ANY row here points into a closed section. Read once, for the whole list: it is a fact
+  // about the section, and a fact about a section stated once per row is stated once too many.
+  const behindControl = rows.some((row) => row.behindControl);
 
   // Nothing to index: a section whose members published nothing draws no list, not an empty one.
   if (rows.length === 0) return null;
@@ -1749,6 +1751,28 @@ function KgIndexSection({
             </span>
           ))}
         </SpacedParts>
+
+        {/*
+          THE MARKER, ONCE, AND NOT ON EVERY ROW. A row whose detail lives in a closed section looks
+          identical to one whose detail is text right there, and the header says which it is while it
+          is true - where the state belongs, since it is the SECTION's state and not a label on the
+          row. Drawn per row it repeated one sentence 232 times for the same fact; drawn here it is
+          one sentence for the one list it qualifies. It is GONE the moment the section is open, so
+          it cannot become a permanent badge, and it reads the section's own control
+          (`useSectionOpen`), so the two cannot disagree.
+
+          OUTSIDE the count paragraph, because the count states a NUMBER and the marker is not one:
+          kept inside it, the section's population would read as `findings: 232 detalle en una...`.
+        */}
+        {behindControl && !sectionOpen && (
+          <span
+            className="kg-index__collapsed"
+            data-testid={`${testidPrefix}-collapsed`}
+            data-collapsed-section="true"
+          >
+            {ingestText("lintKgIndexCollapsedMarker")}
+          </span>
+        )}
       </div>
 
       {/* The legend comes before the rows it qualifies, so the handle column is read as a rule. */}
@@ -1814,23 +1838,6 @@ function KgIndexSection({
                 >
                   {row.identity}
                 </a>
-              )}
-
-              {/*
-                THE MARKER, AND WHY IT EXISTS BEFORE ANYTHING IS OPENED. A row whose detail lives in
-                a closed section looks identical to one whose detail is text right there, and this
-                says which it is while it is true. It is GONE the moment the section is open: it is a
-                state of the section, not a label on the row, and a permanent badge would misinform
-                exactly as much as its absence did.
-              */}
-              {row.behindControl && !sectionOpen && (
-                <span
-                  className="kg-index__collapsed"
-                  data-testid={`${testidPrefix}-collapsed`}
-                  data-collapsed-section="true"
-                >
-                  {ingestText("lintKgIndexCollapsedMarker")}
-                </span>
               )}
 
               {/* THE TIER, per row and in the union's own spelling: `HIGH` is the only name it has. */}
@@ -2005,9 +2012,10 @@ interface KgIndexRow {
   /**
    * Whether that node's CONTENT is drawn behind a control that starts collapsed.
    *
-   * A real node is not a visible one: the wrapper exists on mount, the page inside it does not. A row
-   * with this set is MARKED while the section is closed (see the marker); a row without it is not,
-   * because its detail is text on the page the moment the index is.
+   * A real node is not a visible one: the wrapper exists on mount, the page inside it does not. A
+   * section holding any such row is MARKED once, in its header, while that section is closed (see
+   * the marker); a row without it is not the reason for a marker, because its detail is text on the
+   * page the moment the index is.
    */
   readonly behindControl: boolean;
   /** The tier the wire gave THIS row. Absent only for a page entry that published none. */
