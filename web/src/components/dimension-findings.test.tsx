@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { DIMENSION_FINDINGS_TESTID, DimensionFindings } from "./dimension-findings.tsx";
+import {
+  DIMENSION_FINDINGS_TESTID,
+  FINDING_QUESTIONS_FIELD,
+  DimensionFindings,
+} from "./dimension-findings.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { ingestText } from "../lib/ingest-texts.ts";
 import type {
@@ -1411,3 +1415,232 @@ function dim(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
 function kg(): DimensionLintState {
   return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false }, 0);
 }
+
+/**
+ * THE THREE STATES A FINDING'S `questions` MEMBER CAN BE IN, AND THEY ARE THREE.
+ *
+ * A finding the producer did not ask anything about and a finding whose question list was published
+ * EMPTY are two different facts: the first is UNKNOWN (nobody said), the second is a MEASURED ZERO
+ * (the producer looked and asks nothing). Drawing the first as the second is the whole defect this
+ * block exists to stop, so each state is asserted by its OWN sentence.
+ *
+ * THE FIELD NAME IS ONE DECLARATION. `FINDING_QUESTIONS_FIELD` is read from this build, never a
+ * literal at a call site, so a producer rename is one line here - and the conformance pin below
+ * fails loudly, with a message for a human, when a member that LOOKS like the questions list appears
+ * under another name.
+ */
+describe("DimensionFindings: a finding's questions, in THREE different states", () => {
+  /** Any member name that ends in `question` or `questions`, whatever it starts with. */
+  const QUESTIONS_KEY = /questions?$/i;
+
+  /** One finding exactly as the producer's page sends it, with only the member under test changed. */
+  function canonical(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      rule: "broken-citation",
+      severity: "warning",
+      threat: "HIGH",
+      message: "Page cites a page that does not exist",
+      ...overrides,
+    };
+  }
+
+  /** The questions block drawn for one ROW: the row and its questions share the entry above them. */
+  function questionsOf(row: Element): Element | null {
+    const entry = row.parentElement ?? row;
+    for (const suffix of ["absent", "empty", "questions"]) {
+      const node = entry.querySelector(`[data-testid="${ID}-questions-${suffix}"]`);
+      if (node !== null) return node;
+    }
+    return null;
+  }
+
+  /** Every question drawn under one row, in the producer's order. */
+  function questions(root: HTMLElement): Element[] {
+    return [...root.querySelectorAll(`[data-testid="${ID}-question"]`)];
+  }
+
+  it("state 1: an ABSENT member says the producer publishes no questions, and never renders as empty", () => {
+    /*
+      UNKNOWN IS NOT EMPTY. The producer said nothing about this finding's questions, so the section
+      says exactly that - with an `undefined` member, a member under another name, and a member that
+      is simply not there, which are the same fact on the wire.
+    */
+    const probes: Array<[says: string, entry: Record<string, unknown>]> = [
+      ["nothing at all", canonical()],
+      ["undefined", canonical({ [FINDING_QUESTIONS_FIELD]: undefined })],
+      ["another name", canonical({ findingQuestions: [] })],
+    ];
+
+    for (const [says, entry] of probes) {
+      const view = render(
+        <DimensionFindings dimension="wiki" findingCount={1} page={rawPage([entry])} />,
+      );
+      const root = open();
+      expect(rows(root), says).toHaveLength(1);
+
+      const absent = screen.getByTestId(`${ID}-questions-absent`);
+      expect(absent.textContent, says).toBe(ingestText("dimensionFindingQuestionsNotPublished"));
+      // NOT the empty state's sentence, and not a list: unknown is not a measured zero.
+      expect(absent.textContent, says).not.toBe(ingestText("dimensionFindingQuestionsEmpty"));
+      expect(screen.queryByTestId(`${ID}-questions-empty`), says).toBeNull();
+      expect(screen.queryByTestId(`${ID}-questions-questions`), says).toBeNull();
+      expect(questions(root), says).toHaveLength(0);
+      view.unmount();
+    }
+  });
+
+  it("state 2: a PRESENT but EMPTY array is a measured zero, and says something else entirely", () => {
+    /*
+      The producer looked and asks nothing: THAT is a zero, and it is the only state that may read as
+      one. Its sentence is a different sentence from the absent one - `toBe` on both sides is what
+      keeps the two from collapsing into a single "no questions" wording.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={1}
+        page={rawPage([canonical({ [FINDING_QUESTIONS_FIELD]: [] })])}
+      />,
+    );
+
+    const root = open();
+    const empty = screen.getByTestId(`${ID}-questions-empty`);
+    expect(empty.textContent).toBe(ingestText("dimensionFindingQuestionsEmpty"));
+    expect(empty.textContent).not.toBe(ingestText("dimensionFindingQuestionsNotPublished"));
+    expect(empty.textContent).not.toBe("");
+    // A measured zero draws no question and no empty list wrapper.
+    expect(screen.queryByTestId(`${ID}-questions-absent`)).toBeNull();
+    expect(screen.queryByTestId(`${ID}-questions-questions`)).toBeNull();
+    expect(questions(root)).toHaveLength(0);
+  });
+
+  it("state 3: a PRESENT list draws every question with its findingId, and NO control", () => {
+    /*
+      Every question, in the producer's order, with the `findingId` it belongs to ON SCREEN - the
+      identity an answer would have to be attributable to - and the question's own text verbatim.
+
+      AND NO CONTROL. There is no server route that answers a question today, so a button here would
+      post nowhere: it would be a door onto nothing, which is worse than the sentence. The `token` on
+      the payload item is a HANDLE, not a destination, so it opens no door either. What the payload
+      would need is an action target - the URL the answer is posted to - and until then this state
+      renders text and no interactivity at all.
+    */
+    render(
+      <DimensionFindings
+        dimension="wiki"
+        findingCount={1}
+        page={rawPage([
+          canonical({
+            [FINDING_QUESTIONS_FIELD]: [
+              { findingId: "finding-a", message: "Should this page be deleted?", token: "tok-a" },
+              { findingId: "finding-b", message: "Is the citation wrong or the page?" },
+            ],
+          }),
+        ])}
+      />,
+    );
+
+    const root = open();
+    const drawn = questions(root);
+    expect(drawn).toHaveLength(2);
+
+    // The findingId is TEXT on each question, not an attribute a reader cannot read.
+    expect(drawn[0]?.textContent).toContain("finding-a");
+    expect(drawn[0]?.textContent).toContain("Should this page be deleted?");
+    expect(drawn[1]?.textContent).toContain("finding-b");
+    expect(drawn[1]?.textContent).toContain("Is the citation wrong or the page?");
+    expect(drawn[0]?.getAttribute("data-finding-id")).toBe("finding-a");
+    expect(questionsOf(rows(root)[0] as Element)?.getAttribute("data-testid")).toBe(
+      `${ID}-questions-questions`,
+    );
+
+    // NO DOOR: the only button in the section is the existing disclosure, and nothing here links.
+    const buttons = [...root.querySelectorAll("button")];
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]?.getAttribute("data-testid")).toBe(`${ID}-wiki-toggle`);
+    expect(root.querySelector("a[href]")).toBeNull();
+    expect(root.querySelector("[disabled]")).toBeNull();
+    // The questions do NOT weld into the row: the row's own reading is untouched.
+    expect(rows(root)[0]?.textContent).toBe(
+      "HIGH broken-citation Page cites a page that does not exist",
+    );
+  });
+
+  it("conformance: a questions-looking member under ANOTHER name is ABSENT, and the name set is pinned", () => {
+    /*
+      THE CROSS-REPO PIN, and the cheapest place to have it.
+
+      `findingQuestions`, `userQuestions`, `asks` - a producer rename is one word, and a reader that
+      quietly ignores it would show EVERY finding as "the producer publishes no questions", which is
+      a false claim about the payload that no other test can see. So the alias is asserted to read as
+      the ABSENT state, and the known set of questions-looking members is pinned to exactly
+      `{FINDING_QUESTIONS_FIELD}`: a new member that looks like the questions list under another name
+      fails HERE, with a message telling the human to reconcile the contract rather than to edit the
+      test.
+    */
+    const ALIAS = "findingQuestions";
+    const aliasFinding = canonical({ [ALIAS]: ["Should this page be deleted?"] });
+
+    // The fixture really does rename the member: a probe that matched the known name would prove
+    // nothing about the reader.
+    const aliasMembers = Object.keys(aliasFinding).filter((key) => QUESTIONS_KEY.test(key));
+    expect(aliasMembers).toEqual([ALIAS]);
+    expect(aliasMembers).not.toContain(FINDING_QUESTIONS_FIELD);
+
+    // THE KNOWN SET, over the canonical fixture the surface is built against.
+    const known = Object.keys(canonical({ [FINDING_QUESTIONS_FIELD]: [] })).filter((key) =>
+      QUESTIONS_KEY.test(key),
+    );
+    expect(
+      new Set(known),
+      "the producer's questions member must be exactly `" +
+        `${FINDING_QUESTIONS_FIELD}\`: a finding member that ends in question/questions under ` +
+        "another name means the cross-repo contract changed. Reconcile the producer's field name " +
+        "with this build (one constant, one word) before landing a fixture that renames it.",
+    ).toEqual(new Set([FINDING_QUESTIONS_FIELD]));
+
+    // AND THE READER IGNORES THE ALIAS: unknown, never a list of one question.
+    render(<DimensionFindings dimension="wiki" findingCount={1} page={rawPage([aliasFinding])} />);
+    const root = open();
+    expect(screen.getByTestId(`${ID}-questions-absent`).textContent).toBe(
+      ingestText("dimensionFindingQuestionsNotPublished"),
+    );
+    expect(questions(root)).toHaveLength(0);
+    expect(root.textContent).not.toContain("Should this page be deleted?");
+  });
+
+  it("conformance: the SHAPE is pinned, and an array of strings is NOT silently accepted", () => {
+    /*
+      `questions` is an ARRAY OF ITEMS THAT CARRY `findingId`, because an answer has to be
+      attributable to one finding. A shape change - an array of strings, an object, a `null` - is not
+      a list this build can read, and reading it as one would print a question nobody can attribute.
+      So the LIST is declared unreadable, the same sentence every unreadable page already gets, and
+      the payload's own words are NOT drawn as if they were questions.
+    */
+    const shapes: Array<[says: string, value: unknown]> = [
+      ["an array of strings", ["Should this page be deleted?", "Is the citation wrong?"]],
+      ["an object", { findingId: "finding-a" }],
+      ["null", null],
+      ["an item with no findingId", [{ message: "Should this page be deleted?" }]],
+      ["an item with a blank findingId", [{ findingId: "  ", message: "why?" }]],
+      ["an item with no question text", [{ findingId: "finding-a" }]],
+    ];
+
+    for (const [says, value] of shapes) {
+      const view = render(
+        <DimensionFindings
+          dimension="wiki"
+          findingCount={1}
+          page={rawPage([canonical({ [FINDING_QUESTIONS_FIELD]: value })])}
+        />,
+      );
+      // Declared, not silently dropped and not drawn.
+      expect(screen.getByTestId(`${ID}-unreadable`), says).not.toBeNull();
+      expect(screen.queryByTestId(`${ID}-questions-absent`), says).toBeNull();
+      expect(screen.queryByTestId(`${ID}-questions-empty`), says).toBeNull();
+      expect(anyRows(), says).toHaveLength(0);
+      expect(document.body.textContent, says).not.toContain("Should this page be deleted?");
+      view.unmount();
+    }
+  });
+});

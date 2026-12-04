@@ -812,6 +812,27 @@ export const INGEST_TEXTS = {
     dimensionFindingsMismatch: (listed: number, reported: number) =>
       "La lista de findings de esta dimensión no cuadra con su recuento: la lista y lo que el " +
       `productor declara omitido suman ${listed}, mientras que la dimensión informa ${reported}.`,
+    /**
+     * STATE 1 OF A FINDING'S QUESTIONS: the producer published no `questions` member at all.
+     *
+     * THIS IS UNKNOWN, AND IT IS NOT AN EMPTY LIST. The producer said nothing about this finding's
+     * questions, so the sentence says nothing on its behalf: no `ninguna`, no `0`, no "sin
+     * preguntas" - every one of those would be a claim, and the payload made none. It also covers the
+     * file's own renamed-field case by construction: a member this build does not read is a member
+     * it cannot see, so the words chosen here must be true of a wire that never carried the field.
+     */
+    dimensionFindingQuestionsNotPublished:
+      "El productor no publica questions para este finding: no se sabe si necesita alguna respuesta.",
+    /**
+     * STATE 2 OF A FINDING'S QUESTIONS: the member is there, and it is empty. A MEASURED ZERO.
+     *
+     * The producer looked at this finding and asks nothing, which is the one questions state that may
+     * read as "nothing is needed" - and it says so in words of its own, never in the words above. Two
+     * states, two sentences: an empty list and a silent field are byte-identical on screen the moment
+     * they share a wording, and the difference is the entire point of reading them apart.
+     */
+    dimensionFindingQuestionsEmpty:
+      "questions viene presente y vacío para este finding: no necesita ninguna respuesta.",
     // -----------------------------------------------------------------------
     // The SEMANTIC CONTRADICTIONS: a separate origin, beside the findings
     // -----------------------------------------------------------------------

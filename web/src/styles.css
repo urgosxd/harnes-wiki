@@ -1367,6 +1367,60 @@ body {
   font-size: 12px;
 }
 
+/*
+ * ONE FINDING AS TWO READINGS: the row, and its questions below it.
+ *
+ * The two are SIBLINGS inside this entry, never nested, so the row's own `textContent` stays exactly
+ * the finding (tier chip, rule, message, location) and a question can never be read as part of it.
+ * The entry is a column, not a row, so the questions sit under the finding they belong to.
+ */
+.lint-findings__entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/*
+ * THE QUESTIONS OF ONE FINDING, under the finding and indented by a rule.
+ *
+ * The left border is the ONLY mark that says "these belong to the row above": the list is not a
+ * control and claims no colour - no tier hue reaches it, because a question is not a severity.
+ */
+.lint-findings__questions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.lint-findings__question {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+/*
+ * THE FINDING A QUESTION BELONGS TO, in TEXT and in the monospace the rules already use: it is an
+ * identifier, not prose, and an answer that cannot be attributed is not an answer. It is drawn
+ * with the same weight as the question's own text so a reader sees the pair as one reading.
+ */
+.lint-findings__question-finding {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.lint-findings__question-text {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 .lint-findings__rule {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   overflow-wrap: anywhere;

@@ -35,6 +35,28 @@
  * payload did not locate renders NO location at all. A placeholder, or the word `undefined`, would
  * be a location nobody published.
  *
+ * ## A finding's QUESTIONS: three states, and unknown is not empty
+ *
+ * A finding MAY carry a `questions` list - what the lint needs a human to settle about that one
+ * finding - and there are three states, each drawn differently:
+ *
+ *   1. the member is ABSENT: the producer does not publish questions for this finding. UNKNOWN, and
+ *      said in its own words - never an empty list, never a control, never "no questions";
+ *   2. the member is PRESENT and EMPTY: a MEASURED zero, and the only state that may read as one;
+ *   3. the member is PRESENT with items: each question with the `findingId` it belongs to, in text.
+ *
+ * The two are told apart by PRESENCE (`Object.hasOwn`), never by falsiness: `?? []` would turn the
+ * producer's silence into a claim that nothing is asked, and a client may not answer for a payload.
+ *
+ * NO CONTROL IS DRAWN, and that is a fact about the system rather than a choice about this file:
+ * no server route answers a question today, so a button here would post nowhere. The item's `token`
+ * is a handle, not a destination; a control becomes drawable when the contract ships an ACTION
+ * TARGET for the answer.
+ *
+ * The field names live in ONE exported constant each (`FINDING_QUESTIONS_FIELD`, `FINDING_ID_FIELD`,
+ * `FINDING_TOKEN_FIELD`), so a producer rename is one word here - and the conformance test pins the
+ * set of questions-looking member names, failing with a message that sends a human to the contract.
+ *
  * ## The order: grouped by threat, and inside a group the producer's own
  *
  * Findings arrive flat, ordered by threat then rule then file. This section GROUPS them by
@@ -120,6 +142,31 @@ import { SpacedParts } from "./spaced-parts.tsx";
 export const DIMENSION_FINDINGS_TESTID = "lint-dimension-findings";
 
 /**
+ * THE PRODUCER'S FIELD NAMES, DECLARED ONCE, AND THEY ARE A CROSS-REPOSITORY CONTRACT.
+ *
+ * A finding may carry a `questions` list - the questions the lint needs a human to settle about that
+ * one finding - and each of its items carries a `findingId` (which finding the question belongs to,
+ * because an answer has to be attributable) and, while it is unanswered, a `token`.
+ *
+ * Those three words are the PRODUCER'S. If they are renamed over there, they are renamed in exactly
+ * three places here, and reading a member through a literal at a call site would turn that one-word
+ * change into a search - or, worse, into a silent `undefined` that this section would honestly but
+ * wrongly report as "the producer does not publish questions". So every read below goes through the
+ * constant, and the conformance test pins the SET of questions-looking member names to exactly
+ * `FINDING_QUESTIONS_FIELD`, failing loudly for a human when a producer rename lands.
+ */
+export const FINDING_QUESTIONS_FIELD = "questions" as const;
+/** The identity of the finding a question belongs to. Required on every question item. */
+export const FINDING_ID_FIELD = "findingId" as const;
+/**
+ * The answer token a question carries while it is UNANSWERED.
+ *
+ * Read and kept, never drawn: it is a HANDLE, not a destination. There is no route to answer a
+ * question today, so this section draws no control at all - see `FindingQuestions`.
+ */
+export const FINDING_TOKEN_FIELD = "token" as const;
+
+/**
  * THE TOGGLE'S TEST ID, AND IT IS EXPORTED BECAUSE IT IS A CROSS-COMPONENT CONTRACT.
  *
  * The control lives in this file, but it is RESOLVED from another one: the KG's index reads this
@@ -145,9 +192,42 @@ export function dimensionFindingsToggleTestId(dimension: DimensionName): string 
  * at all (neither field). Collapsing the last two would delete the token; collapsing any of them
  * into `threat: "LOW"` is the defect this file exists to stop.
  */
+/**
+ * One question the producer asks about ONE finding, as far as this build reads it.
+ *
+ * `findingId` is REQUIRED - an answer has to be attributable to one finding - and `token` is
+ * OPTIONAL because it is ABSENT once a human answered, while the question is still listed. Its
+ * absence is therefore a state and not a deletion, which is why the field is carried and not drawn:
+ * nothing on this surface consumes an answer today.
+ */
+interface ListedQuestion {
+  readonly findingId: string;
+  /** The question's own text, verbatim. The producer's sentence, never parsed or reworded. */
+  readonly message: string;
+  /** The answer token, while the question is unanswered. Read through `FINDING_TOKEN_FIELD`. */
+  readonly token?: string;
+}
+
+/**
+ * THE THREE STATES OF ONE FINDING'S `questions` MEMBER, and no fourth.
+ *
+ * `absent` and `empty` are the reason this type exists: both draw nothing, and drawing them alike is
+ * the defect. ABSENT is UNKNOWN - the producer did not say - and it is the state a RENAMED field
+ * lands in too, which is why the words on screen have to be different from a measured zero.
+ */
+type QuestionsReading =
+  /** The member is not there at all: nobody said anything about this finding's questions. */
+  | { readonly kind: "absent" }
+  /** The member is there as an empty array: a MEASURED zero, and the only state that may read as one. */
+  | { readonly kind: "empty" }
+  /** The member is there with items this build could read, in the producer's order. */
+  | { readonly kind: "listed"; readonly questions: readonly ListedQuestion[] };
+
 interface ListedFinding {
   readonly rule: string;
   readonly message: string;
+  /** The producer's questions about THIS finding: absent, published empty, or published with items. */
+  readonly questions: QuestionsReading;
   /** One of `THREAT_ORDER`, present only when the wire named a tier this build groups by. */
   readonly threat?: Threat;
   /** The wire's OWN token when it named a tier outside `THREAT_ORDER`. Never translated or merged. */
@@ -404,13 +484,20 @@ export function DimensionFindings({
               </h4>
               <ul className="lint-findings__rows">
                 {bucket.rows.map((finding, index) => (
-                  <FindingRow
-                    // The producer's order is the list's identity here: two entries can share a
-                    // rule and a message and still be two findings, so the position is part of
-                    // the key.
+                  /*
+                    ONE FINDING, AND IT IS TWO THINGS: the ROW (rule, message, location) and its
+                    QUESTIONS below it. They are siblings, never nested, because the row's
+                    `textContent` is its identity - `ingest-jobs.test.tsx` walks the DOM for welded
+                    boundaries and the verbatim test `toBe`s the whole row - so a question drawn
+                    inside it would rewrite the finding's own reading.
+                  */
+                  <li
+                    className="lint-findings__entry"
                     key={`${bucket.suffix}:${index}:${finding.rule}`}
-                    finding={finding}
-                  />
+                  >
+                    <FindingRow finding={finding} />
+                    <FindingQuestions reading={finding.questions} />
+                  </li>
                 ))}
               </ul>
             </div>
@@ -442,10 +529,9 @@ export function DimensionFindings({
  * claim a tier the payload never published.
  */
 function FindingRow({ finding }: { finding: ListedFinding }) {
-  const location = locationOf(finding);
-  return (
+  const location = locationOf(finding);  return (
     <SpacedParts
-      as="li"
+      as="div"
       className="lint-findings__finding"
       data-testid={`${DIMENSION_FINDINGS_TESTID}-row`}
       data-rule={finding.rule}
@@ -469,6 +555,68 @@ function FindingRow({ finding }: { finding: ListedFinding }) {
         </span>
       )}
     </SpacedParts>
+  );
+}
+
+/**
+ * What one finding says about its own questions: THREE STATES, THREE DIFFERENT READINGS.
+ *
+ * 1. ABSENT - the producer published no questions member for this finding. This is UNKNOWN, and it
+ *    says so in its own words. It is NOT an empty list, NOT a disabled control and NOT "no
+ *    questions": a client that filled that silence in would be answering for the producer, and the
+ *    one answer it would give (`nothing is asked`) is a claim nobody made.
+ * 2. PRESENT AND EMPTY - the producer looked and asks nothing. THAT is a measured zero, and it is
+ *    the only state allowed to read as one, with a sentence of its own.
+ * 3. PRESENT WITH ITEMS - each question is drawn with the `findingId` it belongs to, in TEXT beside
+ *    its own sentence, because an answer has to be attributable to one finding and a screen reader
+ *    or a copy-paste has to carry the identity too.
+ *
+ * ## And NO control, for a reason that is a fact and not a preference
+ *
+ * There is no server route that answers a question today. An answer is not a local state change like
+ * the disclosure above: it has to be posted somewhere, and nothing on this panel accepts it. So this
+ * component renders NO button, not even a disabled one - a disabled control says "this exists but
+ * not for you", and a control that posts nowhere turns a question into a dead end.
+ *
+ * The payload item's `token` is a HANDLE, not a destination: it identifies the answer, it does not
+ * say where to send it. A control becomes drawable when the contract carries an ACTION TARGET (the
+ * URL an answer is POSTed to) - and until then the honest rendering of state 3 is the question and
+ * its `findingId`, which is exactly what this draws.
+ */
+function FindingQuestions({ reading }: { reading: QuestionsReading }) {
+  if (reading.kind === "absent") {
+    return (
+      <p className="dimension__hint" data-testid={testId("questions-absent")}>
+        {ingestText("dimensionFindingQuestionsNotPublished")}
+      </p>
+    );
+  }
+
+  if (reading.kind === "empty") {
+    return (
+      <p className="dimension__hint" data-testid={testId("questions-empty")}>
+        {ingestText("dimensionFindingQuestionsEmpty")}
+      </p>
+    );
+  }
+
+  return (
+    <ul className="lint-findings__questions" data-testid={testId("questions-questions")}>
+      {reading.questions.map((question, index) => (
+        <SpacedParts
+          as="li"
+          className="lint-findings__question"
+          // The producer's order is the identity here too: two questions can be worded alike and
+          // still be two questions about one finding, so the position is part of the key.
+          key={`${question.findingId}:${index}`}
+          data-testid={testId("question")}
+          data-finding-id={question.findingId}
+        >
+          <span className="lint-findings__question-finding">{question.findingId}</span>
+          <span className="lint-findings__question-text">{question.message}</span>
+        </SpacedParts>
+      ))}
+    </ul>
   );
 }
 
@@ -628,11 +776,17 @@ function readEntry(entry: unknown): ListedFinding | undefined {
   if (file !== undefined && (typeof file !== "string" || file.trim() === "")) return undefined;
   if (line !== undefined && (typeof line !== "number" || !Number.isFinite(line))) return undefined;
 
+  // THREE STATES, THREE ANSWERS - and an unreadable questions SHAPE is a different fact from an
+  // absent one: absent is unknown, malformed is `undefined` here, which voids the LIST.
+  const questions = readQuestions(entry as Record<string, unknown>);
+  if (questions === undefined) return undefined;
+
   // Spread rather than `file: undefined`: with `exactOptionalPropertyTypes` an absent field and a
   // field set to `undefined` are different shapes, and the wire has no "present but null" location.
   return {
     rule,
     message,
+    questions,
     ...(tier.kind === "tier" ? { threat: tier.threat } : {}),
     ...(tier.kind === "unknown" ? { unknownThreat: tier.token } : {}),
     ...(typeof file === "string" ? { file } : {}),
@@ -640,8 +794,7 @@ function readEntry(entry: unknown): ListedFinding | undefined {
   };
 }
 
-/** The three answers `readTier` can give about one entry's `threat` field. */
-type TierReading =
+/** The three answers `readTier` can give about one entry's `threat` field. */type TierReading =
   | { readonly kind: "tier"; readonly threat: Threat }
   | { readonly kind: "unknown"; readonly token: string }
   | { readonly kind: "none" };
@@ -669,4 +822,72 @@ function readTier(value: unknown): TierReading | undefined {
 /** Whether a string is one of the threats this build groups by. */
 function isThreat(value: string): value is Threat {
   return THREAT_ORDER.includes(value as Threat);
+}
+
+/**
+ * What one finding says about its own questions, or `undefined` for a shape this build cannot read.
+ *
+ * ABSENT AND EMPTY ARE TOLD APART BY THE PRESENCE OF THE MEMBER, NOT BY FALSINESS. `Object.hasOwn`
+ * answers "did the producer publish this member at all", which is the question that separates an
+ * unknown from a measured zero; `?? []`, `|| []` or a truthiness test would collapse the two and
+ * print a claim ("nothing is asked") over a silence ("nobody said").
+ *
+ * `undefined` is absent too: `JSON` cannot carry it, so a member set to `undefined` is the payload
+ * saying nothing, exactly like a member that is not there. `null` is NOT absent - it is a value where
+ * an array was declared, so it is a shape this build cannot read, and it voids the list rather than
+ * being softened into an empty one.
+ *
+ * THE SHAPE IS PINNED: an array whose items each carry a non-blank `findingId` and a string
+ * `message`. An array of strings is a DIFFERENT shape, not a shorthand for one, and reading it as
+ * "questions" would draw sentences with no finding to attribute them to. So it is `undefined` here,
+ * and the section declares the list unreadable - silence is the one thing this reader does not do.
+ */
+function readQuestions(fields: Record<string, unknown>): QuestionsReading | undefined {
+  if (!Object.hasOwn(fields, FINDING_QUESTIONS_FIELD)) return { kind: "absent" };
+
+  const raw = fields[FINDING_QUESTIONS_FIELD];
+  // A member explicitly set to `undefined` is absent: JSON cannot send it, so it says nothing.
+  if (raw === undefined) return { kind: "absent" };
+  // `null` is NOT absent - it is a value where an array was declared, so this build cannot read it.
+  if (raw === null || !Array.isArray(raw)) return undefined;
+  if (raw.length === 0) return { kind: "empty" };
+
+  const questions: ListedQuestion[] = [];
+  for (const item of raw) {
+    const question = readQuestion(item);
+    // One unreadable question spoils the LIST, like one unreadable finding: the questions drawn
+    // would be a subset presented as the producer's, and the missing one would look unanswered-only.
+    if (question === undefined) return undefined;
+    questions.push(question);
+  }
+
+  return { kind: "listed", questions };
+}
+
+/**
+ * One question, or `undefined` for one this build cannot attribute or draw.
+ *
+ * `findingId` must be a non-blank string: a question without the finding it belongs to cannot be
+ * answered, and an empty label beside a sentence is not an identity. `message` must be a string
+ * because it IS the question text - there is no other member to draw - and `token` is read through
+ * its own constant so a producer rename stays one line, but it is not validated: nothing on this
+ * surface reads it yet (no route answers a question), and a field nobody draws must not be able to
+ * void a list.
+ */
+function readQuestion(item: unknown): ListedQuestion | undefined {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return undefined;
+  const fields = item as Record<string, unknown>;
+
+  const findingId = fields[FINDING_ID_FIELD];
+  if (typeof findingId !== "string" || findingId.trim() === "") return undefined;
+
+  const message = fields["message"];
+  if (typeof message !== "string") return undefined;
+
+  const token = fields[FINDING_TOKEN_FIELD];
+  return {
+    findingId,
+    message,
+    ...(typeof token === "string" ? { token } : {}),
+  };
 }
