@@ -174,3 +174,37 @@ Anything else about the wiki's internals: `NOT MEASURED — their repository, no
 - Whether production `PUBLIC_BASE_URL` is currently the web origin — `deploy/env.prod.example`
   is a template; the operator's `.env` was not read.
 - The `nosniff` absence is a grep result at HEAD; a reverse proxy outside this repo could add it.
+
+## Decision taken: option 2 — serve capability documents through the web origin
+
+Two candidate paths to let the ingest service fetch our capability URL existed. This one was
+chosen and applied in `web/nginx.conf`:
+
+- **Option 1 (rejected) — rely on the shared container network.** It required proving the wiki
+  actually joins `wiki-link` and resolves `server` by that name. It does not hold: `wiki-link` is
+  `docker-compose.prod.yml:246-248` `external: true` — created by `llm-wiki-compiler`'s
+  `docker-compose.hub.yml`, not by this stack — and no service other than `server` participates in
+  it from this repo (`docker-compose.prod.yml:215-217`). The wiki's membership stays
+  `NOT MEASURED — their repository, not read`, and a network this repo does not create cannot be
+  assumed. The shipped `PUBLIC_BASE_URL=http://server:8080` depends entirely on that assumption.
+- **Option 2 (chosen) — reach our server through the web origin.** `location /documents/` in
+  `web/nginx.conf` proxies to `http://server:8080` with NO trailing slash, so the full URI
+  `/documents/<id>/<secret>/<filename>` arrives at the handler unchanged. A trailing slash would
+  rewrite the matched prefix away and 404 the route.
+
+The new location carries three mandatory guards, because widening this surface to the public origin
+without them trades an outage for a leak:
+
+1. `add_header X-Content-Type-Options nosniff always;` — the handler's responses carry no such
+   header (`grep -rn "nosniff|X-Content-Type" server/src` is empty at this commit) and it serves
+   `application/octet-stream` for declared uploads, which a browser may otherwise sniff into HTML.
+2. `access_log off;` — the path carries a per-document secret and nginx cannot redact one segment
+   of `$uri`. **The leak was ACTIVE before this change**: with no `access_log` directive the
+   default `combined` format wrote every capability URL — secret included — to the log. The error
+   log is deliberately left on so real proxy failures stay debuggable; default error lines can
+   contain the URI, so their readers must be restricted.
+3. `add_header Cache-Control "private, no-store" always; autoindex off;` — never cache or list a
+   capability response.
+
+Not covered by this change: the server's own request path, and any external reverse proxy in front
+of `web` (caddy), may still log the URI. Both are outside `web/nginx.conf`.
