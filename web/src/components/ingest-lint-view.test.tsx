@@ -4183,3 +4183,104 @@ describe("IngestJobView: an unrecognised skip reason is marked with the reason i
     }
   });
 });
+
+/*
+  THE MISSING PAGE IS A STATE, AND IT HAS ITS OWN WORDS.
+
+  `findingsByDimension` was the one member of the lint payload this panel had no state for: it was
+  read with `job.lint?.findingsByDimension?.[name]`, so the member being ABSENT and a dimension
+  simply having no entry both arrived at the drawer as the same `undefined`, and a page with 0
+  findings inside a published map was indistinguishable from a map nobody published.
+
+  Two facts, two renderings, and the difference has to be readable on screen:
+
+    - the member is NOT THERE: the producer does not publish per-dimension pages at all. The section
+      says exactly that, and it may NOT read as "there are no findings" - nobody said that;
+    - the member is there and the dimension's page carries 0 findings: the dimension's own box
+      states its measured zero, exactly as it does for any dimension that ran and found nothing.
+
+  A test that only checked "no list is drawn" would pass for both and pin nothing.
+*/
+describe("IngestJobView: an absent findings map is not an empty one", () => {
+  function dimension(overrides: Partial<DimensionLintState> = {}): DimensionLintState {
+    return dimTiers({ findingCount: 0, findingsByThreat: {}, blocked: false, ...overrides }, 0);
+  }
+
+  const NOT_PUBLISHED = ingestText("lintFindingsPagesNotPublished");
+  const REPORTED_NOTHING = ingestText("lintDimensionReportsNothing");
+
+  /** A job whose lint carries NO `findingsByDimension` member at all. */
+  function renderWithoutMap() {
+    return render(
+      <IngestJobView
+        job={job({
+          lint: lint({ findingCount: 0, byDimension: { wiki: dimension(), kg: dimension() } }),
+        })}
+      />,
+    );
+  }
+
+  /** The same job, with the map published and the KG's page carrying zero findings. */
+  function renderWithEmptyKgPage() {
+    return render(
+      <IngestJobView
+        job={job({
+          lint: lint({
+            findingCount: 0,
+            byDimension: { wiki: dimension(), kg: dimension() },
+            findingsByDimension: {
+              kg: { findings: [], truncated: false, omittedCount: 0 },
+            },
+          }),
+        })}
+      />,
+    );
+  }
+
+  it("says the producer does not publish the pages, and never that there are none", () => {
+    renderWithoutMap();
+
+    const said = screen.getByTestId("lint-findings-pages-not-published");
+    expect(said.textContent).toBe(NOT_PUBLISHED);
+    // WHAT IS KNOWN, AND NOTHING MORE: no zero, no "no findings", no list waiting to be opened.
+    expect(said.textContent ?? "").not.toMatch(/\b0 findings\b|ningún finding|sin findings/i);
+    expect(screen.queryAllByTestId(`${DIMENSION_FINDINGS_TESTID}-row`)).toHaveLength(0);
+    expect(screen.queryByTestId(`${DIMENSION_FINDINGS_TESTID}-kg`)).toBeNull();
+    expect(screen.queryByTestId(`${DIMENSION_FINDINGS_TESTID}-wiki`)).toBeNull();
+    /*
+      AND NOT the per-dimension "the list does not come in this payload" sentence: that one is about
+      a map that WAS published without this dimension, and drawing it here would say the map exists.
+    */
+    expect(screen.queryByTestId(`${DIMENSION_FINDINGS_TESTID}-absent`)).toBeNull();
+    // The boxes above are untouched: the counts were published and stay drawn.
+    expect(screen.getByTestId("lint-dimension-box-kg")).toBeDefined();
+  });
+
+  it("keeps a published page with 0 findings as the dimension's own empty state", () => {
+    renderWithEmptyKgPage();
+
+    // The member IS there, so the not-published sentence is not this job's fact.
+    expect(screen.queryByTestId("lint-findings-pages-not-published")).toBeNull();
+    // The empty state is the BOX's: it ran and found nothing, and it is not an absent page.
+    expect(screen.getByTestId("lint-dimension-sentence-kg").textContent).toBe(REPORTED_NOTHING);
+    expect(screen.getByTestId("lint-dimension-box-kg").getAttribute("data-lint-box")).toBe(
+      "found-nothing",
+    );
+    // Nothing to list, and nothing to open: a measured zero draws no list, no heading, no control.
+    expect(screen.queryByTestId(`${DIMENSION_FINDINGS_TESTID}-kg`)).toBeNull();
+  });
+
+  it("the two states do not share one rendering, which is the whole point", () => {
+    const absent = renderWithoutMap();
+    const absentText = document.body.textContent ?? "";
+    absent.unmount();
+
+    renderWithEmptyKgPage();
+    const emptyText = document.body.textContent ?? "";
+
+    expect(absentText).not.toBe(emptyText);
+    // The absent rendering is the ONLY one that carries the not-published sentence.
+    expect(absentText).toContain(NOT_PUBLISHED);
+    expect(emptyText).not.toContain(NOT_PUBLISHED);
+  });
+});

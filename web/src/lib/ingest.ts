@@ -1237,6 +1237,86 @@ function readDimensionLintEntry(
 }
 
 /**
+ * What the per-dimension FINDINGS PAGES of a job's lint actually read as.
+ *
+ * THE THREE ARMS `readDimensionLint` ALREADY HAS, and that is the whole reason this type exists: the
+ * codebase answers "the producer published nothing" (`absent`), "this build cannot read it"
+ * (`unreadable`) and "here is what it published" (`pages`) with this vocabulary, and a fourth one
+ * here would be a second vocabulary for one distinction. What it replaces is a silent `?.` chain:
+ * `job.lint?.findingsByDimension?.[name]` answered `undefined` for the member being ABSENT, for the
+ * map being present with no entry for that dimension, AND for a payload that never carried the map
+ * at all - three facts, one silence, and no sentence anywhere for any of them.
+ *
+ * `pages` carries each page AS THE PAYLOAD SENT IT (`unknown`, unread): this reader decides WHICH
+ * dimensions published one, and `DimensionFindings`'s own `readPage` decides whether that page can
+ * be drawn. Two guards, two questions, and neither answers the other's.
+ *
+ * A DIMENSION THE MAP DOES NOT LIST GETS NO ENTRY, and this reader does not invent one: the producer
+ * publishes PER DIMENSION, so a missing key is not a claim that the dimension has no findings - it is
+ * the map saying nothing about it. Inventing an empty page would assert a measured zero nobody
+ * measured, and defaulting the whole map (`?? {}`) would delete the difference between "no map was
+ * published" and "the map has no entry for this dimension". So `pages` is PARTIAL by construction,
+ * an unlisted dimension passes `undefined` down, and the drawer says the one true thing it can: the
+ * list is not in this payload.
+ */
+export type FindingsPagesReading =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly raw: unknown }
+  | {
+      readonly kind: "pages";
+      readonly pages: Readonly<Partial<Record<DimensionName, unknown>>>;
+    };
+
+/**
+ * Read the per-dimension findings pages out of a job's `lint` key, from a payload the compiler has
+ * NOT checked.
+ *
+ * The guard is here for the same reason `readJobLint` and `readDimensionLint` exist: the wire type
+ * says what the producer sends, and a surface that trusted it would draw an absent map, an empty map
+ * and an unreadable one with the same silence. So the checks are positive - the lint is an object,
+ * the member is an object that is not an array, every key is a dimension this build names (the same
+ * rule `readDimensionLint` applies, and for the same reason: a page for a dimension nobody can name
+ * belongs to no box, and dropping it would hide a published list), and every entry is a page OBJECT
+ * rather than `null`, an array or a scalar - and anything that fails one of them is `unreadable` with
+ * the whole raw payload attached, NEVER an empty map.
+ *
+ * `findingsByDimension: {}` is NOT absent: it is a map that was published and declares no dimension,
+ * which is a fact the member being missing does not state. It reads as `pages` with no keys.
+ */
+export function readFindingsPages(raw: unknown): FindingsPagesReading {
+  // `undefined` is the producer saying nothing: the job carries no lint, so it carries no pages.
+  if (raw === undefined) return { kind: "absent" };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { kind: "unreadable", raw };
+  }
+
+  const findingsByDimension = (raw as Record<string, unknown>).findingsByDimension;
+  // THE MEMBER IS ABSENT, which is not `[]` and not `{}`: nothing was published to read.
+  if (findingsByDimension === undefined) return { kind: "absent" };
+  if (
+    typeof findingsByDimension !== "object" ||
+    findingsByDimension === null ||
+    Array.isArray(findingsByDimension)
+  ) {
+    return { kind: "unreadable", raw };
+  }
+
+  const entries = findingsByDimension as Record<string, unknown>;
+  const pages: Partial<Record<DimensionName, unknown>> = {};
+  for (const [name, page] of Object.entries(entries)) {
+    // `undefined` is absent, exactly as `readDimensionLint` treats an entry: JSON cannot carry it,
+    // so a key set to `undefined` says nothing and gets no page.
+    if (page === undefined) continue;
+    if (!DIMENSIONS.includes(name as DimensionName)) return { kind: "unreadable", raw };
+    if (typeof page !== "object" || page === null || Array.isArray(page)) {
+      return { kind: "unreadable", raw };
+    }
+    pages[name as DimensionName] = page;
+  }
+  return { kind: "pages", pages };
+}
+
+/**
  * Read ONE dimension's `contradictions` member from a payload the compiler has NOT checked.
  *
  * THE `status` DECIDES AND EMPTINESS NEVER DOES. The durability arm (a record written before

@@ -10,6 +10,7 @@ import {
   jobLintPresence,
   lintReconciliation,
   readDimensionLint,
+  readFindingsPages,
   readJobLint,
   stageLabel,
   THREAT_ORDER,
@@ -23,6 +24,7 @@ import {
   type DimensionName,
   type DimensionOutcomeRecord,
   type DimensionSkipReason,
+  type FindingsPagesReading,
   type IngestDimensionState,
   type IngestJob,
   type JobLintPresence,
@@ -1143,15 +1145,21 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
   const incomplete = reconciliation.kind === "incomplete" ? reconciliation : undefined;
 
   /*
-    EACH DIMENSION'S FINDINGS PAGE, when the payload ships one.
+    EACH DIMENSION'S FINDINGS PAGE, IN THE VOCABULARY THE REST OF THIS SURFACE ALREADY SPEAKS.
 
-    Read off the lint key the guards above already accepted - this block only runs when the lint was
-    readable - and NOT off the wire type's promise: `DimensionFindings` receives it as `unknown` and
-    reads it through its own guards. `undefined` here is a fact of its own (this payload carries no
-    list for that dimension), which is why it is passed through instead of defaulting to an empty
-    page: an empty page is the shape of "it found nothing", and that is a different claim.
+    This was `job.lint?.findingsByDimension?.[name]`, and that chain was the one member of the lint
+    payload with NO state of its own: the member being absent, the map being present with no entry
+    for a dimension, and a payload whose map is garbage all arrived at the drawer as the same
+    `undefined`. So the map is read through `readFindingsPages`, which answers the three arms every
+    other key here answers - `absent`, `unreadable`, `pages` - and each arm gets its own sentence.
+
+    Read off the lint key the guards above already accepted (this block only runs when the lint was
+    readable), and NOT off the wire type's promise: `pages` carries each page as `unknown` and
+    `DimensionFindings` reads it through its own guards. A dimension the map does not list gets NO
+    entry here - never a defaulted empty page, which would be the shape of "it found nothing" and a
+    claim the producer did not make.
   */
-  const findingsByDimension = job.lint?.findingsByDimension;
+  const findingsPages = readFindingsPages(job.lint);
 
   /*
     THE RUN RECORDS ARE NOT READ HERE ANY MORE.
@@ -1267,15 +1275,39 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
       )}
 
       {reading.kind === "measured" && failure === undefined && incomplete === undefined && (
-        <div className="lint-dimensions__boxes">
-          {reading.dimensions.map((entry) => (
-            <DimensionLintCard
-              key={entry.name}
-              entry={entry}
-              findingsPage={findingsByDimension?.[entry.name]}
-            />
-          ))}
-        </div>
+        <>
+          <div className="lint-dimensions__boxes">
+            {reading.dimensions.map((entry) => (
+              <DimensionLintCard key={entry.name} entry={entry} findingsPages={findingsPages} />
+            ))}
+          </div>
+
+          {/*
+            THE FINDINGS MAP'S OWN STATE, said ONCE for the whole section and not once per box.
+
+            It sits beside the boxes rather than inside them because it is a property of the
+            PAYLOAD, not of a dimension: either the producer publishes the per-dimension pages or it
+            does not. The ABSENT arm is the one that used to be a silence - and the silence was
+            readable as "no findings", which is the claim nobody made - so it gets a sentence that
+            says what is known (the page was not published) and refuses that reading explicitly.
+            The UNREADABLE arm is a map this build cannot hear: the whole map is refused rather than
+            half-drawn, because the pages it could read would be a subset presented as the payload's.
+          */}
+          {findingsPages.kind === "absent" && (
+            <p className="dimension__hint" data-testid="lint-findings-pages-not-published">
+              {ingestText("lintFindingsPagesNotPublished")}
+            </p>
+          )}
+          {findingsPages.kind === "unreadable" && (
+            <p
+              className="dimension__error"
+              role="alert"
+              data-testid="lint-findings-pages-unreadable"
+            >
+              {ingestText("lintFindingsPagesUnreadable")}
+            </p>
+          )}
+        </>
       )}
 
       {/*
@@ -1295,17 +1327,23 @@ function LintDimensionBoxes({ job }: { job: IngestJob }) {
 /** One dimension's box: the state in words, its buckets, its findings and what it contributed. */
 function DimensionLintCard({
   entry,
-  findingsPage,
+  findingsPages,
 }: {
   entry: DimensionLintEntry;
   /**
-   * `lint.findingsByDimension[name]`, or `undefined` when the payload ships no page for it.
+   * The whole map, not this dimension's slot, so the card keeps the arms the reader answered.
    *
-   * `unknown`, not `DimensionFindingsPage`: what reaches this prop comes from a payload the compiler
-   * has not checked, and the component that draws it is where it is read. Typing it here would put a
-   * second, unenforced opinion about the page's shape at the call site.
+   * Three arms and three renderings, for the ONE dimension this card draws: an ABSENT map draws no
+   * findings section at all (the section states it once, and repeating it per box would be two
+   * voices for one fact), an UNREADABLE map draws none either, and only a PUBLISHED map reaches
+   * `DimensionFindings` - with `pages[name]`, which is `undefined` when the map does not list this
+   * dimension. That `undefined` is the drawer's own `not-in-payload`: the producer ships pages and
+   * not this one, which is a different fact from shipping no pages.
+   *
+   * Each page is `unknown`, not `DimensionFindingsPage`: what reaches the drawer comes from a
+   * payload the compiler has not checked, and the component that draws it is where it is read.
    */
-  findingsPage?: unknown;
+  findingsPages: FindingsPagesReading;
 }) {
   const { name, box } = entry;
   /*
@@ -1504,21 +1542,29 @@ function DimensionLintCard({
             THE PAGE'S SECTION, and it carries nothing but its own id and its own control: the node
             exists whether or not the page inside it is open, which is why the id and not a detail
             key is what a reader (and a test) can anchor on.
+
+            AND IT EXISTS ONLY WHEN THE MAP DOES: with no published map there is no page to anchor
+            on and no control to draw, so the section states that fact once instead of leaving an
+            empty container here for a list that was never sent.
           */}
-          <div id={findingsPageSectionId(name)} className="dimension__page-findings">
-            <DimensionFindings
-              dimension={name}
-              findingCount={pageFindingCount}
-              page={findingsPage}
-            />
-          </div>
+          {findingsPages.kind === "pages" && (
+            <div id={findingsPageSectionId(name)} className="dimension__page-findings">
+              <DimensionFindings
+                dimension={name}
+                findingCount={pageFindingCount}
+                page={findingsPages.pages[name]}
+              />
+            </div>
+          )}
         </>
       ) : (
-        <DimensionFindings
-          dimension={name}
-          findingCount={pageFindingCount}
-          page={findingsPage}
-        />
+        findingsPages.kind === "pages" && (
+          <DimensionFindings
+            dimension={name}
+            findingCount={pageFindingCount}
+            page={findingsPages.pages[name]}
+          />
+        )
       )}
 
       {entry.blocked === true && (

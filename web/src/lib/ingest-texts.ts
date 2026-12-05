@@ -799,6 +799,33 @@ export const INGEST_TEXTS = {
      * would be a subset presented as the payload's, and the missing one looks like a finding the
      * producer never reported. The totals above the list are untouched by this sentence.
      */
+    /**
+     * THE MAP ITSELF IS ABSENT: `lint.findingsByDimension` is not in this payload at all.
+     *
+     * The member was read through a `?.` chain, so its absence reached the drawer as the same
+     * `undefined` a page-less dimension produces - and the panel said nothing that was the map's
+     * own fact. This sentence is that fact and only that fact: the producer DOES NOT PUBLISH the
+     * page. It therefore may not read as "there are no findings", "0 findings" or "nothing was
+     * found" - nobody said so - and it does not restate the counts, which the boxes above already
+     * publish. `findingsByDimension` stays in English because it is the payload's own field name,
+     * quoted and not translated.
+     */
+    lintFindingsPagesNotPublished:
+      "Este trabajo no publica las listas de findings por dimensión: el payload no trae " +
+      "findingsByDimension, así que la lista de cada dimensión no está aquí. Eso no significa que " +
+      "alguna dimensión no haya encontrado findings: los recuentos de arriba son los que el " +
+      "productor informó.",
+    /**
+     * THE MAP IS THERE AND CANNOT BE READ, which is neither an absence nor an empty list.
+     *
+     * A page that is not a page object, or a key for a dimension this build cannot name, makes the
+     * WHOLE map unreadable: drawing the rest would present a subset as the producer's. The sentence
+     * says what the reader loses and leaves the counts above untouched, because those are the
+     * payload's validated numbers and not this member's.
+     */
+    lintFindingsPagesUnreadable:
+      "Las listas de findings por dimensión no se pudieron leer, así que aquí no se dibuja ninguna: " +
+      "un mapa ilegible no es un mapa vacío, y los recuentos de arriba no cambian.",
     dimensionFindingsUnreadable:
       "La lista de findings de esta dimensión no se pudo leer, así que aquí no se dibuja ninguna fila: los totales de arriba no cambian.",
     /**

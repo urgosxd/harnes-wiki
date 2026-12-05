@@ -14,6 +14,7 @@ import {
   lintReconciliation,
   readDimensionContradictions,
   readDimensionLint,
+  readFindingsPages,
   readJobLint,
   readLintRuns,
   POLL_INITIAL_MS,
@@ -2372,4 +2373,70 @@ describe("readDimensionContradictions: the STATUS decides, never the emptiness",
       expect(readDimensionContradictions(raw)).toEqual({ kind: "unreadable", raw });
     });
   }
+});
+
+describe("readFindingsPages: absent, empty and unreadable are three facts", () => {
+  const withPages = (findingsByDimension: unknown) => ({
+    verdict: "proceed",
+    findingsByThreat: {},
+    findingCount: 0,
+    blocked: false,
+    ...(findingsByDimension === undefined ? {} : { findingsByDimension }),
+  });
+
+  it("reads a payload with NO `findingsByDimension` as ABSENT, never as an empty map", () => {
+    // The whole member missing is the producer not publishing the pages at all: not `[]`, not `{}`,
+    // and not a map of dimensions that happen to have no findings.
+    expect(readFindingsPages(withPages(undefined))).toEqual({ kind: "absent" });
+  });
+
+  it("reads a missing lint as absent, and a lint this build cannot read as absent too", () => {
+    // A job with no `lint` key has no pages either: absence is the producer saying nothing, which is
+    // not the same claim as a garbage lint - that one is `readJobLint`'s to declare.
+    expect(readFindingsPages(undefined)).toEqual({ kind: "absent" });
+  });
+
+  it("reads `{}` as a PRESENT, EMPTY map - the fact the absent member is not", () => {
+    expect(readFindingsPages(withPages({}))).toEqual({ kind: "pages", pages: {} });
+  });
+
+  it("reads a value that is not a map as unreadable, with the raw payload attached", () => {
+    const notAMap = withPages("no-map");
+    expect(readFindingsPages(notAMap)).toEqual({ kind: "unreadable", raw: notAMap });
+
+    const anArray = withPages([{ findings: [], truncated: false, omittedCount: 0 }]);
+    expect(readFindingsPages(anArray)).toEqual({ kind: "unreadable", raw: anArray });
+  });
+
+  it("reads an entry that is not a page object as unreadable", () => {
+    const payload = withPages({ kg: 12 });
+    expect(readFindingsPages(payload)).toEqual({ kind: "unreadable", raw: payload });
+
+    const nullEntry = withPages({ kg: null });
+    expect(readFindingsPages(nullEntry)).toEqual({ kind: "unreadable", raw: nullEntry });
+  });
+
+  it("reads a dimension this build cannot name as unreadable, exactly as `readDimensionLint` does", () => {
+    const payload = withPages({ nope: { findings: [], truncated: false, omittedCount: 0 } });
+    expect(readFindingsPages(payload)).toEqual({ kind: "unreadable", raw: payload });
+  });
+
+  it("maps ONLY the dimensions the map declares, and keeps their keys", () => {
+    const kg = { findings: [], truncated: false, omittedCount: 3 };
+    const reading = readFindingsPages(withPages({ kg }));
+
+    expect(reading).toEqual({ kind: "pages", pages: { kg } });
+    // A dimension the map does not list is not invented here: it simply carries no entry.
+    expect(reading.kind === "pages" ? Object.keys(reading.pages) : []).toEqual(["kg"]);
+  });
+
+  it("keeps the page UNREAD as bytes, so the drawer's own guards still decide on it", () => {
+    // `pages` carries the page as the payload sent it: this reader decides WHICH dimensions published
+    // one, and `readPage` inside `DimensionFindings` decides whether that page can be drawn.
+    const page = { findings: [], truncated: true, omittedCount: 0 };
+    expect(readFindingsPages(withPages({ wiki: page }))).toEqual({
+      kind: "pages",
+      pages: { wiki: page },
+    });
+  });
 });
