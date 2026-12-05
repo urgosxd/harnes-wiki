@@ -175,36 +175,29 @@ Anything else about the wiki's internals: `NOT MEASURED — their repository, no
   is a template; the operator's `.env` was not read.
 - The `nosniff` absence is a grep result at HEAD; a reverse proxy outside this repo could add it.
 
-## Decision taken: option 2 — serve capability documents through the web origin
+## Decision taken: option 1 — the ingest service reaches `server` directly
 
-Two candidate paths to let the ingest service fetch our capability URL existed. This one was
-chosen and applied in `web/nginx.conf`:
+The human confirmed the topology this document could not measure: **the wiki's ingest service runs
+on the same host and docker as AgentDocumentor**, so it reaches our server over the container
+network. That decides the question in favour of option 1, and the public `/documents/` route is
+deliberately **NOT added** — `web/nginx.conf` keeps only `location /api/` and the SPA fallback.
 
-- **Option 1 (rejected) — rely on the shared container network.** It required proving the wiki
-  actually joins `wiki-link` and resolves `server` by that name. It does not hold: `wiki-link` is
-  `docker-compose.prod.yml:246-248` `external: true` — created by `llm-wiki-compiler`'s
-  `docker-compose.hub.yml`, not by this stack — and no service other than `server` participates in
-  it from this repo (`docker-compose.prod.yml:215-217`). The wiki's membership stays
-  `NOT MEASURED — their repository, not read`, and a network this repo does not create cannot be
-  assumed. The shipped `PUBLIC_BASE_URL=http://server:8080` depends entirely on that assumption.
-- **Option 2 (chosen) — reach our server through the web origin.** `location /documents/` in
-  `web/nginx.conf` proxies to `http://server:8080` with NO trailing slash, so the full URI
-  `/documents/<id>/<secret>/<filename>` arrives at the handler unchanged. A trailing slash would
-  rewrite the matched prefix away and 404 the route.
+- **The origin is configuration, not code.** `PUBLIC_BASE_URL=http://server:8080`
+  (`docker-compose.prod.yml:131`, `docker-compose.yml:75`) is the existing default and stays
+  env-overridable (`server/src/config.ts:144` `parsePublicBaseUrl`); nothing hardcodes a document
+  host. Documents therefore never leave the internal network.
+- **It has exactly one source.** `capabilityPath` (`server/src/api/document-routes.ts:101`) builds
+  the path only; the origin is concatenated from `config.publicBaseUrl` in the two places that hand
+  a URL out (`main.ts:361`, `document-routes.ts:187`). The web client composes no capability URL
+  at all — its document calls go through `baseUrl = "/api"` (`web/src/lib/api.ts:129`).
+- **The decision can flip back without a revert.** Choosing the web origin again is a one-line
+  `PUBLIC_BASE_URL` change to the web host plus the `location /documents/` block; nothing in the
+  server assumes a particular origin.
 
-The new location carries three mandatory guards, because widening this surface to the public origin
-without them trades an outage for a leak:
+Remaining risk, deliberately left open: the handler sets no `X-Content-Type-Options` and may serve
+`application/octet-stream` (`document-routes.ts:157-159`), so a browser may sniff those bytes.
+That is **item 2, in its own unit** — it is not a prerequisite for this decision and is not
+smuggled in here.
 
-1. `add_header X-Content-Type-Options nosniff always;` — the handler's responses carry no such
-   header (`grep -rn "nosniff|X-Content-Type" server/src` is empty at this commit) and it serves
-   `application/octet-stream` for declared uploads, which a browser may otherwise sniff into HTML.
-2. `access_log off;` — the path carries a per-document secret and nginx cannot redact one segment
-   of `$uri`. **The leak was ACTIVE before this change**: with no `access_log` directive the
-   default `combined` format wrote every capability URL — secret included — to the log. The error
-   log is deliberately left on so real proxy failures stay debuggable; default error lines can
-   contain the URI, so their readers must be restricted.
-3. `add_header Cache-Control "private, no-store" always; autoindex off;` — never cache or list a
-   capability response.
-
-Not covered by this change: the server's own request path, and any external reverse proxy in front
-of `web` (caddy), may still log the URI. Both are outside `web/nginx.conf`.
+Superseded: option 2 (a public `/documents/` route on the web origin) was applied in `d67943f` and
+reverted once the same-host topology was confirmed.
