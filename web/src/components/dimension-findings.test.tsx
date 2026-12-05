@@ -1480,6 +1480,11 @@ describe("DimensionFindings: a finding's questions, in THREE different states", 
 
       const absent = screen.getByTestId(`${ID}-questions-absent`);
       expect(absent.textContent, says).toBe(ingestText("dimensionFindingQuestionsNotPublished"));
+      // The sentence reports a SILENCE, and it does not blame anyone for it: a finding that
+      // publishes no questions is not a producer failure, it is a state.
+      expect(absent.textContent, says).not.toMatch(/productor/i);
+      // And it is not the measured zero either: a silence may not read as "nothing to do".
+      expect(absent.textContent, says).not.toMatch(/no necesita|ninguna respuesta/i);
       // NOT the empty state's sentence, and not a list: unknown is not a measured zero.
       expect(absent.textContent, says).not.toBe(ingestText("dimensionFindingQuestionsEmpty"));
       expect(screen.queryByTestId(`${ID}-questions-empty`), says).toBeNull();
@@ -1520,10 +1525,10 @@ describe("DimensionFindings: a finding's questions, in THREE different states", 
       identity an answer would have to be attributable to - and the question's own text verbatim.
 
       AND NO CONTROL. There is no server route that answers a question today, so a button here would
-      post nowhere: it would be a door onto nothing, which is worse than the sentence. The `token` on
-      the payload item is a HANDLE, not a destination, so it opens no door either. What the payload
-      would need is an action target - the URL the answer is posted to - and until then this state
-      renders text and no interactivity at all.
+      post nowhere: it would be a door onto nothing, which is worse than the sentence. The run
+      `token` on the FINDING is a HANDLE, not a destination, so it opens no door either. What the
+      payload would need is an action target - the URL the answer is posted to - and until then this
+      state renders text and no interactivity at all.
     */
     render(
       <DimensionFindings
@@ -1531,9 +1536,12 @@ describe("DimensionFindings: a finding's questions, in THREE different states", 
         findingCount={1}
         page={rawPage([
           canonical({
+            // THE DELIVERED CONTRACT: each item is EXACTLY `{ findingId, text }`, and the run
+            // token `res_…` is its OWN member on the finding, never a member of the item.
+            token: "res_0123456789abcdef",
             [FINDING_QUESTIONS_FIELD]: [
-              { findingId: "finding-a", message: "Should this page be deleted?", token: "tok-a" },
-              { findingId: "finding-b", message: "Is the citation wrong or the page?" },
+              { findingId: "finding-a", text: "Should this page be deleted?" },
+              { findingId: "finding-b", text: "Is the citation wrong or the page?" },
             ],
           }),
         ])}
@@ -1609,6 +1617,28 @@ describe("DimensionFindings: a finding's questions, in THREE different states", 
     expect(root.textContent).not.toContain("Should this page be deleted?");
   });
 
+  it("conformance: the item's text is read from `text`, and a legacy `message` is NOT tolerated", () => {
+    /*
+      THE DELIVERED CONTRACT SPELLS THE ITEM'S TEXT ONCE: `{ findingId, text }`. A second accepted
+      spelling would keep a renamed wire looking healthy - the legacy name would read fine on one
+      producer and the delivered one on the next, and no test could say which one the page drew. So
+      the single name is preferred and the conformance pin below is what catches a rename: an item
+      spelled `message` is a shape this build cannot read, which voids the LIST (the same sentence
+      every unreadable page gets), rather than being softened into a question.
+    */
+    const legacy = canonical({
+      [FINDING_QUESTIONS_FIELD]: [{ findingId: "finding-a", message: "Should this page be deleted?" }],
+    });
+
+    render(<DimensionFindings dimension="wiki" findingCount={1} page={rawPage([legacy])} />);
+
+    expect(screen.getByTestId(`${ID}-unreadable`)).not.toBeNull();
+    expect(screen.queryByTestId(`${ID}-questions-questions`)).toBeNull();
+    expect(anyRows()).toHaveLength(0);
+    // The legacy sentence is NOT drawn as if it were the question.
+    expect(document.body.textContent).not.toContain("Should this page be deleted?");
+  });
+
   it("conformance: the SHAPE is pinned, and an array of strings is NOT silently accepted", () => {
     /*
       `questions` is an ARRAY OF ITEMS THAT CARRY `findingId`, because an answer has to be
@@ -1621,8 +1651,8 @@ describe("DimensionFindings: a finding's questions, in THREE different states", 
       ["an array of strings", ["Should this page be deleted?", "Is the citation wrong?"]],
       ["an object", { findingId: "finding-a" }],
       ["null", null],
-      ["an item with no findingId", [{ message: "Should this page be deleted?" }]],
-      ["an item with a blank findingId", [{ findingId: "  ", message: "why?" }]],
+      ["an item with no findingId", [{ text: "Should this page be deleted?" }]],
+      ["an item with a blank findingId", [{ findingId: "  ", text: "why?" }]],
       ["an item with no question text", [{ findingId: "finding-a" }]],
     ];
 

@@ -376,6 +376,25 @@ export interface JobLintFinding {
   readonly file?: string;
   /** The line inside `file`, when the producer named one. Only ever read beside a `file`. */
   readonly line?: number;
+  /**
+   * The questions the lint needs a human to settle about THIS finding, when it publishes any.
+   *
+   * OPTIONAL, AND ABSENT IS NOT EMPTY: whether the member is there at all is the difference between
+   * "unknown" and "the producer looked and asks nothing", so a reader tells them apart with
+   * `"questions" in finding` (or `Object.hasOwn`) and never with falsiness.
+   *
+   * There is no kind discriminator: an item is EXACTLY `{ findingId, text }`, and `text` is the
+   * finding's own `message` sentence verbatim. The member is NOT emitted for every HIGH finding -
+   * a HIGH that publishes no `questions` key is legitimate - so nothing may gate on its presence.
+   */
+  readonly questions?: ReadonlyArray<{ findingId: string; text: string }>;
+  /**
+   * The run token (`res_…`) of the run that published the finding.
+   *
+   * Its OWN member on the finding, never a member of a question item. Read and kept, never sent
+   * anywhere: no route answers a question today.
+   */
+  readonly token?: string;
 }
 
 /**

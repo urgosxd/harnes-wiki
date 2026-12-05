@@ -813,16 +813,20 @@ export const INGEST_TEXTS = {
       "La lista de findings de esta dimensión no cuadra con su recuento: la lista y lo que el " +
       `productor declara omitido suman ${listed}, mientras que la dimensión informa ${reported}.`,
     /**
-     * STATE 1 OF A FINDING'S QUESTIONS: the producer published no `questions` member at all.
+     * STATE 1 OF A FINDING'S QUESTIONS: this finding publishes no `questions` member at all.
      *
-     * THIS IS UNKNOWN, AND IT IS NOT AN EMPTY LIST. The producer said nothing about this finding's
-     * questions, so the sentence says nothing on its behalf: no `ninguna`, no `0`, no "sin
-     * preguntas" - every one of those would be a claim, and the payload made none. It also covers the
-     * file's own renamed-field case by construction: a member this build does not read is a member
-     * it cannot see, so the words chosen here must be true of a wire that never carried the field.
+     * THIS IS UNKNOWN, AND IT IS NOT AN EMPTY LIST. Nothing was said about this finding's questions,
+     * so the sentence says nothing on its behalf: no `ninguna`, no `0`, no "sin preguntas" - every
+     * one of those would be a claim, and the payload made none. It also covers the file's own
+     * renamed-field case by construction: a member this build does not read is a member it cannot
+     * see, so the words chosen here must be true of a wire that never carried the field.
+     *
+     * AND IT IS NOT A FAULT. `questions` is legitimately absent on some HIGH findings
+     * (`kg.relationship-required-missing` is one), so the sentence reports the state and blames
+     * nobody: no producer, no build, no "no publica". A silence is a state, not a failure.
      */
     dimensionFindingQuestionsNotPublished:
-      "El productor no publica questions para este finding: no se sabe si necesita alguna respuesta.",
+      "Este finding no viene con questions: no consta si necesita alguna respuesta.",
     /**
      * STATE 2 OF A FINDING'S QUESTIONS: the member is there, and it is empty. A MEASURED ZERO.
      *

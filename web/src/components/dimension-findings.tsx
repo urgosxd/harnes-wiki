@@ -40,18 +40,21 @@
  * A finding MAY carry a `questions` list - what the lint needs a human to settle about that one
  * finding - and there are three states, each drawn differently:
  *
- *   1. the member is ABSENT: the producer does not publish questions for this finding. UNKNOWN, and
- *      said in its own words - never an empty list, never a control, never "no questions";
+ *   1. the member is ABSENT: this finding publishes no questions. UNKNOWN, and said in its own
+ *      words - never an empty list, never a control, never "no questions", never a fault;
  *   2. the member is PRESENT and EMPTY: a MEASURED zero, and the only state that may read as one;
- *   3. the member is PRESENT with items: each question with the `findingId` it belongs to, in text.
+ *   3. the member is PRESENT with items: each question with the `findingId` it belongs to, and its
+ *      own `text` verbatim. There is no other kind of question and no kind discriminator, so there
+ *      is ONE rendering path and ONE fallback.
  *
  * The two are told apart by PRESENCE (`Object.hasOwn`), never by falsiness: `?? []` would turn the
  * producer's silence into a claim that nothing is asked, and a client may not answer for a payload.
+ * The same rule forbids gating a ROW on "has questions": `questions` is not emitted for every HIGH.
  *
  * NO CONTROL IS DRAWN, and that is a fact about the system rather than a choice about this file:
- * no server route answers a question today, so a button here would post nowhere. The item's `token`
- * is a handle, not a destination; a control becomes drawable when the contract ships an ACTION
- * TARGET for the answer.
+ * no server route answers a question today, so a button here would post nowhere. The finding's
+ * `token` is a handle, not a destination; a control becomes drawable when the contract ships an
+ * ACTION TARGET for the answer.
  *
  * The field names live in ONE exported constant each (`FINDING_QUESTIONS_FIELD`, `FINDING_ID_FIELD`,
  * `FINDING_TOKEN_FIELD`), so a producer rename is one word here - and the conformance test pins the
@@ -146,7 +149,13 @@ export const DIMENSION_FINDINGS_TESTID = "lint-dimension-findings";
  *
  * A finding may carry a `questions` list - the questions the lint needs a human to settle about that
  * one finding - and each of its items carries a `findingId` (which finding the question belongs to,
- * because an answer has to be attributable) and, while it is unanswered, a `token`.
+ * because an answer has to be attributable) and a `text` (the question's own sentence).
+ *
+ * There is NO kind discriminator and exactly ONE kind of question, so there is ONE rendering path and
+ * ONE fallback below: a second kind would need a switch, and inventing one here would draw a shape
+ * the producer never sends. `questions` is also NOT emitted for every HIGH - `kg.relationship-
+ * required-missing` is a HIGH that publishes no questions key - so nothing on this surface gates on
+ * "has questions": the row is drawn because the wire listed it, and its `threat` is what groups it.
  *
  * Those three words are the PRODUCER'S. If they are renamed over there, they are renamed in exactly
  * three places here, and reading a member through a literal at a call site would turn that one-word
@@ -159,9 +168,19 @@ export const FINDING_QUESTIONS_FIELD = "questions" as const;
 /** The identity of the finding a question belongs to. Required on every question item. */
 export const FINDING_ID_FIELD = "findingId" as const;
 /**
- * The answer token a question carries while it is UNANSWERED.
+ * The question's OWN sentence. Required on every question item.
  *
- * Read and kept, never drawn: it is a HANDLE, not a destination. There is no route to answer a
+ * ONE NAME AND NO SECOND SPELLING. The delivered contract spells this `text`; a tolerated legacy
+ * `message` would let a renamed wire look healthy, so the single name is preferred and the
+ * conformance pin is what catches a rename - loudly, as an unreadable list, never as a silently
+ * dropped question.
+ */
+export const FINDING_QUESTION_TEXT_FIELD = "text" as const;
+/**
+ * The run token (`res_…`) of the run that published the finding.
+ *
+ * Read and kept, never drawn: it is a HANDLE, not a destination, and it is a member of the FINDING -
+ * not of a question item, whose shape is exactly `{ findingId, text }`. There is no route to answer a
  * question today, so this section draws no control at all - see `FindingQuestions`.
  */
 export const FINDING_TOKEN_FIELD = "token" as const;
@@ -203,9 +222,7 @@ export function dimensionFindingsToggleTestId(dimension: DimensionName): string 
 interface ListedQuestion {
   readonly findingId: string;
   /** The question's own text, verbatim. The producer's sentence, never parsed or reworded. */
-  readonly message: string;
-  /** The answer token, while the question is unanswered. Read through `FINDING_TOKEN_FIELD`. */
-  readonly token?: string;
+  readonly text: string;
 }
 
 /**
@@ -236,6 +253,14 @@ interface ListedFinding {
   readonly file?: string;
   /** Only read beside a `file` - a line with no file names nothing. */
   readonly line?: number;
+  /**
+   * The run token (`res_…`), read through `FINDING_TOKEN_FIELD` and never drawn.
+   *
+   * It is a member of the FINDING, not of a question item, and it is not validated: nothing on this
+   * surface reads it (no route answers a question), and a field nobody draws must not be able to
+   * void a list.
+   */
+  readonly token?: string;
 }
 
 /** One page the payload shipped, once this build could read all of it. */
@@ -561,10 +586,11 @@ function FindingRow({ finding }: { finding: ListedFinding }) {
 /**
  * What one finding says about its own questions: THREE STATES, THREE DIFFERENT READINGS.
  *
- * 1. ABSENT - the producer published no questions member for this finding. This is UNKNOWN, and it
- *    says so in its own words. It is NOT an empty list, NOT a disabled control and NOT "no
- *    questions": a client that filled that silence in would be answering for the producer, and the
- *    one answer it would give (`nothing is asked`) is a claim nobody made.
+ * 1. ABSENT - this finding publishes no questions member. This is UNKNOWN, and it says so in its
+ *    own words. It is NOT an empty list, NOT a disabled control and NOT "no questions": a client
+ *    that filled that silence in would be answering for the producer, and the one answer it would
+ *    give (`nothing is asked`) is a claim nobody made. Nor is it a FAULT: the sentence reports the
+ *    state and blames nobody, because `questions` is legitimately absent on some HIGH findings.
  * 2. PRESENT AND EMPTY - the producer looked and asks nothing. THAT is a measured zero, and it is
  *    the only state allowed to read as one, with a sentence of its own.
  * 3. PRESENT WITH ITEMS - each question is drawn with the `findingId` it belongs to, in TEXT beside
@@ -578,10 +604,10 @@ function FindingRow({ finding }: { finding: ListedFinding }) {
  * component renders NO button, not even a disabled one - a disabled control says "this exists but
  * not for you", and a control that posts nowhere turns a question into a dead end.
  *
- * The payload item's `token` is a HANDLE, not a destination: it identifies the answer, it does not
- * say where to send it. A control becomes drawable when the contract carries an ACTION TARGET (the
- * URL an answer is POSTed to) - and until then the honest rendering of state 3 is the question and
- * its `findingId`, which is exactly what this draws.
+ * The finding's `token` is a HANDLE, not a destination: it identifies the run, it does not say where
+ * to send an answer. A control becomes drawable when the contract carries an ACTION TARGET (the URL
+ * an answer is POSTed to) - and until then the honest rendering of state 3 is the question and its
+ * `findingId`, which is exactly what this draws.
  */
 function FindingQuestions({ reading }: { reading: QuestionsReading }) {
   if (reading.kind === "absent") {
@@ -613,7 +639,7 @@ function FindingQuestions({ reading }: { reading: QuestionsReading }) {
           data-finding-id={question.findingId}
         >
           <span className="lint-findings__question-finding">{question.findingId}</span>
-          <span className="lint-findings__question-text">{question.message}</span>
+          <span className="lint-findings__question-text">{question.text}</span>
         </SpacedParts>
       ))}
     </ul>
@@ -764,6 +790,7 @@ function readEntry(entry: unknown): ListedFinding | undefined {
     threat,
     file,
     line,
+    token,
   } = entry as Record<string, unknown>;
 
   if (typeof rule !== "string" || rule.trim() === "") return undefined;
@@ -791,6 +818,7 @@ function readEntry(entry: unknown): ListedFinding | undefined {
     ...(tier.kind === "unknown" ? { unknownThreat: tier.token } : {}),
     ...(typeof file === "string" ? { file } : {}),
     ...(typeof line === "number" ? { line } : {}),
+    ...(typeof token === "string" ? { token } : {}),
   };
 }
 
@@ -837,8 +865,8 @@ function isThreat(value: string): value is Threat {
  * an array was declared, so it is a shape this build cannot read, and it voids the list rather than
  * being softened into an empty one.
  *
- * THE SHAPE IS PINNED: an array whose items each carry a non-blank `findingId` and a string
- * `message`. An array of strings is a DIFFERENT shape, not a shorthand for one, and reading it as
+ * THE SHAPE IS PINNED: an array whose items each carry a non-blank `findingId` and a string `text`.
+ * An array of strings is a DIFFERENT shape, not a shorthand for one, and reading it as
  * "questions" would draw sentences with no finding to attribute them to. So it is `undefined` here,
  * and the section declares the list unreadable - silence is the one thing this reader does not do.
  */
@@ -868,11 +896,10 @@ function readQuestions(fields: Record<string, unknown>): QuestionsReading | unde
  * One question, or `undefined` for one this build cannot attribute or draw.
  *
  * `findingId` must be a non-blank string: a question without the finding it belongs to cannot be
- * answered, and an empty label beside a sentence is not an identity. `message` must be a string
- * because it IS the question text - there is no other member to draw - and `token` is read through
- * its own constant so a producer rename stays one line, but it is not validated: nothing on this
- * surface reads it yet (no route answers a question), and a field nobody draws must not be able to
- * void a list.
+ * answered, and an empty label beside a sentence is not an identity. The item's text is read through
+ * `FINDING_QUESTION_TEXT_FIELD` and must be a string because it IS the question - there is no other
+ * member to draw, and no second spelling is accepted (see the constant). `token` is NOT read here: it
+ * belongs to the finding, not to the item, whose shape is exactly `{ findingId, text }`.
  */
 function readQuestion(item: unknown): ListedQuestion | undefined {
   if (typeof item !== "object" || item === null || Array.isArray(item)) return undefined;
@@ -881,13 +908,8 @@ function readQuestion(item: unknown): ListedQuestion | undefined {
   const findingId = fields[FINDING_ID_FIELD];
   if (typeof findingId !== "string" || findingId.trim() === "") return undefined;
 
-  const message = fields["message"];
-  if (typeof message !== "string") return undefined;
+  const text = fields[FINDING_QUESTION_TEXT_FIELD];
+  if (typeof text !== "string") return undefined;
 
-  const token = fields[FINDING_TOKEN_FIELD];
-  return {
-    findingId,
-    message,
-    ...(typeof token === "string" ? { token } : {}),
-  };
+  return { findingId, text };
 }
