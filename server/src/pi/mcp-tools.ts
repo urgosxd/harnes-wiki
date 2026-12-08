@@ -26,6 +26,7 @@ export const MCP_STACK_TOOLS = [
 export const MCP_READ_ONLY_WIKI_TOOLS = [
   "query_wiki",
   "search_pages",
+  "list_pages",
   "read_page",
   "get_context_pack",
   "wiki_status",

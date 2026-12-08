@@ -283,7 +283,7 @@ export async function fetchHostTools(url, options = {}) {
  * `exposed_tools` is intersected with each connected server's own tool names
  * (`src/pi/tenant-runtime.ts`). A granted name the host does not publish is therefore not
  * a degraded capability — it is a row that claims a capability and grants nothing, and
- * the operator sees a green "provisioned 11 tool(s)". The only honest state is: nothing
+ * the operator sees a green "provisioned N tool(s)". The only honest state is: nothing
  * was written, and here is what does not exist.
  *
  * ## Why the tools left ungranted are reported separately

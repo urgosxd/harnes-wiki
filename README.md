@@ -1414,7 +1414,7 @@ ignored**: still tolerated, still warned about once per run, never read. A store
 never consulted, so nothing needs cleaning up — and re-running this script neither
 resurrects nor destroys it.
 
-It grants twelve tools, all of them reads:
+It grants only read tools:
 
 - **Stack reads** — `list_stacks`, `query_stack`, `traverse_stack`, `get_entities`.
   All take a `stackId` and read exactly one Stack, so the scope gate knows they are
@@ -1423,7 +1423,7 @@ It grants twelve tools, all of them reads:
 - **Ingest jobs** — `ingest_jobs_list`, `ingest_job_status`. Status about work already
   running, never a new job.
 - **Wiki reads** — `query_wiki`, `search_pages`, `read_page`, `get_context_pack`,
-  `wiki_status`, `lint_wiki`.
+  `wiki_status`, `lint_wiki`, `list_pages`.
 
 `verify_artifact` used to be granted and no longer is: the host stopped publishing it
 (the 2026-11-18 build lists seventeen tools and that is not one of them), and a grant
