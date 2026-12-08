@@ -14,12 +14,12 @@ import { resolveMcpProvisioning } from "../src/pi/mcp-provision.ts";
  * grant is a product decision written down in `mcp-tools.ts`; the host's published
  * surface is not, and it can never widen the grant on its own.
  *
- * So three things are pinned here, and the first two need no database, no credentials,
- * no ModelRuntime and no network: provisioning selects the shipped read-only set
- * verbatim, the intersection keeps the grant's names in the GRANT's order, and a
+ * This file pins the grant's direction: provisioning selects the shipped read-only set
+ * verbatim; the intersection keeps the grant's names in the GRANT's order; and a
  * granted-but-unpublished name disappears rather than becoming a broken definition.
- * The direction test is that second property, and it is why the intersection iterates
- * the grant list instead of the host's.
+ * Every test in this file needs no database, no credentials, no ModelRuntime and no
+ * network. The direction test is that second property, and it is why the intersection
+ * iterates the grant list instead of the host's.
  *
  * There is deliberately NO fourth derived-surface test. Provisioning pins
  * `row == MCP_READ_TOOLS` whenever `MCP_GRANT_ALL_TOOLS` is unset, so
