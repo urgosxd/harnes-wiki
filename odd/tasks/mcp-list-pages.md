@@ -4,7 +4,7 @@ The shipped read-only grant names every page read except the one that lists page
 `list_pages` was intersected away before any session could activate it. This record grants
 it and pins the mechanism with an ungated test.
 
-Status: in progress
+Status: complete
 Branch: feat/mcp-list-pages
 Base: 25a40b93196f55ded5d260b2ba089dbbe6311bc5
 Created: 2025-12-08
@@ -39,8 +39,8 @@ S7. Non-goals: no tool renamed, no schema changed, no behaviour beyond the one a
 | --- | --- | --- | --- | --- |
 | T1 | Open this record and declare it in the feature-document census | S6 | gentle-ai-worker | c918fe725e0c4db6aa315a683fb400261a57a8f0 |
 | T2 | Extract `grantedTools` from the runtime intersection, a literal move | S2 | gentle-ai-worker | 2918049f54da73f9919858f218dbc09d227a3955 |
-| T3 | RED-first test file, the `list_pages` literal, the README lines and the count-agnostic wording | S1, S4, S5, S6 | gentle-ai-worker | pending |
-| T4 | Close the record: real SHAs, verdicts, every failed and skipped check | S1-S7 | gentle-ai-worker | pending |
+| T3 | RED-first test file, the `list_pages` literal, the README lines and the count-agnostic wording | S1, S4, S5, S6 | gentle-ai-worker | e2a405e8800ffd57393441fee0f6cf5f3fd68540 |
+| T4 | Close the record: real SHAs, verdicts, every failed and skipped check | S1-S7 | gentle-ai-worker | this commit |
 
 ## Log
 
@@ -211,3 +211,5 @@ Full suite, run by the Lead with the toolchain reachable: `node --experimental-s
 Typecheck: `cd server && npm run typecheck` -> `tsc --noEmit`, exit 0, no diagnostics; transcript /tmp/lead-typecheck-c2.txt, sha256 `3fc230421193f51b58a6f1b66651dac6ff2f37fe67233ece5209927c1649ed86`.
 
 The focused GREEN is the claim-level evidence for S5 and S4: it proves the grant reaches the runtime's tool-definition set — provisioning selects the shipped set with `list_pages` in it, the intersection keeps it, and the negative control proves the filter decides rather than the host. It does not prove that a live model session can invoke `list_pages` end to end; the bound from S1 is unchanged by a green run, and a green unit test speaks about a definition set, never about a session.
+
+L12 (close-out): the feature is three commits plus this record edit. C0 `c918fe725e0c4db6aa315a683fb400261a57a8f0` opened the record and declared it in the census; C1 `2918049f54da73f9919858f218dbc09d227a3955` extracted `grantedTools`; C2 `e2a405e8800ffd57393441fee0f6cf5f3fd68540` added the `list_pages` literal, the ungated test file and the three doc lines; T4 is recorded as `this commit` because a commit cannot name its own SHA. Feature-close verification verdict: PASS, no blockers, per S1-S7 — the RED was re-derived on a scratch copy with the literal deleted (tests 1, 2 and 4 red with the same three messages naming `list_pages`, the negative control and the LINT green, failure structure identical to L9), the GREEN is 5 pass / 0 fail / 0 skipped, `tsc --noEmit` is clean, and every frozen line diffs empty against base 25a40b93196f55ded5d260b2ba089dbbe6311bc5. Open items carried rather than fixed, all reported: (a) `README.md:1375-1379` stays byte-identical and is now numerically stale by one, frozen pending the Chief's A1/A2 decision — its 12/12/5 was a CORRECT snapshot of the 2026-11-18 host build documented at `README.md:1429`, so it is stale, not wrong; (b) `server/skills/llm-wiki-mcp/SKILL.md:3` is untouched and drifts two ways: it lists `import_okf`, which this grant never had, and it omits `ingest_job_delete`, which `server/src/pi/mcp-tools.ts` `MCP_WRITE_TOOLS` (:50-56) does grant; (c) the record bounds the claim at session invocation, and the payload half of the claim — "receive the page list" — is the provider's contract, not tested here, so nothing in this record asserts what the tool returns; (d) the suite reports 71 skips that are credential- and database-gated and are NOT passes, with its six failures pre-existing and name-for-name identical to base. The branch is not merged, not pushed and not certified: the environment Manager certifies the pair, and for this claim the pair certificate is necessary but not sufficient.
