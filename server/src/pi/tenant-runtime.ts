@@ -227,7 +227,7 @@ export class TenantRuntime {
         // and then produces calls the server rejects.
         const available = await client.listTools();
         const byName = new Map(available.map((tool) => [tool.name, tool]));
-        const wanted = tenant.exposedMcpTools.filter((name) => byName.has(name));
+        const wanted = grantedTools(tenant.exposedMcpTools, byName.keys());
         tools.push(
           ...proxyMcpTools(
             tenant.id,
@@ -313,6 +313,17 @@ function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 function toolName(tool: ToolDefinition): string {
   return (tool as unknown as { name?: string; definition?: { name: string } }).name
     ?? (tool as unknown as { definition: { name: string } }).definition.name;
+}
+
+/**
+ * The grant set intersected with what the host publishes.
+ *
+ * Iterates the GRANT list, never the host's: a published tool nobody granted is not a
+ * capability, and a granted name the host withheld must not become a failing definition.
+ */
+export function grantedTools(exposed: readonly string[], published: Iterable<string>): string[] {
+  const available = new Set(published);
+  return exposed.filter((name) => available.has(name));
 }
 
 /**
