@@ -3,7 +3,9 @@ import { ApiClient, ApiError, type ListedDocument, type UploadedDocument } from 
 import {
   compileBlockedByIngestFailure,
   isJobSettled,
+  type CompileStatus,
   type IngestJob,
+  type IngestStatus,
   type PollOutcome,
   type PollStopReason,
   type PollTransientFailure,
@@ -180,6 +182,68 @@ export function documentOutcomeText(outcome: DocumentRemovalOutcome): string {
   return DOCUMENT_OUTCOME_TEXT[outcome.kind](outcome.filename);
 }
 
+/**
+ * What happened to one document's RE-COMPILE, as the row draws it.
+ *
+ * A SEPARATE union from `DocumentRemovalOutcome`, never an overload of it: removing a document
+ * and re-compiling one are two different verbs with different results, and one shape shared by
+ * both would let a retraction's sentence be handed a compile's result. Like the removal
+ * outcome, the `kind` is the ONLY thing the sentence is selected by — a caller that lands
+ * `done` cannot pick a failure's wording.
+ *
+ * `done` carries the job's own result: its id, both dimensions' status words exactly as the
+ * wire published them, and the two counts when the payload carried them. `failed` carries the
+ * backend's error text and the job id when a job existed at all — a refused POST has none, and
+ * that difference is stated, never rendered as an empty id.
+ */
+export type DocumentRecompileOutcome =
+  | {
+      kind: "done";
+      documentId: string;
+      jobId: string;
+      ingestStatus: IngestStatus;
+      compileStatus: CompileStatus;
+      /** `undefined` when the payload published no count: absent is never zero. */
+      chunks?: number;
+      requests?: number;
+    }
+  | {
+      kind: "failed";
+      documentId: string;
+      /** The job that failed, or `null` when the request itself was refused. */
+      jobId: string | null;
+      message: string;
+    };
+
+/**
+ * One sentence per re-compile outcome kind, in the texts module and nowhere else.
+ *
+ * `Record<DocumentRecompileOutcome["kind"], …>` is the guard: a new kind without a sentence
+ * does not typecheck, and no branch here can answer with another kind's words.
+ */
+const DOCUMENT_RECOMPILE_TEXT: Readonly<{
+  [K in DocumentRecompileOutcome["kind"]]: (
+    outcome: Extract<DocumentRecompileOutcome, { kind: K }>,
+  ) => string;
+}> = {
+  done: (outcome) =>
+    ingestText("documentRecompileDone")(outcome.jobId, outcome.compileStatus, {
+      chunks: outcome.chunks,
+      requests: outcome.requests,
+    }),
+  failed: (outcome) => ingestText("documentRecompileFailed")(outcome.jobId, outcome.message),
+};
+
+/** What the panel says about one document's re-compile result. The kind decides, and only it. */
+export function documentRecompileText(outcome: DocumentRecompileOutcome): string {
+  switch (outcome.kind) {
+    case "done":
+      return DOCUMENT_RECOMPILE_TEXT.done(outcome);
+    case "failed":
+      return DOCUMENT_RECOMPILE_TEXT.failed(outcome);
+  }
+}
+
 export interface UseIngestResult {
   /**
    * The tenant Stack, read once from the link and never defaulted or remembered.
@@ -236,6 +300,21 @@ export interface UseIngestResult {
   retractDocument(id: string): Promise<void>;
   /** Start an ingest for an uploaded document, by reference. */
   ingestDocument(id: string, options?: IngestWriteOptions): Promise<void>;
+  /**
+   * Re-compile one uploaded document: a NEW job for that document with `compile: true`, then
+   * the existing follow of the accepted job.
+   *
+   * One verb and one request: it does not mint an endpoint of its own, and it does not promise
+   * a compile-only run — this route re-ingests the document's source upstream and compiles it,
+   * which is why the copy names a re-compile and never "only the compile".
+   */
+  recompileDocument(id: string, options?: IngestWriteOptions): Promise<void>;
+  /** Ids with a re-compile in flight, so ONE row disables its own control and nothing else. */
+  recompilingIds: ReadonlySet<string>;
+  /** The accepted job each in-flight re-compile is following, by document id. */
+  recompileJobIds: Readonly<Record<string, string>>;
+  /** The settled outcome of each document's last re-compile, by document id. */
+  recompileOutcomes: Readonly<Record<string, DocumentRecompileOutcome>>;
   /** Set when an upload or listing failed. Distinct from a poll notice. */
   documentsNotice: IngestNotice;
   /**
@@ -360,6 +439,14 @@ export function useIngest({
   // The document rows' own control: a retraction in flight disables THAT row's button and
   // no other, the same per-id rule the job controls follow.
   const [retractingIds, setRetractingIds] = useState<ReadonlySet<string>>(new Set());
+  // The re-compile control's own three facts: which documents have a run in flight, the job
+  // each accepted run is following, and the settled outcome each document is left holding.
+  // Kept apart from `retractingIds` because a retraction and a re-compile are two requests.
+  const [recompilingIds, setRecompilingIds] = useState<ReadonlySet<string>>(new Set());
+  const [recompileJobIds, setRecompileJobIds] = useState<Readonly<Record<string, string>>>({});
+  const [recompileOutcomes, setRecompileOutcomes] = useState<
+    Readonly<Record<string, DocumentRecompileOutcome>>
+  >({});
   /**
    * The same ids, as a guard rather than as a render input.
    *
@@ -535,8 +622,27 @@ export function useIngest({
     autoResumeDone.current = true;
   }, []);
 
-  const follow = useCallback(
-    (id: string, options: { stackId?: string | undefined } = {}) => {
+  /**
+   * Watch a job until it ends, and tell the caller how it ended.
+   *
+   * ONE loop for every caller: `follow` is the public form (the job list, a retraction, an
+   * accepted retry, the re-attach) and it ignores the ending, while a re-compile passes
+   * `onEnd` so the row it started from can record what the job it follows settled to. A second
+   * poller for the same job would be two readers of one snapshot and two answers.
+   *
+   * `current` is false when this loop was SUPERSEDED or stopped before it ended: its ending is
+   * not the screen's news, so it writes nothing on the shared channels, but the caller that
+   * started it still has to hear that it is over — otherwise a row would stay "running"
+   * forever behind a loop nobody is watching.
+   */
+  const followJob = useCallback(
+    (
+      id: string,
+      options: {
+        stackId?: string | undefined;
+        onEnd?: (outcome: PollOutcome | undefined, current: boolean) => void;
+      } = {},
+    ) => {
       // Asking to watch something specific is the user taking the screen: whatever the
       // automation might have adopted on this visit, it does not get to do it now.
       autoResumeDone.current = true;
@@ -546,7 +652,10 @@ export function useIngest({
       // the surface's own choice must not leak onto a row picked from the link's list,
       // which is why this does not fall back to `resolvedStackId`.
       const targetStackId = effectiveStackId(options.stackId, stackId);
-      if (!targetStackId) return;
+      if (!targetStackId) {
+        options.onEnd?.(undefined, false);
+        return;
+      }
       stopFollowing();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -571,21 +680,34 @@ export function useIngest({
           // nothing: its ending is `aborted`, and reporting that here would overwrite the
           // notice of whatever ended it — which is exactly how an accepted retry that
           // named no job lost its explanation. `stopFollowing` states the stop itself.
-          if (abortRef.current !== controller) return;
-          abortRef.current = null;
-          setFollowing(false);
-          setPollNotice(noticeForOutcome(outcome));
-          // A settled job changes the list's summary; a failed one may not appear
-          // there at all if the list read failed earlier.
-          if (outcome.reason === "settled") void refreshList();
+          const current = abortRef.current === controller;
+          if (current) {
+            abortRef.current = null;
+            setFollowing(false);
+            setPollNotice(noticeForOutcome(outcome));
+            // A settled job changes the list's summary; a failed one may not appear
+            // there at all if the list read failed earlier.
+            if (outcome.reason === "settled") void refreshList();
+          }
+          options.onEnd?.(outcome, current);
         })
         .catch(() => {
-          if (abortRef.current !== controller) return;
-          abortRef.current = null;
-          setFollowing(false);
+          const current = abortRef.current === controller;
+          if (current) {
+            abortRef.current = null;
+            setFollowing(false);
+          }
+          options.onEnd?.(undefined, current);
         });
     },
     [client, refreshList, stackId, stopFollowing],
+  );
+
+  const follow = useCallback(
+    (id: string, options: { stackId?: string | undefined } = {}) => {
+      followJob(id, { stackId: options.stackId });
+    },
+    [followJob],
   );
 
   /**
@@ -698,6 +820,102 @@ export function useIngest({
       void refreshList();
     },
     [client, follow, refreshList, resolvedStackId],
+  );
+
+  /**
+   * Re-compile one uploaded document, in the Stack this surface writes into.
+   *
+   * The existing consumer route, not a new one: `POST /api/ingest/jobs` with the document and
+   * an EXPLICIT `compile: true` produces an upstream job that re-ingests that document's
+   * source and compiles it, so this verb promises a re-compile and never a compile-only run.
+   *
+   * Three facts reach the row, in this order:
+   *
+   *  - the run is IN FLIGHT from the click (`recompilingIds`), and the previous verdict is
+   *    dropped at the same moment: it described the run before this click;
+   *  - an accepted job id is recorded as soon as the 202 names it (`recompileJobIds`), so the
+   *    row can say which job it is waiting for;
+   *  - the accepted job is FOLLOWED by the same loop every other control uses, and its ending
+   *    becomes the settled outcome (`recompileOutcomes`). Nothing here starts a second poller.
+   *
+   * A POST that is refused is not a job: the row records the backend's own words with no job
+   * id, the marker drops, and nothing is followed. The in-flight key is held until the
+   * followed job ends, not merely until the POST answers, so a second click during the
+   * follow cannot become a second job either.
+   */
+  const recompileDocument = useCallback(
+    async (id: string, options: IngestWriteOptions = {}) => {
+      // The one precedence rule, the same helper every other write uses.
+      const targetStackId = effectiveStackId(options.stackId, resolvedStackId);
+      if (!targetStackId) {
+        setPollNotice(unresolvedStackIdNotice());
+        return;
+      }
+      const key = `recompile:${id}`;
+      if (inFlight.current.has(key)) return;
+      inFlight.current.add(key);
+      setRecompilingIds((current) => withId(current, id));
+      setRecompileJobIds((current) => withoutKey(current, id));
+      setRecompileOutcomes((current) => withoutKey(current, id));
+      setPollNotice(null);
+
+      let accepted;
+      try {
+        accepted = await client.startIngestForDocument(id, {
+          compile: true,
+          stackId: targetStackId,
+        });
+      } catch (error) {
+        setRecompileOutcomes((current) => ({
+          ...current,
+          [id]: {
+            kind: "failed",
+            documentId: id,
+            jobId: null,
+            // The service's own sentence, as `noticeFor` exposes it: the code-bearing
+            // refusals keep their code prefix, and a body that said nothing becomes the
+            // refusal sentence rather than `request failed with 400`.
+            message: noticeFor(error)?.message ?? ingestText("noticeUnreadable"),
+          },
+        }));
+        inFlight.current.delete(key);
+        setRecompilingIds((current) => withoutId(current, id));
+        return;
+      }
+
+      setRecompileJobIds((current) => ({ ...current, [id]: accepted.jobId }));
+      followJob(accepted.jobId, {
+        stackId: targetStackId,
+        onEnd: (outcome, current) => {
+          inFlight.current.delete(key);
+          setRecompilingIds((ids) => withoutId(ids, id));
+          setRecompileJobIds((ids) => withoutKey(ids, id));
+          // Superseded or stopped, or a transport that threw: nothing is recorded, because
+          // this loop is not the screen's news any more — and a failed verdict nobody
+          // observed would be a verdict this hook invented.
+          if (!current || !outcome || outcome.reason === "aborted") return;
+          const settled: DocumentRecompileOutcome =
+            outcome.reason === "settled" && outcome.job
+              ? recompileOutcomeFor(outcome.job, id)
+              : {
+                  kind: "failed",
+                  documentId: id,
+                  jobId: accepted.jobId,
+                  message:
+                    noticeForOutcome(outcome)?.message ??
+                    (outcome.job
+                      ? recompileFailureText(outcome.job)
+                      : ingestText("noticeUnreadable")),
+                };
+          setRecompileOutcomes((currentOutcomes) => ({
+            ...currentOutcomes,
+            [id]: settled,
+          }));
+        },
+      });
+      void refreshList();
+    },
+    [client, followJob, refreshList, resolvedStackId],
   );
 
   const start = useCallback(
@@ -858,6 +1076,10 @@ export function useIngest({
     removeDocument,
     retractDocument,
     ingestDocument,
+    recompileDocument,
+    recompilingIds,
+    recompileJobIds,
+    recompileOutcomes,
     documentsNotice,
     documentsOutcome,
     jobs,
@@ -911,6 +1133,63 @@ export function mostRecentlyUpdatedRunning(jobs: IngestJob[]): IngestJob | undef
       (best, job) => (best === undefined || updatedAtMs(job) > updatedAtMs(best) ? job : best),
       undefined,
     );
+}
+
+/** The same record with `key` removed, as a new value so React sees the change. */
+function withoutKey<T>(
+  record: Readonly<Record<string, T>>,
+  key: string,
+): Readonly<Record<string, T>> {
+  if (!(key in record)) return record;
+  const next: Record<string, T> = { ...record };
+  delete next[key];
+  return next;
+}
+
+/**
+ * The settled verdict of a re-compile whose followed job reached a terminal state.
+ *
+ * `done` ONLY when the compile succeeded, because a compile was what the operator asked for:
+ * a compile that settled `failed`, `busy` or `skipped` is a failure of that request, and it is
+ * reported with the backend's own words. The counts travel only when the payload published
+ * them — absent is not zero, so an unpublised count is left out rather than filled in.
+ */
+function recompileOutcomeFor(job: IngestJob, documentId: string): DocumentRecompileOutcome {
+  if (job.compile.status === "succeeded") {
+    const detail = job.compile.detail;
+    return {
+      kind: "done",
+      documentId,
+      jobId: job.id,
+      ingestStatus: job.ingest.status,
+      compileStatus: job.compile.status,
+      ...(detail?.chunks !== undefined ? { chunks: detail.chunks } : {}),
+      ...(detail?.requests !== undefined ? { requests: detail.requests } : {}),
+    };
+  }
+  return {
+    kind: "failed",
+    documentId,
+    jobId: job.id,
+    message: recompileFailureText(job),
+  };
+}
+
+/**
+ * Why a followed job did not re-compile, in the backend's own words.
+ *
+ * Both halves are read, and the compile's error comes first because that is the request the
+ * operator made: `compile.error`, then `ingest.error`, then either half's `message`. Only a
+ * snapshot that said nothing at all falls back to a sentence of ours, and that sentence states
+ * the two status words it read rather than guessing a cause.
+ */
+function recompileFailureText(job: IngestJob): string {
+  const candidates = [job.compile.error, job.ingest.error, job.compile.message, job.ingest.message];
+  for (const candidate of candidates) {
+    const said = candidate?.trim();
+    if (said) return said;
+  }
+  return ingestText("documentRecompileNotSucceeded")(job.compile.status, job.ingest.status);
 }
 
 /** The same set with `id` added, as a new value so React sees the change. */

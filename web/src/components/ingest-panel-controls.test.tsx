@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
-import { ApiClient } from "../lib/api.ts";
+import { ApiClient, type ListedDocument } from "../lib/api.ts";
 import type { IngestJob } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import type { UseIngestResult } from "../lib/use-ingest.ts";
+import { documentRecompileText } from "../lib/use-ingest.ts";
 
 /**
  * WHY THESE ASSERTIONS
@@ -75,6 +76,10 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     removeDocument: async () => {},
     retractDocument: async () => {},
     ingestDocument: async () => {},
+    recompileDocument: async () => {},
+    recompilingIds: new Set<string>(),
+    recompileJobIds: {},
+    recompileOutcomes: {},
     documentsNotice: null,
     jobs: [active],
     activeJob: active,
@@ -170,5 +175,150 @@ describe("IngestJobsPanel: nothing on this surface promises to cancel, stop, abo
     // S7 in words: the operator has to know the refusal is the outcome, not a stall.
     panel();
     expect(screen.getByText(ingestText("jobControlHint"))).toBeDefined();
+  });
+});
+
+/**
+ * THE PER-DOCUMENT RE-COMPILE ROW, as the panel draws it from the hook's state.
+ *
+ * Four states and one control, and the assertions are about what each state READS as: an
+ * idle row offers the verb and says nothing else, a running row forbids a second click and
+ * names the accepted job, a settled row states the result the backend returned, and a failed
+ * one puts the backend's own words in an alert. Everything the panel says is read back from
+ * the texts module, so a reworded sentence moves the expectation with it.
+ */
+describe("IngestJobsPanel: the re-compile row's four states", () => {
+  function storedDocument(): ListedDocument {
+    return {
+      id: "d1",
+      filename: "contrato.pdf",
+      bytes: 2048,
+      contentType: "application/pdf",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      contentHash: "a3".repeat(32),
+      ingest: null,
+    };
+  }
+
+  function recompileButton(): HTMLButtonElement {
+    return screen.getByRole("button", {
+      name: ingestText("recompileDocumentLabel")("contrato.pdf"),
+    }) as HTMLButtonElement;
+  }
+
+  function rowState(container: HTMLElement, state: string): HTMLElement | null {
+    return container.querySelector(`[data-recompile-state="${state}"]`);
+  }
+
+  it("idle: offers the verb, says nothing else, and leaves the other controls alone", () => {
+    const { container } = panel({ documents: [storedDocument()] });
+
+    expect(recompileButton().disabled).toBe(false);
+    expect(recompileButton().textContent).toBe(ingestText("recompileDocument"));
+    expect(rowState(container, "running")).toBeNull();
+    expect(rowState(container, "done")).toBeNull();
+    expect(rowState(container, "failed")).toBeNull();
+    // The two controls this row already had are untouched.
+    expect(screen.getByRole("button", { name: ingestText("ingestDocument") })).toBeDefined();
+    expect(
+      (screen.getByRole("button", {
+        name: ingestText("deleteDocumentLabel")("contrato.pdf"),
+      }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("running: disables THIS row's control and names the accepted job once there is one", () => {
+    const beforeAccept = panel({
+      documents: [storedDocument()],
+      recompilingIds: new Set(["d1"]),
+    });
+    expect(recompileButton().disabled).toBe(true);
+    expect(recompileButton().textContent).toBe(ingestText("recompiling"));
+    expect(rowState(beforeAccept.container, "running")!.textContent).toBe(
+      ingestText("documentRecompileStarted"),
+    );
+    // The retraction of the same row is NOT disabled by a recompile: they are different
+    // requests with their own markers.
+    expect(
+      (screen.getByRole("button", {
+        name: ingestText("deleteDocumentLabel")("contrato.pdf"),
+      }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("running: shows the job id the acceptance carried", () => {
+    const { container } = panel({
+      documents: [storedDocument()],
+      recompilingIds: new Set(["d1"]),
+      recompileJobIds: { d1: "job_running_9" },
+    });
+
+    expect(rowState(container, "running")!.textContent).toBe(
+      ingestText("documentRecompileRunning")("job_running_9"),
+    );
+    expect(rowState(container, "running")!.textContent).toContain("job_running_9");
+  });
+
+  it("done: states the job id, the compile status and the counts the payload published", () => {
+    const outcome = {
+      kind: "done" as const,
+      documentId: "d1",
+      jobId: "job_done_7",
+      ingestStatus: "succeeded" as const,
+      compileStatus: "succeeded" as const,
+      chunks: 7,
+      requests: 2,
+    };
+    const { container } = panel({
+      documents: [storedDocument()],
+      recompileOutcomes: { d1: outcome },
+    });
+
+    const done = rowState(container, "done")!;
+    expect(done.textContent).toBe(documentRecompileText(outcome));
+    expect(done.textContent).toContain("job_done_7");
+    expect(done.textContent).toContain("succeeded");
+    expect(done.textContent).toContain(ingestText("detailChunks")(7));
+    expect(done.textContent).toContain(ingestText("detailRequests")(2));
+    expect(done.getAttribute("role")).toBe("status");
+    expect(recompileButton().disabled).toBe(false);
+  });
+
+  it("failed: puts the backend's own sentence in an alert, with the job id when one existed", () => {
+    const outcome = {
+      kind: "failed" as const,
+      documentId: "d1",
+      jobId: "job_failed_3",
+      message: "compile blew up on 3 contradictions",
+    };
+    const { container } = panel({
+      documents: [storedDocument()],
+      recompileOutcomes: { d1: outcome },
+    });
+
+    const failed = rowState(container, "failed")!;
+    expect(failed.getAttribute("role")).toBe("alert");
+    expect(failed.textContent).toBe(documentRecompileText(outcome));
+    expect(failed.textContent).toContain("compile blew up on 3 contradictions");
+    expect(failed.textContent).toContain("job_failed_3");
+    expect(rowState(container, "done")).toBeNull();
+  });
+
+  it("failed with no job: the refusal names no job id and still reaches the alert", () => {
+    const outcome = {
+      kind: "failed" as const,
+      documentId: "d1",
+      jobId: null,
+      message: 'no Stack "Z" exists.',
+    };
+    const { container } = panel({
+      documents: [storedDocument()],
+      recompileOutcomes: { d1: outcome },
+    });
+
+    const failed = rowState(container, "failed")!;
+    expect(failed.getAttribute("role")).toBe("alert");
+    expect(failed.textContent).toContain('no Stack "Z" exists.');
+    expect(failed.textContent).not.toContain("null");
   });
 });

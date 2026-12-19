@@ -2,7 +2,12 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import type { ListedDocument } from "../lib/api.ts";
 import { describeJob, isJobSettled } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
-import { mostRecentlyUpdatedRunning, documentOutcomeText, type UseIngestResult } from "../lib/use-ingest.ts";
+import {
+  mostRecentlyUpdatedRunning,
+  documentOutcomeText,
+  documentRecompileText,
+  type UseIngestResult,
+} from "../lib/use-ingest.ts";
 import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 
@@ -288,6 +293,18 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
               // One decision per row, read once: the mark, the hint and the refusal copy
               // all describe the same three-state answer.
               const mark = documentMark(document);
+              /**
+               * THIS row's re-compile, in the four states the assignment names.
+               *
+               * Read from the hook and never decided here: a run in flight (`recompilingIds`)
+               * wins, because the row is waiting on a job that has not settled yet; otherwise
+               * the settled outcome speaks for itself through `documentRecompileText`, whose
+               * kind selects the sentence. A failure is an ALERT; a run in progress and a
+               * finished one are status, because neither interrupts the reader.
+               */
+              const recompiling = ingest.recompilingIds.has(document.id);
+              const recompileJobId = ingest.recompileJobIds[document.id];
+              const recompileOutcome = ingest.recompileOutcomes[document.id];
               return (
                 <li key={document.id} className="document-list__row">
                   {mark && (
@@ -318,6 +335,31 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                     {ingestText("ingestDocument")}
                   </button>
                   {/*
+                    RE-COMPILE THIS DOCUMENT. Its own verb, its own request and its own
+                    per-row marker: it asks the existing consumer route for a new job that
+                    re-ingests this document's source and compiles it, which is why the
+                    copy names a re-compile and never promises a compile-only run.
+
+                    Disabled per row while THAT document's run is in flight, the same rule
+                    the retraction and the job controls follow: one click is one request.
+                    The accessible name carries the file so two rows never share a name.
+                  */}
+                  <button
+                    type="button"
+                    className="button button--small"
+                    aria-label={ingestText("recompileDocumentLabel")(document.filename)}
+                    disabled={recompiling}
+                    onClick={() =>
+                      void ingest.recompileDocument(document.id, {
+                        stackId: stackId ?? undefined,
+                      })
+                    }
+                  >
+                    {recompiling
+                      ? ingestText("recompiling")
+                      : ingestText("recompileDocument")}
+                  </button>
+                  {/*
                     REMOVAL IS A RETRACTION, and the label says so: the file stays here
                     and the wiki's compiled source goes. The accessible name stays the
                     historical `Delete <filename>` — it is a stable key for assistive
@@ -338,6 +380,34 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       ? ingestText("removing")
                       : ingestText("removeFromWiki")}
                   </button>
+                  {/*
+                    THE RESULT OF THAT RE-COMPILE, on the row it was asked from.
+
+                    The job id is shown as soon as the acceptance carries one (`recompileJobIds`),
+                    so a reader waiting on a running job knows WHICH job they are waiting for.
+                    Once it settles, the kind selects the sentence (`documentRecompileText`) and
+                    the element announces: `alert` for a failure, because that is the one the
+                    reader has to act on, and `status` for the rest.
+                  */}
+                  {recompiling ? (
+                    <span
+                      className="document-list__recompile"
+                      role="status"
+                      data-recompile-state="running"
+                    >
+                      {recompileJobId
+                        ? ingestText("documentRecompileRunning")(recompileJobId)
+                        : ingestText("documentRecompileStarted")}
+                    </span>
+                  ) : recompileOutcome ? (
+                    <span
+                      className={`document-list__recompile document-list__recompile--${recompileOutcome.kind}`}
+                      role={recompileOutcome.kind === "failed" ? "alert" : "status"}
+                      data-recompile-state={recompileOutcome.kind}
+                    >
+                      {documentRecompileText(recompileOutcome)}
+                    </span>
+                  ) : null}
                 </li>
               );
             })}
