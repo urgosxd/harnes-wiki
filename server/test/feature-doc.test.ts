@@ -334,6 +334,7 @@ if (inCheckout) {
         "mcp-list-pages.md",
         "mcp-request-timeout.md",
         "multitenant-stackId.md",
+        "ontology-contract-strict-r2.md",
         "prod-hardening.md",
         "role-by-volume.md",
         "skills-volume-and-role.md",
