@@ -56,6 +56,21 @@ export class IngestServiceUnreachable extends Error {
   }
 }
 
+/** What `createJob` needs to start a job. */
+export interface CreateJobInput {
+  source: string;
+  compile: boolean;
+  stackId?: string | undefined;
+  /**
+   * The ontology contract, as the service's own literal (`open` / `strict` / `persist`).
+   *
+   * A plain `string` on purpose: validation belongs to the route layer (`requireTarget`),
+   * which refuses anything else before any upstream call. An adapter that validated again
+   * would be a second authority for a rule the service owns.
+   */
+  ontologyContract?: string | undefined;
+}
+
 /** One job as accepted by the async start endpoint. */
 export interface AcceptedJob {
   jobId: string;
@@ -102,14 +117,12 @@ export class IngestClient {
    * @param input - Source identity, resolved on the SERVICE's filesystem, and
    *   whether to compile afterwards.
    */
-  async createJob(input: {
-    source: string;
-    compile: boolean;
-    stackId?: string | undefined;
-  }): Promise<UpstreamResponse> {
-    // `stackId` travels in the QUERY, matching the read routes, so a caller always
-    // names the Stack in the same place regardless of the verb.
-    return this.request("POST", `/api/ingest${stackQuery(input.stackId)}`, {
+  async createJob(input: CreateJobInput): Promise<UpstreamResponse> {
+    // `stackId` and `ontologyContract` travel in the QUERY, matching the read routes,
+    // so a caller always names the Stack in the same place regardless of the verb - and
+    // the contract is NEVER a body field: the service ignores one there, so a caller
+    // who sent it in the body would believe it asked for something it did not.
+    return this.request("POST", `/api/ingest${createQuery(input)}`, {
       source: input.source,
       async: true,
       compile: input.compile,
@@ -329,6 +342,34 @@ export function newJobId(body: unknown): string | undefined {
 function stackQuery(stackId: string | undefined): string {
   const trimmed = stackId?.trim();
   return trimmed ? `?stackId=${encodeURIComponent(trimmed)}` : "";
+}
+
+/**
+ * The query for the CREATE route only: `?stackId=...&ontology_contract=...`.
+ *
+ * Deliberately SEPARATE from `stackQuery`, which `getJob`, `listJobs`, `deleteJob`,
+ * `retryJob`, `lintCorpus` and `listStackIds` share: widening that builder would change
+ * URLs those calls have nothing to do with, so it stays byte-identical and this builder
+ * serves `createJob` alone.
+ *
+ * The rules are the same per pair: a blank or absent value contributes nothing (never an
+ * empty parameter), the value is `encodeURIComponent`-encoded, and the leading `?`
+ * appears only when at least one pair survives. `ontologyContract` is NOT trimmed before
+ * it is encoded: the service's values are exact literals, and normalizing one here would
+ * send a value the caller did not type.
+ */
+function createQuery(input: {
+  stackId?: string | undefined;
+  ontologyContract?: string | undefined;
+}): string {
+  const pairs: string[] = [];
+  const stackId = input.stackId?.trim();
+  if (stackId) pairs.push(`stackId=${encodeURIComponent(stackId)}`);
+  const contract = input.ontologyContract;
+  if (contract !== undefined && contract.trim() !== "") {
+    pairs.push(`ontology_contract=${encodeURIComponent(contract)}`);
+  }
+  return pairs.length > 0 ? `?${pairs.join("&")}` : "";
 }
 
 async function parseBody(response: Response): Promise<unknown> {

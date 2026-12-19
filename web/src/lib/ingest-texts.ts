@@ -124,6 +124,31 @@ export const INGEST_TEXTS = {
     compileAfterIngesting: "Compilar después de la ingestión",
     startIngest: "Iniciar ingestión",
     starting: "Iniciando…",
+    /**
+     * THE ONTOLOGY CONTRACT CHOICE. One panel-level control decides the contract for the
+     * ingest form and for Recompilar. The default option states NOTHING (absent), which is
+     * how the service's effective default applies; it deliberately offers no explicit
+     * `persist` value, because absent already is it. The two explicit values are quoted as
+     * the wire spells them: vocabulary is never translated.
+     */
+    ontologyContractControl: "Contrato de ontología",
+    ontologyContractAbsent: "Sin indicar",
+    ontologyContractOptionStrict: "strict",
+    ontologyContractOptionOpen: "open",
+    /**
+     * THE EFFECTIVE CONTRACT THE PAYLOAD REPORTED, never the one requested. A legacy row
+     * whose payload omits the key states the absence in words and invents no value.
+     */
+    jobOntologyContract: (contract: string) => `Contrato de ontología: ${contract}`,
+    jobOntologyContractAbsent: "Contrato de ontología: el payload no informa este campo.",
+    /**
+     * The clause a re-compile result appends for the EFFECTIVE contract the followed
+     * snapshot reported, and the absence wording when the payload omitted the key.
+     */
+    ontologyContractClause: (contract: string | undefined) =>
+      contract === undefined
+        ? " El payload no informa el contrato de ontología."
+        : ` Contrato de ontología: ${contract}.`,
     uploadSectionLabel: "Subir un documento",
     chooseDocument: "Elegir un documento",
     uploading: "Subiendo…",
@@ -137,6 +162,51 @@ export const INGEST_TEXTS = {
     deleteDocumentLabel: (filename: string) => `Eliminar ${filename}`,
     removeFromWiki: "Quitar del wiki",
     removing: "Quitando…",
+    /**
+     * The per-document re-compile control: the verb, its accessible name (which carries the
+     * file so two rows are never addressed by the same name) and the in-flight word.
+     */
+    recompileDocument: "Recompilar",
+    recompileDocumentLabel: (filename: string) => `Recompilar ${filename}`,
+    recompiling: "Recompilando…",
+    /**
+     * THE ROW'S RE-COMPILE STATE AND RESULT, in its four states.
+     *
+     * The accepted request is followed upstream, so the window before the service names the
+     * job is its own state and says exactly that rather than naming a job nobody has seen
+     * yet. The two counts are the payload's own field names (`chunks`, `requests`) and the
+     * compile status is quoted as the wire writes it; neither is translated.
+     */
+    documentRecompileStarted: "Recompilando: petición enviada, todavía sin trabajo aceptado.",
+    documentRecompileRunning: (jobId: string) =>
+      `Recompilando: trabajo ${jobId} aceptado, esperando a que termine.`,
+    documentRecompileDone: (
+      jobId: string,
+      compileStatus: string,
+      counts: { readonly chunks: number | undefined; readonly requests: number | undefined },
+      ontologyContract: string | undefined,
+    ) => {
+      const parts: string[] = [];
+      if (counts.chunks !== undefined) parts.push(chunkCountWord(counts.chunks));
+      if (counts.requests !== undefined) parts.push(requestCountWord(counts.requests));
+      const tail = parts.length === 0 ? "" : `; ${parts.join(", ")}`;
+      return `Recompilación terminada: trabajo ${jobId}, compile ${compileStatus}${tail}.${ingestText("ontologyContractClause")(ontologyContract)}`;
+    },
+    /** A refusal or a failed compile, in the backend's own words — never paraphrased. */
+    documentRecompileFailed: (
+      jobId: string | null,
+      message: string,
+      ontologyContract: string | undefined,
+    ) =>
+      jobId === null
+        ? `La recompilación falló: ${message}${ingestText("ontologyContractClause")(ontologyContract)}`
+        : `La recompilación falló (trabajo ${jobId}): ${message}${ingestText("ontologyContractClause")(ontologyContract)}`,
+    /**
+     * The only sentence this surface writes about a compile that ended well-formed but did
+     * not succeed and carried no message of its own: it states the two statuses it read.
+     */
+    documentRecompileNotSucceeded: (compileStatus: string, ingestStatus: string) =>
+      `La compilación no terminó bien: compile ${compileStatus}, ingest ${ingestStatus}.`,
     referenceHint:
       "Para usar una referencia en lugar de una subida: una URL la descarga el servicio de ingestión, y una ruta se resuelve en la máquina que lo ejecuta, no dentro de esta aplicación.",
     recentJobsLabel: "Trabajos recientes",

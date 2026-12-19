@@ -1720,11 +1720,11 @@ L31 — LIMITACIÓN CONOCIDA CON DEPENDENCIA ACEPTADA: `questions` SE ENSANCHA, 
 
 1. EL PRODUCTOR ENSANCHA EL MIEMBRO SEMÁNTICO, NO EL VOCABULARIO. `questions` pasa de "una entrada por
    cada HIGH" a "una entrada por cada hallazgo semántico adjudicable, en cualquier tier". La unión
-   `Threat` NO se abre: sigue siendo `HIGH | MEDIUM | LOW`, cerrada (`web/src/lib/ingest.ts:337`). Lo
+   `Threat` NO se abre: sigue siendo `HIGH | MEDIUM | LOW`, cerrada (`web/src/lib/ingest.ts:355`). Lo
    que se ensancha es QUÉ HALLAGOS ENTRAN en `questions`, no qué tokens existen.
 2. VERIFICADO DE ESTE LADO POR SONDA DE COMPORTAMIENTO, NO POR LECTURA: NO existe ninguna compuerta
    `threat === "HIGH"` en el camino de `questions`. El lector valida `threat` contra `THREAT_ORDER` sin
-   estrechar (`ingest.ts:350`, `:1300`, `:1302`), y la vista dibuja `questions` con
+   estrechar (`ingest.ts:368`, `:1300`, `:1302`), y la vista dibuja `questions` con
    `questions.length > 0` y `.map`, sin condición de `threat` y sin filtro
    (`IngestJobView.tsx:2186-2224`). Una entrada `MEDIUM` se renderiza igual que una `HIGH`, con el
    mismo `data-testid`. El cambio es, entonces, COMPATIBLE EN PANTALLA: el mismo componente, más

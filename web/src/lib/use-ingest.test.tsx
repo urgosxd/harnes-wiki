@@ -1546,3 +1546,102 @@ describe("useIngest: a retraction and a file deletion are two outcomes, never on
     expect(deleted).not.toMatch(/Volver a ingerir el mismo archivo la deshace/);
   });
 });
+
+describe("useIngest: the ontology contract travels in the write body (S7)", () => {
+  it("sends ontologyContract: strict when start is given it", async () => {
+    const { posts, view } = await renderIngest("A");
+
+    await act(async () => {
+      await view.result.current.start("https://example.com/a", { ontologyContract: "strict" });
+    });
+
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]!.body).toEqual({
+      source: "https://example.com/a",
+      compile: true,
+      stackId: "A",
+      ontologyContract: "strict",
+    });
+    await waitFor(() => expect(view.result.current.following).toBe(false));
+  });
+
+  it("sends no ontologyContract key at all when start is given none", async () => {
+    const { posts, view } = await renderIngest("A");
+
+    await act(async () => {
+      await view.result.current.start("https://example.com/a");
+    });
+
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]!.body).not.toHaveProperty("ontologyContract");
+    await waitFor(() => expect(view.result.current.following).toBe(false));
+  });
+
+  it("sends ontologyContract: strict from recompileDocument (Recompilar)", async () => {
+    const { posts, view } = await renderIngest("A");
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1", { ontologyContract: "strict" });
+    });
+
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]!.body).toEqual({
+      documentId: "d1",
+      compile: true,
+      stackId: "A",
+      ontologyContract: "strict",
+    });
+    await waitFor(() => expect(view.result.current.following).toBe(false));
+  });
+
+  it("copies the effective contract from the 202 into the synthesised activeJob", async () => {
+    const seen: Recorded[] = [];
+    let releasePoll: (response: Response) => void = () => {};
+    const pendingPoll = new Promise<Response>((resolve) => {
+      releasePoll = resolve;
+    });
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const href = String(url);
+      const method = init?.method ?? "GET";
+      seen.push({
+        method,
+        url: href,
+        body:
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined,
+      });
+      if (method === "POST" && href.endsWith("/ingest/jobs")) {
+        return json(
+          {
+            jobId: "job_202_contract",
+            status: "queued",
+            stage: "queued",
+            ingest: { status: "queued", attempts: [] },
+            compile: { status: "queued", progress: null },
+            ontologyContract: "strict",
+          },
+          202,
+        );
+      }
+      if (href.includes("/ingest/jobs/")) return pendingPoll;
+      if (href.endsWith("/documents")) return json({ documents: [] });
+      return json({ jobs: [] });
+    }) as unknown as typeof fetch;
+    const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
+    const view = renderHook(() => useIngest({ client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    await act(async () => {
+      await view.result.current.start("https://example.com/a", { ontologyContract: "strict" });
+    });
+
+    // Before the first poll answers, the effective value from the 202 is on screen.
+    expect(view.result.current.activeJob?.ontologyContract).toBe("strict");
+
+    await act(async () => {
+      releasePoll(json({ ...SETTLED_JOB, id: "job_202_contract", ontologyContract: "open" }));
+    });
+    await waitFor(() => expect(view.result.current.activeJob?.ontologyContract).toBe("open"));
+  });
+});

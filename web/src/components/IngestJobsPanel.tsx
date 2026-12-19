@@ -1,8 +1,13 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import type { ListedDocument } from "../lib/api.ts";
-import { describeJob, isJobSettled } from "../lib/ingest.ts";
+import { describeJob, isJobSettled, type OntologyContract } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
-import { mostRecentlyUpdatedRunning, documentOutcomeText, type UseIngestResult } from "../lib/use-ingest.ts";
+import {
+  mostRecentlyUpdatedRunning,
+  documentOutcomeText,
+  documentRecompileText,
+  type UseIngestResult,
+} from "../lib/use-ingest.ts";
 import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 
@@ -83,6 +88,12 @@ export interface IngestJobsPanelProps {
 export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   const [source, setSource] = useState("");
   const [compile, setCompile] = useState(true);
+  // ONE panel-level ontology-contract choice, shared by the ingest form, the document
+  // ingest action and Recompilar. "" is the ABSENT option: it sends no body key at all.
+  const [ontologyContract, setOntologyContract] = useState<"" | OntologyContract>("");
+  // Included in a write's options only when a contract was chosen, so the default adds
+  // no key anywhere (never null, never "persist").
+  const contractChoice = ontologyContract ? { ontologyContract } : {};
 
   // The Stack every write from this panel belongs to. Never derived here: the hook owns
   // the order (choice first, link as fallback) so there is exactly one precedence rule.
@@ -119,7 +130,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
     if (!trimmed) return;
     // The chosen Stack travels with the write; `undefined` only when nothing resolved,
     // and then the panel is not offering this form at all.
-    void ingest.start(trimmed, { compile, stackId: stackId ?? undefined });
+    void ingest.start(trimmed, { compile, stackId: stackId ?? undefined, ...contractChoice });
     setSource("");
   };
 
@@ -149,6 +160,29 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
     </label>
   );
 
+  /*
+    The ontology-contract control. ONE control on the panel, not one per row: the chosen
+    contract applies to every write on this surface (the ingest form, the document ingest
+    action and Recompilar). The absent option is the default and sends nothing.
+  */
+  const ontologyContractField = (
+    <label className="jobs-panel__field">
+      <span className="jobs-panel__label">{ingestText("ontologyContractControl")}</span>
+      <select
+        className="jobs-panel__input"
+        value={ontologyContract}
+        onChange={(event) =>
+          setOntologyContract(event.target.value as "" | OntologyContract)
+        }
+        aria-label={ingestText("ontologyContractControl")}
+      >
+        <option value="">{ingestText("ontologyContractAbsent")}</option>
+        <option value="strict">{ingestText("ontologyContractOptionStrict")}</option>
+        <option value="open">{ingestText("ontologyContractOptionOpen")}</option>
+      </select>
+    </label>
+  );
+
   const form = (
     <form className="jobs-panel__form" onSubmit={submit}>
       <label className="jobs-panel__field">
@@ -162,6 +196,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         />
       </label>
       {stackField}
+      {ontologyContractField}
       <label className="jobs-panel__checkbox">
         <input
           type="checkbox"
@@ -288,6 +323,18 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
               // One decision per row, read once: the mark, the hint and the refusal copy
               // all describe the same three-state answer.
               const mark = documentMark(document);
+              /**
+               * THIS row's re-compile, in the four states the assignment names.
+               *
+               * Read from the hook and never decided here: a run in flight (`recompilingIds`)
+               * wins, because the row is waiting on a job that has not settled yet; otherwise
+               * the settled outcome speaks for itself through `documentRecompileText`, whose
+               * kind selects the sentence. A failure is an ALERT; a run in progress and a
+               * finished one are status, because neither interrupts the reader.
+               */
+              const recompiling = ingest.recompilingIds.has(document.id);
+              const recompileJobId = ingest.recompileJobIds[document.id];
+              const recompileOutcome = ingest.recompileOutcomes[document.id];
               return (
                 <li key={document.id} className="document-list__row">
                   {mark && (
@@ -312,10 +359,37 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       void ingest.ingestDocument(document.id, {
                         compile,
                         stackId: stackId ?? undefined,
+                        ...contractChoice,
                       })
                     }
                   >
                     {ingestText("ingestDocument")}
+                  </button>
+                  {/*
+                    RE-COMPILE THIS DOCUMENT. Its own verb, its own request and its own
+                    per-row marker: it asks the existing consumer route for a new job that
+                    re-ingests this document's source and compiles it, which is why the
+                    copy names a re-compile and never promises a compile-only run.
+
+                    Disabled per row while THAT document's run is in flight, the same rule
+                    the retraction and the job controls follow: one click is one request.
+                    The accessible name carries the file so two rows never share a name.
+                  */}
+                  <button
+                    type="button"
+                    className="button button--small"
+                    aria-label={ingestText("recompileDocumentLabel")(document.filename)}
+                    disabled={recompiling}
+                    onClick={() =>
+                      void ingest.recompileDocument(document.id, {
+                        stackId: stackId ?? undefined,
+                        ...contractChoice,
+                      })
+                    }
+                  >
+                    {recompiling
+                      ? ingestText("recompiling")
+                      : ingestText("recompileDocument")}
                   </button>
                   {/*
                     REMOVAL IS A RETRACTION, and the label says so: the file stays here
@@ -338,6 +412,34 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       ? ingestText("removing")
                       : ingestText("removeFromWiki")}
                   </button>
+                  {/*
+                    THE RESULT OF THAT RE-COMPILE, on the row it was asked from.
+
+                    The job id is shown as soon as the acceptance carries one (`recompileJobIds`),
+                    so a reader waiting on a running job knows WHICH job they are waiting for.
+                    Once it settles, the kind selects the sentence (`documentRecompileText`) and
+                    the element announces: `alert` for a failure, because that is the one the
+                    reader has to act on, and `status` for the rest.
+                  */}
+                  {recompiling ? (
+                    <span
+                      className="document-list__recompile"
+                      role="status"
+                      data-recompile-state="running"
+                    >
+                      {recompileJobId
+                        ? ingestText("documentRecompileRunning")(recompileJobId)
+                        : ingestText("documentRecompileStarted")}
+                    </span>
+                  ) : recompileOutcome ? (
+                    <span
+                      className={`document-list__recompile document-list__recompile--${recompileOutcome.kind}`}
+                      role={recompileOutcome.kind === "failed" ? "alert" : "status"}
+                      data-recompile-state={recompileOutcome.kind}
+                    >
+                      {documentRecompileText(recompileOutcome)}
+                    </span>
+                  ) : null}
                 </li>
               );
             })}
@@ -465,6 +567,16 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                   {ingestText("updatingAutomatically")}
                 </p>
               )}
+              {/*
+                THE EFFECTIVE ONTOLOGY CONTRACT, from the 202 for a freshly accepted job and
+                from the snapshot afterwards — never the value requested here. A legacy row
+                whose payload omits the key states the absence in words and invents nothing.
+              */}
+              <p className="jobs-panel__hint" data-testid="job-ontology-contract">
+                {active.ontologyContract
+                  ? ingestText("jobOntologyContract")(active.ontologyContract)
+                  : ingestText("jobOntologyContractAbsent")}
+              </p>
               {/*
                 The job that is working NOW, when it is not this one. Same rule the re-attach
                 uses (`mostRecentlyUpdatedRunning`), never a comparison of two clocks made here:

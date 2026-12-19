@@ -63,6 +63,13 @@ class FakeHost {
   /** The `stackId` the proxy actually sent on the last create, or null. */
   lastCreateQuery: string | null = null;
   /**
+   * The `ontology_contract` the proxy actually sent on the last create, or null.
+   *
+   * `null` is the fact an absent parameter is: the backend's effective persist is
+   * a DEFAULT, not a value the consumer may put on the wire unbidden.
+   */
+  lastCreateOntologyContract: string | null = null;
+  /**
    * Stacks `/stacks` reports. The service refuses a MALFORMED id itself but accepts
    * a well-formed unknown one with a 202 and writes nothing, so this listing is the
    * only way to refuse a nonexistent Stack before a job id is minted.
@@ -139,6 +146,7 @@ class FakeHost {
         // upstream accepted the call. An assertion on the response alone cannot see
         // a dropped query parameter.
         this.lastCreateQuery = url.searchParams.get("stackId");
+        this.lastCreateOntologyContract = url.searchParams.get("ontology_contract");
         const body = text ? JSON.parse(text) : {};
         if (body.async !== true) {
           // The synchronous path blocks for minutes in reality; a test must never
@@ -154,6 +162,8 @@ class FakeHost {
           updatedAt: "2026-01-01T00:00:00.000Z",
           ingest: { status: "queued", attempts: [] },
           compile: { status: "queued", progress: null },
+          // The contract the row is STORED with, which is what a retry re-runs.
+          ontologyContract: this.lastCreateOntologyContract ?? "persist",
         };
         this.jobs.set(id, job);
         send(202, {
@@ -162,6 +172,46 @@ class FakeHost {
           stage: "queued",
           ingest: job.ingest,
           compile: job.compile,
+          // The service reports the contract it will RUN with, which is its
+          // effective default (`persist`) when the parameter was not sent.
+          ontologyContract: this.lastCreateOntologyContract ?? "persist",
+        });
+        return;
+      }
+      if (
+        req.method === "POST" &&
+        path.startsWith("/api/ingest/jobs/") &&
+        path.endsWith("/retry")
+      ) {
+        // The retry route mints a NEW job from a stored row. The request itself is
+        // already in `seen`, which is what lets a test assert what the adapter did
+        // or did not put on the wire.
+        const id = decodeURIComponent(
+          path.slice("/api/ingest/jobs/".length, path.length - "/retry".length),
+        );
+        const job = this.jobs.get(id) as { source?: unknown; ontologyContract?: string } | undefined;
+        if (!job) {
+          send(404, { error: { code: "job_not_found", message: `no ingest job '${id}'` } });
+          return;
+        }
+        const mintedId = `ing_retry_${this.jobs.size}`;
+        const minted = {
+          id: mintedId,
+          source: job.source,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          ingest: { status: "queued", attempts: [] },
+          compile: { status: "queued", progress: null },
+          ontologyContract: job.ontologyContract ?? "persist",
+        };
+        this.jobs.set(mintedId, minted);
+        send(202, {
+          jobId: mintedId,
+          status: "queued",
+          stage: "queued",
+          ingest: minted.ingest,
+          compile: minted.compile,
+          ontologyContract: minted.ontologyContract,
         });
         return;
       }
@@ -728,5 +778,239 @@ describe("the server proxy preserves what the codes mean", () => {
     });
     assert.equal(res.status, 202);
     assert.equal(host.lastCreateQuery, null);
+  });
+
+  // -------------------------------------------------------------------------
+  // The ontology contract: a QUERY parameter on the create, never a body field
+  // -------------------------------------------------------------------------
+
+  test("an explicit strict travels as the exact query parameter ontology_contract=strict", async () => {
+    const seenBefore = host.seen.length;
+    host.lastCreateOntologyContract = null;
+    const res = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ source: "https://example.com/s", ontologyContract: "strict" }),
+    });
+    assert.equal(res.status, 202);
+    // The recorded parameter value, not merely "some query string was sent".
+    assert.equal(host.lastCreateOntologyContract, "strict");
+    const upstream = host.seen.at(seenBefore);
+    const url = new URL(upstream?.url ?? "/", "http://placeholder");
+    assert.deepEqual(url.searchParams.getAll("ontology_contract"), ["strict"]);
+    assert.match(upstream?.url ?? "", /[?&]ontology_contract=strict(&|$)/);
+  });
+
+  test("an absent ontologyContract sends NO ontology_contract parameter at all", async () => {
+    // Absence is the caller's statement: the backend's effective persist is the
+    // default, and putting it on the wire would be this proxy inventing the value.
+    const seenBefore = host.seen.length;
+    host.lastCreateOntologyContract = "sentinel";
+    const res = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ source: "https://example.com/abs" }),
+    });
+    assert.equal(res.status, 202);
+    assert.equal(host.lastCreateOntologyContract, null);
+    assert.doesNotMatch(host.seen.at(seenBefore)?.url ?? "", /ontology_contract/);
+  });
+
+  test("a null ontologyContract is treated as absent, not as a value to forward", async () => {
+    const seenBefore = host.seen.length;
+    host.lastCreateOntologyContract = "sentinel";
+    const res = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ source: "https://example.com/null", ontologyContract: null }),
+    });
+    assert.equal(res.status, 202);
+    assert.equal(host.lastCreateOntologyContract, null);
+    assert.doesNotMatch(host.seen.at(seenBefore)?.url ?? "", /ontology_contract/);
+  });
+
+  test("an explicit persist is forwarded, so the caller's statement stays observable", async () => {
+    const seenBefore = host.seen.length;
+    host.lastCreateOntologyContract = null;
+    const res = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ source: "https://example.com/p", ontologyContract: "persist" }),
+    });
+    assert.equal(res.status, 202);
+    assert.equal(host.lastCreateOntologyContract, "persist");
+    assert.deepEqual(
+      new URL(host.seen.at(seenBefore)?.url ?? "/", "http://placeholder").searchParams.getAll(
+        "ontology_contract",
+      ),
+      ["persist"],
+    );
+  });
+
+  test("an explicit open is forwarded too", async () => {
+    host.lastCreateOntologyContract = null;
+    const res = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ source: "https://example.com/o", ontologyContract: "open" }),
+    });
+    assert.equal(res.status, 202);
+    assert.equal(host.lastCreateOntologyContract, "open");
+  });
+
+  test("the contract is never sent in the create BODY", async () => {
+    // A body field would be IGNORED by the upstream: only the query counts, so a
+    // consumer that puts it in the body believes it asked for something it did not.
+    const seenBefore = host.seen.length;
+    const res = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ source: "https://example.com/nb", ontologyContract: "strict" }),
+    });
+    assert.equal(res.status, 202);
+    const body = host.seen.at(seenBefore)?.body as Record<string, unknown>;
+    assert.equal(Object.hasOwn(body, "ontologyContract"), false);
+    assert.equal(Object.hasOwn(body, "ontology_contract"), false);
+  });
+
+  test("an invalid ontologyContract is refused with 400 and never reaches the upstream", async () => {
+    // Case-sensitive, no trimming: every one of these is a caller bug, and the
+    // upstream's 422 would arrive without this proxy's envelope. Refusing here keeps
+    // one named refusal and guarantees no job is created.
+    for (const bad of ["OPEN", "", " ", "strict ", "loose", 1, true, ["strict"]] as unknown[]) {
+      const seenBefore = host.seen.length;
+      const jobsBefore = host.jobs.size;
+      const res = await fetch(`${baseUrl}/ingest/jobs`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ source: "https://example.com/bad", ontologyContract: bad }),
+      });
+      assert.equal(res.status, 400, `ontologyContract=${JSON.stringify(bad)} must be refused`);
+      const body = (await res.json()) as { error?: string; message?: string };
+      assert.equal(body.error, "invalid_ontology_contract");
+      assert.ok((body.message ?? "").length > 0, "a refusal names the accepted values");
+      assert.equal(host.seen.length, seenBefore, "no upstream request may be made for a bad value");
+      assert.equal(host.jobs.size, jobsBefore, "a refused create must not mint a upstream job");
+    }
+  });
+
+  test("an invalid ontologyContract is refused even when a Stack id is present", async () => {
+    // The validation runs BEFORE the Stack listing, which is itself an upstream
+    // call: a refusal that needed a side-channel read would already have reached the
+    // upstream for a body it should never have sent.
+    const seenBefore = host.seen.length;
+    const res = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "https://example.com/bad-stack",
+        stackId: "11111111-1111-1111-1111-111111111111",
+        ontologyContract: "OPEN",
+      }),
+    });
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as { error?: string };
+    assert.equal(body.error, "invalid_ontology_contract");
+    assert.equal(host.seen.length, seenBefore, "even the Stack listing must not be called");
+  });
+
+  test("stackId and ontologyContract travel together in the create query", async () => {
+    const stackId = "33333333-3333-3333-3333-333333333333";
+    host.knownStacks = [...host.knownStacks, stackId];
+    host.lastCreateQuery = null;
+    host.lastCreateOntologyContract = null;
+    const res = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        source: "https://example.com/both",
+        stackId,
+        ontologyContract: "strict",
+      }),
+    });
+    assert.equal(res.status, 202);
+    assert.equal(host.lastCreateQuery, stackId);
+    assert.equal(host.lastCreateOntologyContract, "strict");
+  });
+
+  test("an invalid ontologyContract does not resolve a document either", async () => {
+    // The document path reaches a resolver BEFORE the upstream call, so a refusal inside
+    // `requireTarget` is what keeps both the resolver and the wire untouched: a validation
+    // placed after resolution would have turned an uploaded document into a public URL for
+    // a body it was already refusing.
+    const resolved: string[] = [];
+    const local = createRouter({
+      authenticate: createAuthenticator({ users: `${USER}:${TOKEN}` }),
+    });
+    registerIngestRoutes(local, {
+      ingest: new IngestClient({ baseUrl: host.baseUrl, timeoutMs: 2000 }),
+      documents: {
+        urlFor: async (id) => {
+          resolved.push(id);
+          return `https://example.com/${id}`;
+        },
+      },
+    });
+    const started = await local.listen(0, "127.0.0.1");
+    const port = (started.address() as AddressInfo).port;
+    const seenBefore = host.seen.length;
+    const res = await fetch(`http://127.0.0.1:${port}/ingest/jobs`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ documentId: "doc-1", ontologyContract: "OPEN" }),
+    });
+    started.close();
+    assert.equal(res.status, 400);
+    assert.equal(((await res.json()) as { error?: string }).error, "invalid_ontology_contract");
+    // The capability URL was never minted and no upstream request was made.
+    assert.deepEqual(resolved, []);
+    assert.equal(host.seen.length, seenBefore);
+  });
+
+  test("a retry carries NO ontology_contract, while the create it re-runs did", async () => {
+    // S5: a retry re-runs the contract STORED in the row. Sending one on the wire
+    // would be this adapter inventing a value, and the body key is ignored by the
+    // upstream, so the query absence and the body absence are two separate facts.
+    const seenBefore = host.seen.length;
+    host.lastCreateOntologyContract = null;
+    const created = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ source: "https://example.com/retry", ontologyContract: "strict" }),
+    });
+    assert.equal(created.status, 202);
+    const accepted = (await created.json()) as { jobId: string; ontologyContract?: string };
+    assert.equal(accepted.ontologyContract, "strict");
+
+    // CONTRAST: the create did carry the parameter in its query.
+    const createSeen = host.seen.at(seenBefore);
+    assert.equal(host.lastCreateOntologyContract, "strict");
+    const createUrl = new URL(createSeen?.url ?? "/", "http://placeholder");
+    assert.deepEqual(createUrl.searchParams.getAll("ontology_contract"), ["strict"]);
+
+    // RETRY: the recorded upstream request must exist, or absence proves nothing.
+    const retryBefore = host.seen.length;
+    const retried = await fetch(`${baseUrl}/ingest/jobs/${accepted.jobId}/retry`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(
+      retried.status,
+      202,
+      "the retry must succeed, or the recording is not evidence",
+    );
+    const retrySeen = host.seen.at(retryBefore);
+    assert.ok(retrySeen, "the retry must reach the upstream at all");
+    assert.equal(retrySeen.method, "POST");
+    const retryUrl = new URL(retrySeen.url, "http://placeholder");
+    assert.equal(retryUrl.pathname, `/api/ingest/jobs/${accepted.jobId}/retry`);
+    // Neither the query ...
+    assert.equal(retryUrl.searchParams.has("ontology_contract"), false);
+    assert.deepEqual(retryUrl.searchParams.getAll("ontology_contract"), []);
+    assert.doesNotMatch(retrySeen.url, /ontology_contract/);
+    // ... nor the body may name the contract.
+    const body = (retrySeen.body ?? {}) as Record<string, unknown>;
+    assert.equal(Object.hasOwn(body, "ontologyContract"), false);
+    assert.equal(Object.hasOwn(body, "ontology_contract"), false);
   });
 });

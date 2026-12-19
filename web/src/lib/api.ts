@@ -3,6 +3,7 @@ import {
   pollJob,
   type IngestJob,
   type IngestJobAccepted,
+  type OntologyContract,
   type PollOutcome,
   type PollTransientFailure,
 } from "./ingest.ts";
@@ -286,7 +287,11 @@ export class ApiClient {
    */
   async startIngest(
     source: string,
-    options: { compile?: boolean; stackId?: string | undefined } = {},
+    options: {
+      compile?: boolean;
+      stackId?: string | undefined;
+      ontologyContract?: OntologyContract | undefined;
+    } = {},
   ): Promise<IngestJobAccepted> {
     return this.json<IngestJobAccepted>(
       "POST",
@@ -297,6 +302,9 @@ export class ApiClient {
         // The Stack the job belongs to, always the one the link named. Omitted only
         // when a caller has none, which the routes still tolerate for other clients.
         ...(options.stackId ? { stackId: options.stackId } : {}),
+        // The contract the caller CHOSE. Absent means absent: the service's own default
+        // applies, so no key is sent at all (never null, never "persist").
+        ...(options.ontologyContract ? { ontologyContract: options.ontologyContract } : {}),
       },
       undefined,
       (response) => this.ingestErrorFrom(response),
@@ -402,7 +410,11 @@ export class ApiClient {
   /** Start an ingest for an uploaded document, by reference rather than by path. */
   async startIngestForDocument(
     documentId: string,
-    options: { compile?: boolean; stackId?: string | undefined } = {},
+    options: {
+      compile?: boolean;
+      stackId?: string | undefined;
+      ontologyContract?: OntologyContract | undefined;
+    } = {},
   ): Promise<IngestJobAccepted> {
     return this.json<IngestJobAccepted>(
       "POST",
@@ -411,6 +423,8 @@ export class ApiClient {
         documentId,
         compile: options.compile !== false,
         ...(options.stackId ? { stackId: options.stackId } : {}),
+        // Same rule as `startIngest`: only a chosen contract becomes a body key.
+        ...(options.ontologyContract ? { ontologyContract: options.ontologyContract } : {}),
       },
       undefined,
       (response) => this.ingestErrorFrom(response),
