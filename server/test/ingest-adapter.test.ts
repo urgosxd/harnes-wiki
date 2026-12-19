@@ -162,6 +162,8 @@ class FakeHost {
           updatedAt: "2026-01-01T00:00:00.000Z",
           ingest: { status: "queued", attempts: [] },
           compile: { status: "queued", progress: null },
+          // The contract the row is STORED with, which is what a retry re-runs.
+          ontologyContract: this.lastCreateOntologyContract ?? "persist",
         };
         this.jobs.set(id, job);
         send(202, {
@@ -173,6 +175,43 @@ class FakeHost {
           // The service reports the contract it will RUN with, which is its
           // effective default (`persist`) when the parameter was not sent.
           ontologyContract: this.lastCreateOntologyContract ?? "persist",
+        });
+        return;
+      }
+      if (
+        req.method === "POST" &&
+        path.startsWith("/api/ingest/jobs/") &&
+        path.endsWith("/retry")
+      ) {
+        // The retry route mints a NEW job from a stored row. The request itself is
+        // already in `seen`, which is what lets a test assert what the adapter did
+        // or did not put on the wire.
+        const id = decodeURIComponent(
+          path.slice("/api/ingest/jobs/".length, path.length - "/retry".length),
+        );
+        const job = this.jobs.get(id) as { source?: unknown; ontologyContract?: string } | undefined;
+        if (!job) {
+          send(404, { error: { code: "job_not_found", message: `no ingest job '${id}'` } });
+          return;
+        }
+        const mintedId = `ing_retry_${this.jobs.size}`;
+        const minted = {
+          id: mintedId,
+          source: job.source,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          ingest: { status: "queued", attempts: [] },
+          compile: { status: "queued", progress: null },
+          ontologyContract: job.ontologyContract ?? "persist",
+        };
+        this.jobs.set(mintedId, minted);
+        send(202, {
+          jobId: mintedId,
+          status: "queued",
+          stage: "queued",
+          ingest: minted.ingest,
+          compile: minted.compile,
+          ontologyContract: minted.ontologyContract,
         });
         return;
       }
@@ -926,5 +965,52 @@ describe("the server proxy preserves what the codes mean", () => {
     // The capability URL was never minted and no upstream request was made.
     assert.deepEqual(resolved, []);
     assert.equal(host.seen.length, seenBefore);
+  });
+
+  test("a retry carries NO ontology_contract, while the create it re-runs did", async () => {
+    // S5: a retry re-runs the contract STORED in the row. Sending one on the wire
+    // would be this adapter inventing a value, and the body key is ignored by the
+    // upstream, so the query absence and the body absence are two separate facts.
+    const seenBefore = host.seen.length;
+    host.lastCreateOntologyContract = null;
+    const created = await fetch(`${baseUrl}/ingest/jobs`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ source: "https://example.com/retry", ontologyContract: "strict" }),
+    });
+    assert.equal(created.status, 202);
+    const accepted = (await created.json()) as { jobId: string; ontologyContract?: string };
+    assert.equal(accepted.ontologyContract, "strict");
+
+    // CONTRAST: the create did carry the parameter in its query.
+    const createSeen = host.seen.at(seenBefore);
+    assert.equal(host.lastCreateOntologyContract, "strict");
+    const createUrl = new URL(createSeen?.url ?? "/", "http://placeholder");
+    assert.deepEqual(createUrl.searchParams.getAll("ontology_contract"), ["strict"]);
+
+    // RETRY: the recorded upstream request must exist, or absence proves nothing.
+    const retryBefore = host.seen.length;
+    const retried = await fetch(`${baseUrl}/ingest/jobs/${accepted.jobId}/retry`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(
+      retried.status,
+      202,
+      "the retry must succeed, or the recording is not evidence",
+    );
+    const retrySeen = host.seen.at(retryBefore);
+    assert.ok(retrySeen, "the retry must reach the upstream at all");
+    assert.equal(retrySeen.method, "POST");
+    const retryUrl = new URL(retrySeen.url, "http://placeholder");
+    assert.equal(retryUrl.pathname, `/api/ingest/jobs/${accepted.jobId}/retry`);
+    // Neither the query ...
+    assert.equal(retryUrl.searchParams.has("ontology_contract"), false);
+    assert.deepEqual(retryUrl.searchParams.getAll("ontology_contract"), []);
+    assert.doesNotMatch(retrySeen.url, /ontology_contract/);
+    // ... nor the body may name the contract.
+    const body = (retrySeen.body ?? {}) as Record<string, unknown>;
+    assert.equal(Object.hasOwn(body, "ontologyContract"), false);
+    assert.equal(Object.hasOwn(body, "ontology_contract"), false);
   });
 });
