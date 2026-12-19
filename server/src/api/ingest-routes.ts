@@ -110,6 +110,41 @@ interface CreateJobBody {
   compile?: unknown;
   /** Which Stack the job belongs to, when it is not the endpoint's own. */
   stackId?: unknown;
+  /**
+   * The ontology contract the job should run under, when the caller states one.
+   *
+   * Absent (or `null`) stays absent: the service's effective default is `persist`,
+   * and sending it on the caller's behalf would invent a statement nobody made.
+   */
+  ontologyContract?: unknown;
+}
+
+/** The ontology contract values the service accepts, exactly and case-sensitively. */
+const ONTOLOGY_CONTRACTS = ["open", "strict", "persist"] as const;
+
+/**
+ * Read the caller's ontology contract, or refuse it here, before any upstream call.
+ *
+ * Exact match, case-sensitive, no trimming: the service's own values are these three
+ * literals, and a proxy that folded `OPEN` or `strict ` into one of them would accept a
+ * caller mistake the service refuses - and, worse, a caller who typed it would believe
+ * the value was honoured. Refusing here keeps one named refusal in this product's own
+ * envelope instead of the service's 422 arriving in a shape no client of ours reads.
+ *
+ * Anything other than a string is refused as well, and `undefined`/`null` means the
+ * caller stated nothing: the parameter is then not sent at all.
+ */
+function parseOntologyContract(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "string" && (ONTOLOGY_CONTRACTS as readonly string[]).includes(raw)) {
+    return raw;
+  }
+  throw new HttpError(
+    400,
+    "invalid_ontology_contract",
+    `ontologyContract must be exactly "open", "strict" or "persist" (case-sensitive, untrimmed), got ` +
+      `${JSON.stringify(raw)}`,
+  );
 }
 
 /**
@@ -124,8 +159,12 @@ function requireTarget(
 ): (
   | { kind: "source"; source: string; compile: boolean }
   | { kind: "document"; documentId: string; compile: boolean }
-) & { stackId?: string | undefined } {
+) & { stackId?: string | undefined; ontologyContract?: string | undefined } {
   const parsed = (body ?? {}) as CreateJobBody;
+  // Validated FIRST, inside this body-validating function: the create route calls
+  // `listStackIds()` when a Stack is named, and that is itself an upstream call, so a
+  // refusal raised any later would have reached the upstream with a bad contract.
+  const ontologyContract = parseOntologyContract(parsed.ontologyContract);
   // Anything other than an explicit `false` compiles, matching the upstream
   // default: omitting the field must not silently skip the compile.
   const compile = parsed.compile !== false;
@@ -149,7 +188,13 @@ function requireTarget(
     );
   }
   if (hasDocument) {
-    return { kind: "document", documentId: (parsed.documentId as string).trim(), compile, stackId };
+    return {
+      kind: "document",
+      documentId: (parsed.documentId as string).trim(),
+      compile,
+      stackId,
+      ontologyContract,
+    };
   }
   if (!hasSource) {
     throw new HttpError(
@@ -162,7 +207,7 @@ function requireTarget(
   if (source.length > 4096) {
     throw new HttpError(400, "invalid_source", "source is too long");
   }
-  return { kind: "source", source, compile, stackId };
+  return { kind: "source", source, compile, stackId, ontologyContract };
 }
 
 export function registerIngestRoutes(router: Router, deps: IngestRouteDeps): void {
@@ -307,7 +352,12 @@ export function registerIngestRoutes(router: Router, deps: IngestRouteDeps): voi
     // A document reference has to become a URL before the service can read it, and
     // the resolver is the only part that knows storage. Refusing here keeps the
     // failure honest: without a public address there is no URL to hand over.
-    let input: { source: string; compile: boolean; stackId?: string | undefined };
+    let input: {
+      source: string;
+      compile: boolean;
+      stackId?: string | undefined;
+      ontologyContract?: string | undefined;
+    };
     if (target.kind === "document") {
       const resolver = deps.documents;
       if (!resolver) {
@@ -319,9 +369,19 @@ export function registerIngestRoutes(router: Router, deps: IngestRouteDeps): voi
       }
       const url = await resolver.urlFor(target.documentId, ctx.userId);
       if (!url) throw new HttpError(404, "not_found", "no such document");
-      input = { source: url, compile: target.compile, stackId: target.stackId };
+      input = {
+        source: url,
+        compile: target.compile,
+        stackId: target.stackId,
+        ontologyContract: target.ontologyContract,
+      };
     } else {
-      input = { source: target.source, compile: target.compile, stackId: target.stackId };
+      input = {
+        source: target.source,
+        compile: target.compile,
+        stackId: target.stackId,
+        ontologyContract: target.ontologyContract,
+      };
     }
 
     let upstream: { status: number; body: unknown };

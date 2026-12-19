@@ -270,6 +270,14 @@ export interface IngestJob {
   readonly ingest: IngestDimensionState;
   readonly compile: CompileDimensionState;
   /**
+   * The ontology contract the service reports this job RUNS under.
+   *
+   * Absent on a legacy row written before the field existed: such a row runs and retries
+   * as `persist`, and this module does not invent the value the snapshot did not send.
+   * The service's answer, never the caller's request.
+   */
+  readonly ontologyContract?: OntologyContract;
+  /**
    * The lint half, when the run was linted at all.
    *
    * Optional, and absent is NOT clean: read it through `jobLintPresence`, which is the one place
@@ -311,6 +319,14 @@ export interface IngestJob {
   readonly abandonedAt?: string;
 }
 
+/**
+ * The ontology contract a job runs under, as the service names it.
+ *
+ * Three literals only: `open`, `strict` and `persist`. Absent on the request is the
+ * caller stating nothing, which the service's effective default settles as `persist`.
+ */
+export type OntologyContract = "open" | "strict" | "persist";
+
 /** The `202` answer: the job identity plus both dimensions as they started. */
 export interface IngestJobAccepted {
   jobId: string;
@@ -318,6 +334,8 @@ export interface IngestJobAccepted {
   stage: IngestStage | "queued";
   ingest: IngestDimensionState;
   compile: CompileDimensionState;
+  /** The EFFECTIVE contract the service accepted this job under, always reported. */
+  ontologyContract: OntologyContract;
 }
 
 // ---------------------------------------------------------------------------

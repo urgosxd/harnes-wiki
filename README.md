@@ -58,7 +58,7 @@ deployment that deliberately has no accounts. The web client does not support th
 | `GET` | `/documents/:id/:secret/:filename` | The bytes. No identity: the URL authorises itself |
 | `DELETE` | `/documents/:id` | Remove an upload. `409 document_ingested` while the wiki still compiles it |
 | `POST` | `/documents/:id/retract` | Ask the ingest service to delete a compiled source and recompile. `202 {jobId}`; `503 source_retraction_unavailable` unless `SOURCE_RETRACTION_ENABLED` is on |
-| `POST` | `/ingest/jobs` | Start an async ingest job; `202` with a job id |
+| `POST` | `/ingest/jobs` | Start an async ingest job; `202` with a job id. Optional `ontologyContract` in the body, forwarded upstream as the QUERY parameter `ontology_contract`; anything outside `open`, `strict`, `persist` is `400 invalid_ontology_contract` |
 | `GET` | `/ingest/jobs` | Retained jobs, newest first |
 | `GET` | `/ingest/jobs/:id` | One job snapshot; the poller's only read |
 | `GET` | `/stacks` | The Stack ids the service lists, so a client can offer a choice. Read-only |
@@ -823,6 +823,25 @@ There is no cancel, and none is invented here: the service has no such operation
 **delete does not interrupt a running job** — it refuses with `409 job_still_working`
 and the job keeps working. Delete and retry share that one guard, so a row can be
 re-executed exactly when it can be cleaned up.
+
+### The ontology contract: a query parameter, never a body field
+
+`POST /ingest/jobs` accepts an optional `ontologyContract` beside `source` /
+`documentId`, `compile` and `stackId`. The three accepted values are the service's own
+literals, matched **exactly**: `open`, `strict`, `persist`. No trimming and no case
+folding — `"OPEN"`, `"strict "`, `""` and any non-string are refused with
+`400 invalid_ontology_contract` **before any upstream call** (the Stack listing
+included), so a bad value never reaches the service and no job is minted.
+
+| Request | What this server sends upstream |
+|---|---|
+| `ontologyContract` absent or `null` | No `ontology_contract` parameter at all — the service's effective default is `persist`, and sending it would state something the caller did not |
+| `ontologyContract: "strict"` (or `"open"` / `"persist"`) | `?ontology_contract=strict` on `POST /api/ingest` — the QUERY, never the BODY: the service ignores a body field, so a caller who put it there would believe it asked for something it did not |
+
+The `202` reports the **effective** contract in a required `ontologyContract` field; a
+job snapshot carries it optionally, and its absence on a legacy row means that row runs
+and retries as `persist`. `POST /ingest/jobs/:id/retry` forwards nothing: the service
+re-runs the job with the contract stored on its row and ignores any body field.
 
 ### Uploading: why it takes two endpoints
 
