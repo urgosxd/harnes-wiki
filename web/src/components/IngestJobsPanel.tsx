@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import type { ListedDocument } from "../lib/api.ts";
-import { describeJob, isJobSettled } from "../lib/ingest.ts";
+import { describeJob, isJobSettled, type OntologyContract } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import {
   mostRecentlyUpdatedRunning,
@@ -88,6 +88,12 @@ export interface IngestJobsPanelProps {
 export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   const [source, setSource] = useState("");
   const [compile, setCompile] = useState(true);
+  // ONE panel-level ontology-contract choice, shared by the ingest form, the document
+  // ingest action and Recompilar. "" is the ABSENT option: it sends no body key at all.
+  const [ontologyContract, setOntologyContract] = useState<"" | OntologyContract>("");
+  // Included in a write's options only when a contract was chosen, so the default adds
+  // no key anywhere (never null, never "persist").
+  const contractChoice = ontologyContract ? { ontologyContract } : {};
 
   // The Stack every write from this panel belongs to. Never derived here: the hook owns
   // the order (choice first, link as fallback) so there is exactly one precedence rule.
@@ -124,7 +130,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
     if (!trimmed) return;
     // The chosen Stack travels with the write; `undefined` only when nothing resolved,
     // and then the panel is not offering this form at all.
-    void ingest.start(trimmed, { compile, stackId: stackId ?? undefined });
+    void ingest.start(trimmed, { compile, stackId: stackId ?? undefined, ...contractChoice });
     setSource("");
   };
 
@@ -154,6 +160,29 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
     </label>
   );
 
+  /*
+    The ontology-contract control. ONE control on the panel, not one per row: the chosen
+    contract applies to every write on this surface (the ingest form, the document ingest
+    action and Recompilar). The absent option is the default and sends nothing.
+  */
+  const ontologyContractField = (
+    <label className="jobs-panel__field">
+      <span className="jobs-panel__label">{ingestText("ontologyContractControl")}</span>
+      <select
+        className="jobs-panel__input"
+        value={ontologyContract}
+        onChange={(event) =>
+          setOntologyContract(event.target.value as "" | OntologyContract)
+        }
+        aria-label={ingestText("ontologyContractControl")}
+      >
+        <option value="">{ingestText("ontologyContractAbsent")}</option>
+        <option value="strict">{ingestText("ontologyContractOptionStrict")}</option>
+        <option value="open">{ingestText("ontologyContractOptionOpen")}</option>
+      </select>
+    </label>
+  );
+
   const form = (
     <form className="jobs-panel__form" onSubmit={submit}>
       <label className="jobs-panel__field">
@@ -167,6 +196,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         />
       </label>
       {stackField}
+      {ontologyContractField}
       <label className="jobs-panel__checkbox">
         <input
           type="checkbox"
@@ -329,6 +359,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       void ingest.ingestDocument(document.id, {
                         compile,
                         stackId: stackId ?? undefined,
+                        ...contractChoice,
                       })
                     }
                   >
@@ -352,6 +383,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                     onClick={() =>
                       void ingest.recompileDocument(document.id, {
                         stackId: stackId ?? undefined,
+                        ...contractChoice,
                       })
                     }
                   >
@@ -535,6 +567,16 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                   {ingestText("updatingAutomatically")}
                 </p>
               )}
+              {/*
+                THE EFFECTIVE ONTOLOGY CONTRACT, from the 202 for a freshly accepted job and
+                from the snapshot afterwards — never the value requested here. A legacy row
+                whose payload omits the key states the absence in words and invents nothing.
+              */}
+              <p className="jobs-panel__hint" data-testid="job-ontology-contract">
+                {active.ontologyContract
+                  ? ingestText("jobOntologyContract")(active.ontologyContract)
+                  : ingestText("jobOntologyContractAbsent")}
+              </p>
               {/*
                 The job that is working NOW, when it is not this one. Same rule the re-attach
                 uses (`mostRecentlyUpdatedRunning`), never a comparison of two clocks made here:

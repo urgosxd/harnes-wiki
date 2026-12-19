@@ -124,6 +124,31 @@ export const INGEST_TEXTS = {
     compileAfterIngesting: "Compilar después de la ingestión",
     startIngest: "Iniciar ingestión",
     starting: "Iniciando…",
+    /**
+     * THE ONTOLOGY CONTRACT CHOICE. One panel-level control decides the contract for the
+     * ingest form and for Recompilar. The default option states NOTHING (absent), which is
+     * how the service's effective default applies; it deliberately offers no explicit
+     * `persist` value, because absent already is it. The two explicit values are quoted as
+     * the wire spells them: vocabulary is never translated.
+     */
+    ontologyContractControl: "Contrato de ontología",
+    ontologyContractAbsent: "Sin indicar",
+    ontologyContractOptionStrict: "strict",
+    ontologyContractOptionOpen: "open",
+    /**
+     * THE EFFECTIVE CONTRACT THE PAYLOAD REPORTED, never the one requested. A legacy row
+     * whose payload omits the key states the absence in words and invents no value.
+     */
+    jobOntologyContract: (contract: string) => `Contrato de ontología: ${contract}`,
+    jobOntologyContractAbsent: "Contrato de ontología: el payload no informa este campo.",
+    /**
+     * The clause a re-compile result appends for the EFFECTIVE contract the followed
+     * snapshot reported, and the absence wording when the payload omitted the key.
+     */
+    ontologyContractClause: (contract: string | undefined) =>
+      contract === undefined
+        ? " El payload no informa el contrato de ontología."
+        : ` Contrato de ontología: ${contract}.`,
     uploadSectionLabel: "Subir un documento",
     chooseDocument: "Elegir un documento",
     uploading: "Subiendo…",
@@ -159,18 +184,23 @@ export const INGEST_TEXTS = {
       jobId: string,
       compileStatus: string,
       counts: { readonly chunks: number | undefined; readonly requests: number | undefined },
+      ontologyContract: string | undefined,
     ) => {
       const parts: string[] = [];
       if (counts.chunks !== undefined) parts.push(chunkCountWord(counts.chunks));
       if (counts.requests !== undefined) parts.push(requestCountWord(counts.requests));
       const tail = parts.length === 0 ? "" : `; ${parts.join(", ")}`;
-      return `Recompilación terminada: trabajo ${jobId}, compile ${compileStatus}${tail}.`;
+      return `Recompilación terminada: trabajo ${jobId}, compile ${compileStatus}${tail}.${ingestText("ontologyContractClause")(ontologyContract)}`;
     },
     /** A refusal or a failed compile, in the backend's own words — never paraphrased. */
-    documentRecompileFailed: (jobId: string | null, message: string) =>
+    documentRecompileFailed: (
+      jobId: string | null,
+      message: string,
+      ontologyContract: string | undefined,
+    ) =>
       jobId === null
-        ? `La recompilación falló: ${message}`
-        : `La recompilación falló (trabajo ${jobId}): ${message}`,
+        ? `La recompilación falló: ${message}${ingestText("ontologyContractClause")(ontologyContract)}`
+        : `La recompilación falló (trabajo ${jobId}): ${message}${ingestText("ontologyContractClause")(ontologyContract)}`,
     /**
      * The only sentence this surface writes about a compile that ended well-formed but did
      * not succeed and carried no message of its own: it states the two statuses it read.

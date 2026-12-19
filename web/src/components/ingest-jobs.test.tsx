@@ -2852,3 +2852,245 @@ describe("IngestJobsPanel: re-compile a document from its row", () => {
     ).toBe(false);
   });
 });
+
+/**
+ * THE ONTOLOGY CONTRACT CHOICE (S7).
+ *
+ * ONE panel-level control decides the contract for the ingest form and for Recompilar;
+ * the default (absent) sends NOTHING at all, and the screen shows the EFFECTIVE contract
+ * the payload reported, never the one requested.
+ */
+describe("IngestJobsPanel: the ontology contract option", () => {
+  const contractSelect = () =>
+    screen.getByLabelText(ingestText("ontologyContractControl")) as HTMLSelectElement;
+
+  const submitSource = (value: string) => {
+    fireEvent.change(screen.getByLabelText(ingestText("sourceLabel")), {
+      target: { value },
+    });
+    fireEvent.click(screen.getByText(ingestText("startIngest")));
+  };
+
+  const recompileButton = () =>
+    screen.findByRole("button", {
+      name: ingestText("recompileDocumentLabel")("contrato.pdf"),
+    });
+
+  const withDocument = () =>
+    stackingClient(({ method, url }) =>
+      method === "GET" && url.endsWith("/documents")
+        ? jsonResponse({ documents: [listedDocument()] })
+        : undefined,
+    );
+
+  it("offers absent (default), strict and open — no explicit persist", () => {
+    const { client } = stackingClient(() => undefined);
+    render(<StackPanel client={client} stackId="A" />);
+
+    const select = contractSelect();
+    expect(select.value).toBe("");
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      "",
+      "strict",
+      "open",
+    ]);
+  });
+
+  it("sends ontologyContract: strict in the ingest form body when strict is chosen", async () => {
+    const { client, posts } = stackingClient(() => undefined);
+    render(<StackPanel client={client} stackId="A" />);
+
+    fireEvent.change(contractSelect(), { target: { value: "strict" } });
+    submitSource("https://example.com/a");
+
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]!.body).toEqual({
+      source: "https://example.com/a",
+      compile: true,
+      stackId: "A",
+      ontologyContract: "strict",
+    });
+  });
+
+  it("sends ontologyContract: strict from the Recompilar request path", async () => {
+    const { client, posts } = withDocument();
+    render(<StackPanel client={client} stackId="A" />);
+
+    fireEvent.change(contractSelect(), { target: { value: "strict" } });
+    fireEvent.click(await recompileButton());
+
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]!.body).toEqual({
+      documentId: "d1",
+      compile: true,
+      stackId: "A",
+      ontologyContract: "strict",
+    });
+  });
+
+  it("with the default selection the form body carries no ontologyContract key at all", async () => {
+    const { client, posts } = stackingClient(() => undefined);
+    render(<StackPanel client={client} stackId="A" />);
+
+    submitSource("https://example.com/a");
+
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]!.body).not.toHaveProperty("ontologyContract");
+  });
+
+  it("with the default selection the Recompilar body carries no ontologyContract key at all", async () => {
+    const { client, posts } = withDocument();
+    render(<StackPanel client={client} stackId="A" />);
+
+    fireEvent.click(await recompileButton());
+
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]!.body).not.toHaveProperty("ontologyContract");
+  });
+
+  it("shows the EFFECTIVE contract the 202/snapshot reports, never the requested one", async () => {
+    const effectiveJob: IngestJob = { ...SETTLED_JOB, ontologyContract: "open" };
+    const { client, posts } = stackingClient(({ method, url }) => {
+      if (method === "POST" && url.endsWith("/ingest/jobs")) {
+        return jsonResponse(
+          {
+            jobId: SETTLED_JOB.id,
+            status: "queued",
+            stage: "queued",
+            ingest: { status: "queued", attempts: [] },
+            compile: { status: "queued", progress: null },
+            ontologyContract: "open",
+          },
+          202,
+        );
+      }
+      if (method === "GET" && url.includes("/ingest/jobs/")) return jsonResponse(effectiveJob);
+      return undefined;
+    });
+    render(<StackPanel client={client} stackId="A" />);
+
+    fireEvent.change(contractSelect(), { target: { value: "strict" } });
+    submitSource("https://example.com/a");
+
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    const shown = await screen.findByTestId("job-ontology-contract");
+    expect(shown.textContent).toBe(ingestText("jobOntologyContract")("open"));
+    expect(shown.textContent).not.toContain("strict");
+  });
+
+  function effectiveRecompileClient(snapshot: IngestJob) {
+    return stackingClient(({ method, url }) => {
+      if (method === "GET" && url.endsWith("/documents")) {
+        return jsonResponse({ documents: [listedDocument()] });
+      }
+      if (method === "POST" && url.endsWith("/ingest/jobs")) {
+        return jsonResponse(
+          {
+            jobId: snapshot.id,
+            status: "queued",
+            stage: "queued",
+            ingest: { status: "queued", attempts: [] },
+            compile: { status: "queued", progress: null },
+            ontologyContract: "open",
+          },
+          202,
+        );
+      }
+      if (method === "GET" && url.includes(`/ingest/jobs/${snapshot.id}`)) {
+        return jsonResponse(snapshot);
+      }
+      return undefined;
+    });
+  }
+
+  it("a Recompilar that settles done shows the EFFECTIVE contract from the followed snapshot", async () => {
+    const snapshot: IngestJob = {
+      ...SETTLED_JOB,
+      id: "job_recompile_effective",
+      ontologyContract: "open",
+    };
+    const { client } = effectiveRecompileClient(snapshot);
+    const { container } = render(<StackPanel client={client} stackId="A" />);
+
+    fireEvent.change(contractSelect(), { target: { value: "strict" } });
+    fireEvent.click(await recompileButton());
+
+    const done = await waitFor(() => {
+      const node = container.querySelector('[data-recompile-state="done"]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(done.textContent).toContain(ingestText("ontologyContractClause")("open").trim());
+    expect(done.textContent).not.toContain("strict");
+  });
+
+  it("a Recompilar that settles failed shows the EFFECTIVE contract from the followed snapshot", async () => {
+    const snapshot: IngestJob = {
+      ...SETTLED_JOB,
+      id: "job_recompile_failed_effective",
+      compile: {
+        status: "failed",
+        stage: "extraction",
+        progress: null,
+        error: "compile blew up",
+      },
+      ontologyContract: "open",
+    };
+    const { client } = effectiveRecompileClient(snapshot);
+    const { container } = render(<StackPanel client={client} stackId="A" />);
+
+    fireEvent.change(contractSelect(), { target: { value: "strict" } });
+    fireEvent.click(await recompileButton());
+
+    const failed = await waitFor(() => {
+      const node = container.querySelector('[data-recompile-state="failed"]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(failed.getAttribute("role")).toBe("alert");
+    expect(failed.textContent).toContain(ingestText("ontologyContractClause")("open").trim());
+    expect(failed.textContent).not.toContain("strict");
+  });
+
+  it("a legacy row whose payload omits ontologyContract states the absence and invents no value", () => {
+    const legacy = job({
+      ingest: { status: "succeeded", attempts: [] },
+      compile: { status: "succeeded", stage: "finalize", progress: null },
+    });
+    render(
+      <IngestJobsPanel
+        ingest={fakeIngest({ activeJob: legacy, activeId: legacy.id, jobs: [legacy] })}
+        onClose={() => {}}
+      />,
+    );
+
+    const shown = screen.getByTestId("job-ontology-contract");
+    expect(shown.textContent).toBe(ingestText("jobOntologyContractAbsent"));
+    expect(shown.textContent).not.toContain("persist");
+    expect(shown.textContent).not.toContain("open");
+    expect(shown.textContent).not.toContain("strict");
+  });
+
+  it("a legacy Recompilar outcome without ontologyContract states the absence", () => {
+    const outcome = {
+      kind: "done" as const,
+      documentId: "d1",
+      jobId: "job_legacy_done",
+      ingestStatus: "succeeded" as const,
+      compileStatus: "succeeded" as const,
+    };
+    const { container } = render(
+      <IngestJobsPanel
+        ingest={fakeIngest({
+          documents: [listedDocument()],
+          recompileOutcomes: { d1: outcome },
+        })}
+        onClose={() => {}}
+      />,
+    );
+
+    const done = container.querySelector('[data-recompile-state="done"]') as HTMLElement;
+    expect(done.textContent).toContain(ingestText("ontologyContractClause")(undefined).trim());
+    expect(done.textContent).not.toContain("persist");
+  });
+});

@@ -6,6 +6,7 @@ import {
   type CompileStatus,
   type IngestJob,
   type IngestStatus,
+  type OntologyContract,
   type PollOutcome,
   type PollStopReason,
   type PollTransientFailure,
@@ -104,6 +105,13 @@ export interface IngestWriteOptions {
   compile?: boolean;
   /** The Stack this call belongs to. Wins over the link's. Blank means "not chosen". */
   stackId?: string | undefined;
+  /**
+   * The ontology contract the caller chose for this write. Absent means absent: the
+   * request body carries no `ontologyContract` key at all, and the service's effective
+   * default applies. Explicitly threaded through `recompileDocument`, which does NOT
+   * spread `options` into its client call.
+   */
+  ontologyContract?: OntologyContract | undefined;
 }
 
 /**
@@ -206,6 +214,12 @@ export type DocumentRecompileOutcome =
       /** `undefined` when the payload published no count: absent is never zero. */
       chunks?: number;
       requests?: number;
+      /**
+       * The EFFECTIVE contract the followed snapshot reported. Absent when the payload
+       * omitted the key (a legacy row) or when no snapshot existed at all: the sentence
+       * then states the absence instead of inventing a value.
+       */
+      ontologyContract?: OntologyContract;
     }
   | {
       kind: "failed";
@@ -213,6 +227,8 @@ export type DocumentRecompileOutcome =
       /** The job that failed, or `null` when the request itself was refused. */
       jobId: string | null;
       message: string;
+      /** Same rule as `done`: the followed snapshot's effective value, when it reported one. */
+      ontologyContract?: OntologyContract;
     };
 
 /**
@@ -227,11 +243,21 @@ const DOCUMENT_RECOMPILE_TEXT: Readonly<{
   ) => string;
 }> = {
   done: (outcome) =>
-    ingestText("documentRecompileDone")(outcome.jobId, outcome.compileStatus, {
-      chunks: outcome.chunks,
-      requests: outcome.requests,
-    }),
-  failed: (outcome) => ingestText("documentRecompileFailed")(outcome.jobId, outcome.message),
+    ingestText("documentRecompileDone")(
+      outcome.jobId,
+      outcome.compileStatus,
+      {
+        chunks: outcome.chunks,
+        requests: outcome.requests,
+      },
+      outcome.ontologyContract,
+    ),
+  failed: (outcome) =>
+    ingestText("documentRecompileFailed")(
+      outcome.jobId,
+      outcome.message,
+      outcome.ontologyContract,
+    ),
 };
 
 /** What the panel says about one document's re-compile result. The kind decides, and only it. */
@@ -864,6 +890,9 @@ export function useIngest({
         accepted = await client.startIngestForDocument(id, {
           compile: true,
           stackId: targetStackId,
+          // The Recompilar route does not spread `options`, so the chosen contract is
+          // threaded explicitly: absent stays absent, never a `null` or `"persist"` key.
+          ...(options.ontologyContract ? { ontologyContract: options.ontologyContract } : {}),
         });
       } catch (error) {
         setRecompileOutcomes((current) => ({
@@ -906,6 +935,9 @@ export function useIngest({
                     (outcome.job
                       ? recompileFailureText(outcome.job)
                       : ingestText("noticeUnreadable")),
+                  ...(outcome.job?.ontologyContract !== undefined
+                    ? { ontologyContract: outcome.job.ontologyContract }
+                    : {}),
                 };
           setRecompileOutcomes((currentOutcomes) => ({
             ...currentOutcomes,
@@ -942,6 +974,9 @@ export function useIngest({
           updatedAt: new Date().toISOString(),
           ingest: accepted.ingest,
           compile: accepted.compile,
+          // The EFFECTIVE contract the 202 reported, so the effective value is on screen
+          // before the first poll answers. Never the requested value.
+          ontologyContract: accepted.ontologyContract,
         });
         // This job belongs to `targetStackId`, so it is polled there even when the link
         // named no Stack: the POST alone would leave the panel with nothing to show.
@@ -1165,6 +1200,7 @@ function recompileOutcomeFor(job: IngestJob, documentId: string): DocumentRecomp
       compileStatus: job.compile.status,
       ...(detail?.chunks !== undefined ? { chunks: detail.chunks } : {}),
       ...(detail?.requests !== undefined ? { requests: detail.requests } : {}),
+      ...(job.ontologyContract !== undefined ? { ontologyContract: job.ontologyContract } : {}),
     };
   }
   return {
@@ -1172,6 +1208,7 @@ function recompileOutcomeFor(job: IngestJob, documentId: string): DocumentRecomp
     documentId,
     jobId: job.id,
     message: recompileFailureText(job),
+    ...(job.ontologyContract !== undefined ? { ontologyContract: job.ontologyContract } : {}),
   };
 }
 
