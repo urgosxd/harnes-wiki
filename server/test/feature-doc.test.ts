@@ -339,6 +339,7 @@ if (inCheckout) {
         "skills-volume-and-role.md",
         "stack-in-prompt.md",
         "ui-improve.md",
+        "ui-recompile.md",
         "urlparam-stackId.md",
         "users-with-tokens.md",
       ],
