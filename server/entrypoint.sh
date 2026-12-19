@@ -198,7 +198,9 @@ fi
 
 if [ "$(id -u)" = "0" ]; then
   if [ -d /data ]; then
-    chown -R node:node /data
+    # Stay on /data's own filesystem: read-only bind mounts (the skills directory)
+    # live under it, and a recursive chown that crosses into them fails with EROFS.
+    find /data -xdev -exec chown -h node:node {} +
   fi
   exec su-exec node "$@"
 fi
