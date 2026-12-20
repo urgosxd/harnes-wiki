@@ -1,0 +1,343 @@
+/**
+ * @file src/api/contradiction-routes.ts
+ * @description Server-side BFF proxy for the external compilation backend's eight
+ * contradiction acts (R1-R8): findings, contradiction blocks, relationship supersede/retire
+ * and document supersede.
+ *
+ * ## Why this is a proxy at all
+ *
+ * Same reasoning as `api/ingest-routes.ts` and `api/lint-routes.ts`: the backend publishes no
+ * CORS headers, answers no preflight and has no credential of its own, so the browser talks
+ * to this server and this server calls the backend server-side.
+ *
+ * ## Paths are registered WITHOUT the `/api` prefix
+ *
+ * The `/api` prefix belongs to the web client's proxy (`web/nginx.conf`, `web/vite.config.ts`):
+ * it is stripped before a request reaches this process, so the router's own paths are the
+ * ones registered here — exactly as `router.ts` states for its public allowlist.
+ *
+ * ## Local validation BEFORE any upstream call
+ *
+ * Every enum and every required string is refused here with a `400` and a snake_case code,
+ * before a single upstream request is made: a caller mistake must never travel as if it were
+ * a valid instruction, and the backend's `422` envelope is not the shape this product's
+ * clients read. Only the keys the contract names are forwarded; unknown body keys are dropped
+ * rather than rejected, because the contract does not forbid them and refusing would invent a
+ * rule the service owns. Admitted values travel RAW — never trimmed — and every path segment
+ * travels percent-encoded.
+ *
+ * ## Status mapping (mirrors `api/ingest-routes.ts`)
+ *
+ * `deps.ingest` absent -> `503 ingest_not_configured`. `IngestServiceUnreachable` -> `502
+ * ingest_service_<reason>`. Any upstream status below `500`, and `503` itself, travels
+ * unchanged with the upstream body — the rule rather than an enumeration, so `400`, `404`,
+ * `405`, `409`, `422` and a future `4xx` all pass through. Any other `5xx` is a deployment
+ * fault and becomes `502 ingest_service_error`. A `200` payload is forwarded bare: no
+ * envelope, no reshape.
+ */
+
+import type { Router } from "../http/router.ts";
+import { HttpError, sendJson } from "../http/router.ts";
+import { IngestServiceUnreachable, type UpstreamResponse } from "../ingest/client.ts";
+import type {
+  ResolveContradictionBlockInput,
+  ResolveContradictionInput,
+  RetireRelationshipInput,
+  SupersedeDocumentInput,
+  SupersedeRelationshipInput,
+} from "../ingest/client.ts";
+
+/**
+ * The eight backend calls these routes need, and nothing else.
+ *
+ * Narrower than `IngestClient` on purpose, the way `RetractionClient` is in
+ * `api/document-retraction.ts`: these routes acquire no opinion about ingest jobs or Stack
+ * listings, and a narrow seam lets a test count "zero upstream calls" without a network.
+ */
+export interface ContradictionClient {
+  /** R1: `GET /stacks/:stackId/contradictions`. */
+  listContradictions(stackId: string): Promise<UpstreamResponse>;
+  /** R2: `POST /stacks/:stackId/contradictions/:findingId/resolve`. */
+  resolveContradiction(
+    stackId: string,
+    findingId: string,
+    input: ResolveContradictionInput,
+  ): Promise<UpstreamResponse>;
+  /** R3: `POST /stacks/:stackId/findings/:findingId/accept` (no body). */
+  acceptFinding(stackId: string, findingId: string): Promise<UpstreamResponse>;
+  /** R4: `GET /stacks/:stackId/contradiction-blocks[?status=...]`. */
+  listContradictionBlocks(stackId: string, status?: string): Promise<UpstreamResponse>;
+  /** R5: `POST /stacks/:stackId/contradiction-blocks/:token/resolve`. */
+  resolveContradictionBlock(
+    stackId: string,
+    token: string,
+    input: ResolveContradictionBlockInput,
+  ): Promise<UpstreamResponse>;
+  /** R6: `POST /stacks/:stackId/relationships/:relationshipId/supersede`. */
+  supersedeRelationship(
+    stackId: string,
+    relationshipId: string,
+    input: SupersedeRelationshipInput,
+  ): Promise<UpstreamResponse>;
+  /** R7: `POST /stacks/:stackId/relationships/:relationshipId/retire`. */
+  retireRelationship(
+    stackId: string,
+    relationshipId: string,
+    input: RetireRelationshipInput,
+  ): Promise<UpstreamResponse>;
+  /** R8: `POST /stacks/:stackId/documents/:documentId/supersede`. */
+  supersedeDocument(
+    stackId: string,
+    documentId: string,
+    input: SupersedeDocumentInput,
+  ): Promise<UpstreamResponse>;
+}
+
+export interface ContradictionRouteDeps {
+  /**
+   * `undefined` when this deployment consumes no compilation backend. The routes still
+   * exist and answer `503 ingest_not_configured`, which tells a client "not configured"
+   * instead of a `404` that reads as "this product does not have the act".
+   */
+  ingest: ContradictionClient | undefined;
+}
+
+/** R2's resolve literals, exactly and case-sensitively. */
+const RESOLVE_STATUSES = [
+  "keep_both",
+  "mark_disputed",
+  "supersede",
+  "reject_claim",
+  "request_more_evidence",
+  "human_review",
+] as const;
+
+/** R4's `?status=` filter literals. */
+const BLOCK_STATUSES = ["open", "justified", "rejected"] as const;
+
+/** R5's resolution literals. */
+const BLOCK_RESOLUTIONS = ["justified", "rejected"] as const;
+
+/**
+ * Refuse an enum value here, before any upstream call, quoting the accepted literals.
+ *
+ * Exact match, case-sensitive, untrimmed: the service's own values are these literals, and a
+ * proxy that folded `KEEP_BOTH` or ` keep_both` into one of them would accept a caller
+ * mistake the service refuses. The accepted value is returned RAW so it travels as received.
+ */
+function requireEnumField<T extends string>(
+  raw: unknown,
+  code: string,
+  label: string,
+  literals: readonly T[],
+): T {
+  if (typeof raw === "string" && (literals as readonly string[]).includes(raw)) return raw as T;
+  const quoted = literals.map((value) => JSON.stringify(value));
+  const list = quoted.length > 1 ? `${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1)}` : (quoted[0] ?? "");
+  throw new HttpError(
+    400,
+    code,
+    `${label} must be exactly ${list} (case-sensitive, untrimmed), got ${describe(raw)}`,
+  );
+}
+
+/**
+ * Refuse a missing, non-string or blank-able field before any upstream call.
+ *
+ * The accepted value is returned RAW, never trimmed: the route forwards what the caller sent.
+ */
+function requireRawString(raw: unknown, code: string, label: string): string {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    throw new HttpError(400, code, `${label} must be a non-empty string`);
+  }
+  return raw;
+}
+
+/** A JSON body read as a key bag; anything else is an empty one (every field then missing). */
+function asRecord(body: unknown): Record<string, unknown> {
+  return typeof body === "object" && body !== null && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : {};
+}
+
+/** How a refused value is spelled in the message; `undefined` has no JSON spelling. */
+function describe(raw: unknown): string {
+  return JSON.stringify(raw) ?? "undefined";
+}
+
+export function registerContradictionRoutes(router: Router, deps: ContradictionRouteDeps): void {
+  const client = deps.ingest;
+
+  /** Shared precondition: no configured backend is a deployment fact, not a missing resource. */
+  const requireClient = (): ContradictionClient => {
+    if (!client) {
+      throw new HttpError(
+        503,
+        "ingest_not_configured",
+        "this deployment has no INGEST_API_BASE_URL, so it cannot act on contradictions",
+      );
+    }
+    return client;
+  };
+
+  /**
+   * Forward one upstream act, preserving every status below `500` and `503` itself.
+   *
+   * The rule rather than an enumeration is the point (`api/ingest-routes.ts` records the
+   * history): a proxy that passes only the codes someone thought of silently rewrites the
+   * next one the service adds.
+   */
+  const forward = async (
+    res: import("node:http").ServerResponse,
+    call: (c: ContradictionClient) => Promise<UpstreamResponse>,
+  ): Promise<void> => {
+    const c = requireClient();
+    let upstream: UpstreamResponse;
+    try {
+      upstream = await call(c);
+    } catch (error) {
+      if (error instanceof IngestServiceUnreachable) {
+        // 502, not 503: the deployment IS configured, the backend is just not answering.
+        throw new HttpError(502, `ingest_service_${error.reason}`, error.message);
+      }
+      throw error;
+    }
+
+    if (upstream.status < 500 || upstream.status === 503) {
+      sendJson(res, upstream.status, upstream.body ?? {});
+      return;
+    }
+    throw new HttpError(502, "ingest_service_error", `the ingest service answered ${upstream.status}`);
+  };
+
+  // ---------------------------------------------------------------------------
+  // R1 — findings
+  // ---------------------------------------------------------------------------
+
+  router.get("/stacks/:stackId/contradictions", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    await forward(ctx.res, (c) => c.listContradictions(stackId));
+  });
+
+  // ---------------------------------------------------------------------------
+  // R2 — resolve a finding
+  // ---------------------------------------------------------------------------
+
+  router.post("/stacks/:stackId/contradictions/:findingId/resolve", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    const findingId = ctx.params.findingId ?? "";
+    const body = asRecord(await ctx.body());
+    const input: ResolveContradictionInput = {
+      status: requireEnumField(body.status, "invalid_status", "status", RESOLVE_STATUSES),
+    };
+    await forward(ctx.res, (c) => c.resolveContradiction(stackId, findingId, input));
+  });
+
+  // ---------------------------------------------------------------------------
+  // R3 — accept a finding (no body, no Stack pre-check)
+  // ---------------------------------------------------------------------------
+
+  router.post("/stacks/:stackId/findings/:findingId/accept", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    const findingId = ctx.params.findingId ?? "";
+    // The body is deliberately NOT read: R3 takes none, and any client body is ignored
+    // rather than forwarded. An unknown Stack answers `200 refused` upstream, so no
+    // listing or existence check is made here.
+    await forward(ctx.res, (c) => c.acceptFinding(stackId, findingId));
+  });
+
+  // ---------------------------------------------------------------------------
+  // R4 — contradiction blocks
+  // ---------------------------------------------------------------------------
+
+  router.get("/stacks/:stackId/contradiction-blocks", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    // EVERY occurrence of the parameter is read, not just the first: a repeated
+    // parameter can carry an invalid value in second position, and reading only the
+    // first would silently ignore the explicit value the caller also sent.
+    const values = ctx.url.searchParams.getAll("status");
+    // Absent, or a single blank value, stays absent: the upstream default is `open`, and
+    // an empty parameter would name a status called "".
+    let status: string | undefined;
+    if (values.length === 0 || (values.length === 1 && (values[0] as string).trim() === "")) {
+      status = undefined;
+    } else if (values.length === 1) {
+      status = requireEnumField(values[0], "invalid_status", "status", BLOCK_STATUSES);
+    } else {
+      // More than one value is refused rather than resolved by a precedence rule:
+      // whichever value lost would be a silent surprise at exactly the moment the caller
+      // also stated it.
+      throw new HttpError(
+        400,
+        "invalid_status",
+        'status must name exactly one of "open", "justified" or "rejected" (case-sensitive, ' +
+          `untrimmed); the request sent ${values.length} values: ${describe(values)}`,
+      );
+    }
+    await forward(ctx.res, (c) => c.listContradictionBlocks(stackId, status));
+  });
+
+  // ---------------------------------------------------------------------------
+  // R5 — resolve a contradiction block
+  // ---------------------------------------------------------------------------
+
+  router.post("/stacks/:stackId/contradiction-blocks/:token/resolve", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    const token = ctx.params.token ?? "";
+    const body = asRecord(await ctx.body());
+    const input: ResolveContradictionBlockInput = {
+      resolution: requireEnumField(
+        body.resolution,
+        "invalid_resolution",
+        "resolution",
+        BLOCK_RESOLUTIONS,
+      ),
+      reason: requireRawString(body.reason, "invalid_reason", "reason"),
+      actor: requireRawString(body.actor, "invalid_actor", "actor"),
+    };
+    await forward(ctx.res, (c) => c.resolveContradictionBlock(stackId, token, input));
+  });
+
+  // ---------------------------------------------------------------------------
+  // R6 and R7 — relationships
+  // ---------------------------------------------------------------------------
+
+  router.post("/stacks/:stackId/relationships/:relationshipId/supersede", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    const relationshipId = ctx.params.relationshipId ?? "";
+    const body = asRecord(await ctx.body());
+    const input: SupersedeRelationshipInput = {
+      supersededBy: requireRawString(body.supersededBy, "invalid_superseded_by", "supersededBy"),
+      reason: requireRawString(body.reason, "invalid_reason", "reason"),
+      actor: requireRawString(body.actor, "invalid_actor", "actor"),
+    };
+    await forward(ctx.res, (c) => c.supersedeRelationship(stackId, relationshipId, input));
+  });
+
+  router.post("/stacks/:stackId/relationships/:relationshipId/retire", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    const relationshipId = ctx.params.relationshipId ?? "";
+    const body = asRecord(await ctx.body());
+    const input: RetireRelationshipInput = {
+      reason: requireRawString(body.reason, "invalid_reason", "reason"),
+      actor: requireRawString(body.actor, "invalid_actor", "actor"),
+    };
+    await forward(ctx.res, (c) => c.retireRelationship(stackId, relationshipId, input));
+  });
+
+  // ---------------------------------------------------------------------------
+  // R8 — supersede a document
+  // ---------------------------------------------------------------------------
+
+  router.post("/stacks/:stackId/documents/:documentId/supersede", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    const documentId = ctx.params.documentId ?? "";
+    const body = asRecord(await ctx.body());
+    const input: SupersedeDocumentInput = {
+      supersededBy: requireRawString(body.supersededBy, "invalid_superseded_by", "supersededBy"),
+      reason: requireRawString(body.reason, "invalid_reason", "reason"),
+      actor: requireRawString(body.actor, "invalid_actor", "actor"),
+    };
+    await forward(ctx.res, (c) => c.supersedeDocument(stackId, documentId, input));
+  });
+}

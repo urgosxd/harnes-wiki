@@ -93,6 +93,159 @@ export interface IngestClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * The eight contradiction acts (R1-R8) this adapter speaks on the `/stacks/*` resource family.
+ *
+ * Types quote the backend contract field for field and invent none: a field the contract
+ * names without a type stays `unknown` here instead of receiving a constraint this client
+ * has no authority to state. Every 200 payload still travels unreshaped through
+ * `UpstreamResponse`; these interfaces exist so a consumer reads the contract as written.
+ */
+
+/** R1: one contradiction finding, exactly the keys the backend publishes. */
+export interface ContradictionFinding {
+  stackId: string;
+  findingId: string;
+  rule: string;
+  threat: "HIGH" | "MEDIUM" | "LOW";
+  tier: unknown;
+  class: "entity" | "relationship";
+  subject: unknown;
+  message: string;
+  confidence: unknown;
+  classification: unknown;
+  severityBand: unknown;
+  explanation: unknown;
+  evidenceFingerprint: unknown;
+  status: string;
+  resolvedAt: string | null;
+  runs: unknown;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+/** R2: the six literals the resolve act admits, matched case-sensitively and untrimmed. */
+export type ContradictionResolveStatus =
+  | "keep_both"
+  | "mark_disputed"
+  | "supersede"
+  | "reject_claim"
+  | "request_more_evidence"
+  | "human_review";
+
+/** R2 request body: `status` ALONE — no `reason`, no `actor`. */
+export interface ResolveContradictionInput {
+  status: ContradictionResolveStatus;
+}
+
+/** R2 200 payload. */
+export interface ResolveContradictionResult {
+  outcome: "resolved" | "refused";
+  findingId: string;
+  status: string;
+  reason: string;
+  resolvedAt: string;
+  message: string;
+}
+
+/** R3 200 payload (the act takes no request body at all). */
+export interface AcceptFindingResult {
+  outcome: "accepted" | "refused";
+  findingId: string;
+  rule: string;
+  reason: string;
+  findingCount: number;
+  acceptedCount: number;
+  message: string;
+}
+
+/** R4: the literals the `?status=` filter admits. */
+export type ContradictionBlockStatus = "open" | "justified" | "rejected";
+
+/** R4: one contradiction block. */
+export interface ContradictionBlock {
+  stackId: string;
+  token: string;
+  findingId: string;
+  status: ContradictionBlockStatus;
+  note: unknown;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+/** R5: the two answers a block admits; `justified` lifts the quarantine, `rejected` keeps it. */
+export type ContradictionBlockResolution = "justified" | "rejected";
+
+/** R5 request body: all three fields required and non-blank. */
+export interface ResolveContradictionBlockInput {
+  resolution: ContradictionBlockResolution;
+  reason: string;
+  actor: string;
+}
+
+/** R5 200 payload; `note` is the contract's literal `null`. */
+export interface ResolveContradictionBlockResult {
+  outcome: string;
+  token: string;
+  findingId: string;
+  status: ContradictionBlockResolution;
+  reason: string;
+  note: null;
+  resolvedAt: string;
+  message: string;
+}
+
+/** R6 request body: all three fields required and non-blank. */
+export interface SupersedeRelationshipInput {
+  supersededBy: string;
+  reason: string;
+  actor: string;
+}
+
+/** R6 200 payload. */
+export interface SupersedeRelationshipResult {
+  outcome: "superseded";
+  relationshipId: string;
+  supersededBy: string;
+  supersededAt: string;
+  message: string;
+}
+
+/** R7 request body: both fields required and non-blank. */
+export interface RetireRelationshipInput {
+  reason: string;
+  actor: string;
+}
+
+/** R7 200 payload. */
+export interface RetireRelationshipResult {
+  outcome: "retired";
+  relationshipId: string;
+  from: unknown;
+  to: unknown;
+  type: unknown;
+  polarity: unknown;
+  modality: unknown;
+  retiredAt: string;
+  message: string;
+}
+
+/** R8 request body: all three fields required and non-blank. */
+export interface SupersedeDocumentInput {
+  supersededBy: string;
+  reason: string;
+  actor: string;
+}
+
+/** R8 200 payload. */
+export interface SupersedeDocumentResult {
+  outcome: "superseded";
+  documentId: string;
+  supersededBy: string;
+  supersededAt: string;
+  message: string;
+}
+
 export class IngestClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
@@ -271,6 +424,118 @@ export class IngestClient {
     return this.request(
       "POST",
       `/api/ingest/jobs/${encodeURIComponent(id)}/retry${stackQuery(stackId)}`,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Contradiction acts (R1-R8). Same `/stacks/*` resource family as the reads above:
+  // every id is ONE percent-encoded path segment, and every body carries ONLY the keys
+  // the contract names (the route layer validated them before this call).
+  // ---------------------------------------------------------------------------
+
+  /** R1: `GET /stacks/:stackId/contradictions`, the Stack's findings unreshaped. */
+  async listContradictions(stackId: string): Promise<UpstreamResponse> {
+    return this.request("GET", `/stacks/${encodeURIComponent(stackId)}/contradictions`);
+  }
+
+  /** R2: `POST /stacks/:stackId/contradictions/:findingId/resolve`, body `{ status }` only. */
+  async resolveContradiction(
+    stackId: string,
+    findingId: string,
+    input: ResolveContradictionInput,
+  ): Promise<UpstreamResponse> {
+    return this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/contradictions/${encodeURIComponent(findingId)}/resolve`,
+      { status: input.status },
+    );
+  }
+
+  /**
+   * R3: `POST /stacks/:stackId/findings/:findingId/accept`, with NO body at all.
+   *
+   * No body argument is passed on purpose: `request()` then sends neither a payload nor a
+   * `content-type`, which is the contract's "SIN body". An unknown Stack answers `200
+   * refused` upstream, so nothing here pre-checks the Stack.
+   */
+  async acceptFinding(stackId: string, findingId: string): Promise<UpstreamResponse> {
+    return this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/findings/${encodeURIComponent(findingId)}/accept`,
+    );
+  }
+
+  /**
+   * R4: `GET /stacks/:stackId/contradiction-blocks[?status=...]`.
+   *
+   * Absent or blank omits the parameter (the service's own default is `open`); a non-blank
+   * value travels RAW, encoded, never trimmed — the route layer already refused anything
+   * outside the admitted literals.
+   */
+  async listContradictionBlocks(stackId: string, status?: string): Promise<UpstreamResponse> {
+    const raw = status;
+    const query = raw !== undefined && raw.trim() !== "" ? `?status=${encodeURIComponent(raw)}` : "";
+    return this.request(
+      "GET",
+      `/stacks/${encodeURIComponent(stackId)}/contradiction-blocks${query}`,
+    );
+  }
+
+  /** R5: `POST /stacks/:stackId/contradiction-blocks/:token/resolve`, the three fields verbatim. */
+  async resolveContradictionBlock(
+    stackId: string,
+    token: string,
+    input: ResolveContradictionBlockInput,
+  ): Promise<UpstreamResponse> {
+    return this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/contradiction-blocks/${encodeURIComponent(token)}/resolve`,
+      { resolution: input.resolution, reason: input.reason, actor: input.actor },
+    );
+  }
+
+  /** R6: `POST /stacks/:stackId/relationships/:relationshipId/supersede`. */
+  async supersedeRelationship(
+    stackId: string,
+    relationshipId: string,
+    input: SupersedeRelationshipInput,
+  ): Promise<UpstreamResponse> {
+    return this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/relationships/${encodeURIComponent(relationshipId)}/supersede`,
+      { supersededBy: input.supersededBy, reason: input.reason, actor: input.actor },
+    );
+  }
+
+  /** R7: `POST /stacks/:stackId/relationships/:relationshipId/retire`. */
+  async retireRelationship(
+    stackId: string,
+    relationshipId: string,
+    input: RetireRelationshipInput,
+  ): Promise<UpstreamResponse> {
+    return this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/relationships/${encodeURIComponent(relationshipId)}/retire`,
+      { reason: input.reason, actor: input.actor },
+    );
+  }
+
+  /**
+   * R8: `POST /stacks/:stackId/documents/:documentId/supersede`.
+   *
+   * `documentId` travels percent-encoded like every other segment, which is what makes the
+   * upstream receive the SAME raw segment the browser sent: the router decoded it once on
+   * the way in, and the backend does not decode it again.
+   */
+  async supersedeDocument(
+    stackId: string,
+    documentId: string,
+    input: SupersedeDocumentInput,
+  ): Promise<UpstreamResponse> {
+    return this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/documents/${encodeURIComponent(documentId)}/supersede`,
+      { supersededBy: input.supersededBy, reason: input.reason, actor: input.actor },
     );
   }
 

@@ -28,6 +28,7 @@ import {
 import { AgentRoleReader, type AgentRoleSource } from "./pi/agent-role.ts";
 import { registerIngestRoutes } from "./api/ingest-routes.ts";
 import { registerLintRoutes } from "./api/lint-routes.ts";
+import { registerContradictionRoutes } from "./api/contradiction-routes.ts";
 import { registerDocumentRoutes, capabilityPath } from "./api/document-routes.ts";
 import { DocumentIngestState } from "./api/document-ingest-state.ts";
 import { DocumentRetraction } from "./api/document-retraction.ts";
@@ -380,6 +381,9 @@ async function main(): Promise<void> {
     }),
   });
   registerIngestRoutes(router, { ingest, documents: documentResolver, ingests: documents });
+  // Contradiction acts (R1-R8) are the same adapter speaking the backend's `/stacks/*`
+  // resource family; the route module owns validation and status mapping.
+  registerContradictionRoutes(router, { ingest });
   // Corpus lint is the same adapter, and the same reason to be server-side. It shares no
   // state with the job routes on purpose: a lint summary is answered for THIS call only.
   registerLintRoutes(router, { ingest });
