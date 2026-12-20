@@ -809,11 +809,22 @@ describe("ContradictionActions: the R5 form", () => {
       fillForm(block, { resolution, reason: "la fuente manda", actor: "ana" });
       fireEvent.click(within(block).getByTestId("contradiction-actions-submit"));
 
-      await waitFor(() =>
+      // The reload is issued by an effect AFTER the outcome line renders, so the outcome text
+      // alone does not mean the reload has been reached. Wait until BOTH the outcome line and the
+      // second R4 listing are on the transport before reading `seen`: the assertions below are
+      // unchanged, only WHEN they run is.
+      await waitFor(() => {
         expect(within(block).getByTestId("contradiction-actions-block-outcome").textContent).toBe(
           said,
-        ),
-      );
+        );
+        expect(
+          seen.filter(
+            (entry) =>
+              entry.method === "GET" &&
+              entry.url === `/api/stacks/${STACK_ID}/contradiction-blocks?status=open`,
+          ),
+        ).toHaveLength(2);
+      });
 
       const posts = seen.filter((entry) => entry.method === "POST");
       expect(posts).toEqual([
