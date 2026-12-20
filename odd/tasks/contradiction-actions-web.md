@@ -6,7 +6,7 @@ accept action for MEDIUM-threat findings, and for HIGH-threat findings lists the
 contradiction-blocks (R4) with a quarantine notice plus the R5 resolve form. Texts live
 in web/src/lib/ingest-texts.ts.
 
-Status: in progress
+Status: done
 Branch: feat/contradiction-actions-web
 Created: 2026-12-20
 Requester: manager
@@ -53,11 +53,11 @@ S18 (armazon de datos). New wire types, tolerant readers, and the ApiClient meth
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Create this feature document and register it in the feature-doc census | S13 | gentle-ai-worker | done; commit: pending close-out |
-| T2 | Web client layer: contradictions wire types and readers, ApiClient methods for R1-R5, detail-aware error mapper | S1, S2, S3, S4, S5, S15, S17, S18 | gentle-ai-worker | done; commit: pending close-out |
-| T3 | MEDIUM UI: new ContradictionActions component with the R2 resolve actions and the R3 accept action, visible pending and error states, texts | S7, S8, S10, S11, S16 | gentle-ai-worker | done; commit: pending close-out |
-| T4 | HIGH UI: contradiction-blocks list with quarantine notice and the R5 resolve form with local non-blank validation, texts | S9, S10, S11, S16 | gentle-ai-worker | done; commit: pending close-out |
-| T5 | Verification of the whole unit | S12, S14 | gentle-ai-verify | pending |
+| T1 | Create this feature document and register it in the feature-doc census | S13 | gentle-ai-worker | b062e8ab03e55970a694c1d1223edfabb54a9671 |
+| T2 | Web client layer: contradictions wire types and readers, ApiClient methods for R1-R5, detail-aware error mapper | S1, S2, S3, S4, S5, S15, S17, S18 | gentle-ai-worker | 1a998251fe122cd564f3c755d5868dc1ce65b227 |
+| T3 | MEDIUM UI: new ContradictionActions component with the R2 resolve actions and the R3 accept action, visible pending and error states, texts | S7, S8, S10, S11, S16 | gentle-ai-worker | 34bcb1cd3ccfd7ec06e2a9d4a86803d59ff55f24 |
+| T4 | HIGH UI: contradiction-blocks list with quarantine notice and the R5 resolve form with local non-blank validation, texts | S9, S10, S11, S16 | gentle-ai-worker | 12204e2caf9da33dccdbd3fa85f7a7a5a16c85b0 |
+| T5 | Verification of the whole unit | S12, S14 | gentle-ai-verify | verification-only: verdict S1-S18 MET at 12204e2caf9da33dccdbd3fa85f7a7a5a16c85b0; close-out doc edit in this commit. |
 
 ## Log
 
@@ -127,3 +127,14 @@ L5 (evidence, T4 closed; slice boundary: T4 of 5 only — the HIGH half (R4 bloc
 - Preserve/verify: `cd web && npm test` → `Test Files 30 passed (30)`, `Tests 951 passed (951)` (the 936 from T3 + 15 new HIGH tests); `cd web && npm run typecheck` → clean, exit 0, no output.
 - Covered: S9, S10, S11, S16. Not covered here (later tasks): S12, S13, S14 (T5).
 - Commit: pending close-out.
+
+L6 (evidence, T5 closed and the feature delivered; slice boundary: T5 is verification-only, this close-out doc edit is its own commit):
+
+- Commits per task: T1 `b062e8ab03e55970a694c1d1223edfabb54a9671`, T2 `1a998251fe122cd564f3c755d5868dc1ce65b227`, T3 `34bcb1cd3ccfd7ec06e2a9d4a86803d59ff55f24`, T4 `12204e2caf9da33dccdbd3fa85f7a7a5a16c85b0`; T5 is verification-only at head `12204e2caf9da33dccdbd3fa85f7a7a5a16c85b0` and this close-out document edit is its commit.
+- Verifier verdict: an independent `gentle-ai-verify` read the whole document and every in-scope `S#`; verdict S1-S18 ALL MET at `12204e2caf9da33dccdbd3fa85f7a7a5a16c85b0`. Per spec: S1, S2, S3, S4, S5, S6 (recorded out of scope for this UI and consumed by nothing here), S7, S8, S9, S10, S11, S12, S13, S14, S15, S16, S17, S18 — all MET.
+- Gates it observed: `cd web && npm test` → 30 files / 951 tests passed, exit 0; `cd web && npm run typecheck` → exit 0 clean.
+- Cerco: the primary checkout `/home/urgosxd/Desktop/ofk/AgentDocumentor` stayed clean at `6d71aa40e5b99a4260ae3dc7dfefbef0a5f94dbe`; every changed path lies inside `web/**`, `odd/tasks/contradiction-actions-web.md` and `server/test/feature-doc.test.ts`; no push, no merge, no upstream configured.
+- FAILED, pre-existing at base `6d71aa40e5b99a4260ae3dc7dfefbef0a5f94dbe`, outside this feature's first commit and unchanged by it: `cd server && node --experimental-strip-types --test test/feature-doc.test.ts` → 66 tests / 62 pass / 4 fail — `not ok 4` (`chat-mermaid-codeblocks.md` pending disagreement: header reads `in progress` while every row carries a commit), `not ok 60` (the task-shaped table census does not list `chat-mermaid-codeblocks.md`), `not ok 61` (three legacy documents lack the `# Feature: <name>` header and the `## Tasks` section: `ingest-documents-contract-for-wiki.md`, `ingest-verification-design.md`, `ui-wire-evidence.md`), `not ok 62` (the legacy exemption array does not match the measured corpus — the same three documents). Base control at `6d71aa40e5b99a4260ae3dc7dfefbef0a5f94dbe`: 64 tests / 60 pass / the same 4 failures. This document's own two sentinel tests pass (`contradiction-actions-web.md: no task with a commit is still pending`, `contradiction-actions-web.md: the rows and the header agree about what is pending`).
+- SKIPPED: none. UNPROVEN: none.
+- Residual dependency (S15): the consumer BFF routes `/api/stacks/:stackId/...` were NOT present in this worktree — Track A lands them in `server/`. This track assumed exactly that path shape per S15, so the UI is proven against the assumed consumer path and the documented backend contract, not against a live Track A proxy.
+- Commit: close-out doc edit in the T5 commit.
