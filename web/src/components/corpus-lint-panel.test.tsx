@@ -673,7 +673,13 @@ describe("CorpusLintPanel: a dead session signs out like the rest of the app", (
     render(<IngestJobsPanel ingest={fakeIngest({ client })} onClose={() => {}} />);
     await clickRun();
 
-    expect(seen).toEqual([{ method: "POST", url: "/api/lint/corpus" }]);
+    expect(seen).toEqual([
+      {
+        method: "GET",
+        url: "/api/stacks/0f8b1e42-1111-2222-3333-444455556666/contradictions",
+      },
+      { method: "POST", url: "/api/lint/corpus" },
+    ]);
     expect(signedOut).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("corpus-lint-error").textContent).toContain("session expired");
   });

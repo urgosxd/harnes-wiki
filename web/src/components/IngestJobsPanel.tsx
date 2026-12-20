@@ -8,6 +8,7 @@ import {
   documentRecompileText,
   type UseIngestResult,
 } from "../lib/use-ingest.ts";
+import { ContradictionActions } from "./contradiction-actions.tsx";
 import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 
@@ -605,6 +606,20 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         this mount cannot forget it and a future one cannot either.
       */}
       <CorpusLintPanel client={ingest.client} stackId={ingest.stackId} />
+
+      {/*
+        THE CONTRADICTION ACTIONS, a sibling of the panels above and NOT a part of any job's view.
+
+        Acting on a finding is Stack-scoped (R1-R3 name the Stack in the path), so it receives the
+        same `client` the rest of this surface uses — which carries `onUnauthorized` — and the
+        link's own `stackId`, exactly like the corpus lint panel above it.
+
+        UNMOUNTED while the link names no Stack: there is no path segment to list or act on, and a
+        request invented for a Stack nobody named is the one thing this product does not do.
+      */}
+      {ingest.stackId !== null && (
+        <ContradictionActions client={ingest.client} stackId={ingest.stackId} />
+      )}
     </main>
   );
 }

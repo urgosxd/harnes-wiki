@@ -1606,6 +1606,84 @@ body {
 }
 
 /*
+ * THE CONTRADICTION ACTIONS: the R1 listing and the R2/R3 controls, a sibling section of its own.
+ *
+ * A separate block from `.dimension__contradictions` on purpose: that one is inert and draws what
+ * ONE job's compile reported, while this one acts on a Stack's findings. Nothing here wears a
+ * `data-threat` hook and nothing here reuses the tier palette, so the two axes cannot be read as
+ * one.
+ */
+.contradiction-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.contradiction-actions__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contradiction-actions__row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.contradiction-actions__message {
+  margin: 0;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.contradiction-actions__fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.contradiction-actions__field {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  overflow-wrap: anywhere;
+}
+
+.contradiction-actions__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contradiction-actions__pending {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.contradiction-actions__outcome {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.contradiction-actions__notice {
+  margin: 0;
+  color: var(--threat-high);
+  overflow-wrap: anywhere;
+}
+
+/*
  * THE FINDINGS PAGE'S OWN SECTION, wrapped so the dimension's box has a node of its own to name.
  * It adds no box of its own: the page inside it keeps its look, its door and its rules.
  */

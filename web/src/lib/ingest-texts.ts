@@ -1400,6 +1400,46 @@ export const INGEST_TEXTS = {
     unresolvedStackIdNotice:
       "Esta ingestión no nombra ningún Stack: no se eligió uno para ella y el enlace tampoco " +
       "nombra ninguno. Elegir un Stack, o abrir un enlace que termine en ?stackId=<stack-id>.",
+
+    // -----------------------------------------------------------------------
+    // THE CONTRADICTION ACTIONS: the R1 listing and the R2/R3 controls beside it
+
+    /** The section's own heading, and the accessible name of the region it draws. */
+    lintContradictionsActionsTitle: "Acciones sobre contradicciones",
+    /** The listing is on its way. Nothing is drawn as a finding until the payload answers. */
+    lintContradictionsActionsLoading: "Cargando las contradicciones de este Stack…",
+    /**
+     * R1 answered with an empty array: the Stack reports no findings, and that is an ANSWER.
+     *
+     * The noun stays `contradicciones` here because the sentence is about the listing the route
+     * returned; `finding` is the payload's own word and appears wherever a row is described.
+     */
+    lintContradictionsActionsEmpty: "Este Stack no informa contradicciones.",
+    /**
+     * The R1 listing could not be read. `said` is the server's own sentence, verbatim — for a 404
+     * that is `Stack '<id>' not found`, and replacing it with a status code would throw away the
+     * one part a person can act on.
+     */
+    lintContradictionsActionsLoadError: (said: string) =>
+      `No se pudieron cargar las contradicciones. El servidor dijo: ${said}`,
+    /**
+     * ONE FIELD OF A FINDING, named the way the payload names it.
+     *
+     * `findingId`, `subject`, `threat` and `status` are the wire's field names and stay exactly as
+     * written; `value` is the wire's value, verbatim. A field the payload did not publish has no
+     * row at all — absence is drawn as absence, never as an invented word.
+     */
+    lintContradictionsActionsFieldRow: (field: string, value: string) => `${field}: ${value}`,
+    /** The R3 trigger. `finding` is vocabulary and stays English. */
+    lintContradictionsActionsAccept: "Aceptar el finding",
+    /** While one request of the row is out: its buttons are disabled and this says why. */
+    lintContradictionsActionsPending: "Acción en curso…",
+    /**
+     * A failed action, in the server's own words: a 409 or a 404 arrives as `{detail: "<msg>"}`,
+     * and `said` is that sentence verbatim.
+     */
+    lintContradictionsActionsError: (said: string) =>
+      `La acción no se pudo completar. El servidor dijo: ${said}`,
   },
 } as const;
 
