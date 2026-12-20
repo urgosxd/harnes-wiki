@@ -7,6 +7,21 @@ import {
   type PollOutcome,
   type PollTransientFailure,
 } from "./ingest.ts";
+import {
+  readContradictionBlockResolveResult,
+  readContradictionBlocks,
+  readContradictionFindings,
+  readContradictionResolveResult,
+  readFindingAcceptResult,
+  type ContradictionBlock,
+  type ContradictionBlockResolution,
+  type ContradictionBlockResolveResult,
+  type ContradictionBlockStatus,
+  type ContradictionFinding,
+  type ContradictionResolveResult,
+  type ContradictionResolveStatus,
+  type FindingAcceptResult,
+} from "./contradictions.ts";
 
 /**
  * A document this user uploaded.
@@ -564,6 +579,112 @@ export class ApiClient {
     });
   }
 
+  // -------------------------------------------------------------------------
+  // Contradiction actions (R1-R5)
+  // -------------------------------------------------------------------------
+
+  /**
+   * List one Stack's contradiction findings (R1).
+   *
+   * The Stack is a PATH SEGMENT here, not the `x-stack-id` header the document family uses: the
+   * contradiction routes name it in the path, so encoding it into its own segment is what keeps
+   * an id containing a slash from addressing a different route. The body is read through
+   * `readContradictionFindings`, so a partial or legacy payload answers the findings it can read
+   * instead of throwing over one row.
+   */
+  async listContradictions(stackId: string): Promise<ContradictionFinding[]> {
+    const body = await this.json<unknown>(
+      "GET",
+      `/stacks/${encodeURIComponent(stackId)}/contradictions`,
+      undefined,
+      undefined,
+      (response) => this.contradictionErrorFrom(response),
+    );
+    return readContradictionFindings(body);
+  }
+
+  /**
+   * Resolve one finding (R2).
+   *
+   * The body is `{status}` and NOTHING else: the contract asks for no reason and no actor on this
+   * route, and a stray key is a rejected request. The find id travels as its own encoded path
+   * segment.
+   */
+  async resolveContradiction(
+    stackId: string,
+    findingId: string,
+    status: ContradictionResolveStatus,
+  ): Promise<ContradictionResolveResult> {
+    const body = await this.json<unknown>(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/contradictions/${encodeURIComponent(findingId)}/resolve`,
+      { status },
+      undefined,
+      (response) => this.contradictionErrorFrom(response),
+    );
+    return readContradictionResolveResult(body);
+  }
+
+  /**
+   * Accept one finding (R3), accepting the lower-threat claim.
+   *
+   * NO BODY AT ALL, not even `{}`: the route takes none, and `json` with `undefined` sends neither
+   * a payload nor a JSON content type. The refusal for a Stack that does not exist arrives as a
+   * 200 `{outcome: "refused"}` — that is the contract's answer, not an error to raise here.
+   */
+  async acceptFinding(stackId: string, findingId: string): Promise<FindingAcceptResult> {
+    const body = await this.json<unknown>(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/findings/${encodeURIComponent(findingId)}/accept`,
+      undefined,
+      undefined,
+      (response) => this.contradictionErrorFrom(response),
+    );
+    return readFindingAcceptResult(body);
+  }
+
+  /**
+   * List one Stack's contradiction blocks (R4).
+   *
+   * `status` defaults to `open`, the quarantine's own state: a caller that names nothing means
+   * the blocks still waiting for a human, never every block ever recorded.
+   */
+  async listContradictionBlocks(
+    stackId: string,
+    status: ContradictionBlockStatus = "open",
+  ): Promise<ContradictionBlock[]> {
+    const body = await this.json<unknown>(
+      "GET",
+      `/stacks/${encodeURIComponent(stackId)}/contradiction-blocks?status=${encodeURIComponent(status)}`,
+      undefined,
+      undefined,
+      (response) => this.contradictionErrorFrom(response),
+    );
+    return readContradictionBlocks(body);
+  }
+
+  /**
+   * Answer one contradiction block (R5).
+   *
+   * The body is exactly the three required fields `{resolution, reason, actor}` — all three are
+   * required and non-blank on the backend, and the local non-blank check is the form's job, not
+   * this transport's. The block `token` travels as its own encoded path segment.
+   */
+  async resolveContradictionBlock(
+    stackId: string,
+    token: string,
+    input: { resolution: ContradictionBlockResolution; reason: string; actor: string },
+  ): Promise<ContradictionBlockResolveResult> {
+    const body = await this.json<unknown>(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/contradiction-blocks/${encodeURIComponent(token)}/resolve`,
+      { resolution: input.resolution, reason: input.reason, actor: input.actor },
+      undefined,
+      (response) => this.contradictionErrorFrom(response),
+    );
+    return readContradictionBlockResolveResult(body);
+  }
+
   /**
    * One request.
    *
@@ -670,6 +791,47 @@ export class ApiClient {
     // envelope only spares us its generic message.
     if (response.status === 401) this.reportUnauthorized();
     return new ApiError(response.status, envelope.code, envelope.message);
+  }
+
+  /**
+   * An error from the contradiction routes, told in the backend's own words.
+   *
+   * The routes on the other side of R1-R5 answer FastAPI's envelopes: `{detail: "<msg>"}` on
+   * 404 and 409, and `{detail: [{type, loc, msg, input}]}` on 422. The shared `errorFrom` reads
+   * only `{error, message}`, so without this a 409 "finding 'f-1' is already resolved" would
+   * reach the screen as `request failed with 409` — a status code and nothing to act on, in the
+   * exact place where the sentence is what tells a person the finding was already answered.
+   *
+   * The 422 case takes the FIRST entry's `msg` on purpose: FastAPI lists one entry per rejected
+   * field, and the first is the one the request hit first. A detail that is blank, empty or of
+   * another shape falls through to `errorFrom`, so every other envelope keeps the copy it always
+   * had — and the response is cloned so the body survives for that fallback.
+   *
+   * Used ONLY by the five contradiction calls: no sibling route's mapping changes.
+   */
+  private async contradictionErrorFrom(response: Response): Promise<ApiError> {
+    let detailMessage: string | undefined;
+    try {
+      const body: unknown = await response.clone().json();
+      const record =
+        typeof body === "object" && body !== null && !Array.isArray(body)
+          ? (body as { detail?: unknown })
+          : undefined;
+      const detail = record?.detail;
+      if (typeof detail === "string" && detail.trim() !== "") {
+        if (response.status === 404 || response.status === 409) detailMessage = detail;
+      } else if (Array.isArray(detail) && response.status === 422) {
+        const first: unknown = detail[0];
+        if (typeof first === "object" && first !== null) {
+          const msg = (first as { msg?: unknown }).msg;
+          if (typeof msg === "string" && msg.trim() !== "") detailMessage = msg;
+        }
+      }
+    } catch {
+      // Not JSON, or not a detail envelope: `errorFrom` owns the rest.
+    }
+    if (detailMessage === undefined) return this.errorFrom(response);
+    return new ApiError(response.status, undefined, detailMessage);
   }
 
   private async errorFrom(response: Response): Promise<ApiError> {

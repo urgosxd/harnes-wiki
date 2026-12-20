@@ -589,3 +589,329 @@ describe("pollIngestJob: the loop's options reach the loop", () => {
     ).resolves.toMatchObject({ reason: "unknown" });
   });
 });
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * The five contradiction calls are the whole surface of this data layer, and each one has a
+ * fact that can break silently:
+ *
+ *  - the PATH carries `stackId`, `findingId` and the block `token`, and every segment is
+ *    percent-encoded so an id with a slash or a space cannot address another route;
+ *  - R2's body is `{status}` and NOTHING else — the contract asks for no reason and no actor,
+ *    and a stray key is a rejected request;
+ *  - R3 sends NO body at all, not even `{}`;
+ *  - R4 defaults to `status=open`, because a listing with no filter would otherwise leave the
+ *    quarantine surface with nothing to show;
+ *  - R5 sends exactly the three required fields `{resolution, reason, actor}`.
+ */
+describe("contradiction actions (R1-R5)", () => {
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  const FINDING = {
+    stackId: "stack-1",
+    findingId: "f-1",
+    rule: "contradicts-command",
+    threat: "MEDIUM",
+    tier: "tier-1",
+    class: "entity",
+    subject: "install",
+    message: '"a" contradicts "b"',
+    confidence: 0.9,
+    classification: "direct",
+    severityBand: "medium",
+    explanation: "both cannot hold",
+    evidenceFingerprint: "fp-1",
+    status: "reported",
+    resolvedAt: null,
+    runs: 2,
+    firstSeenAt: "2026-01-01T00:00:00.000Z",
+    lastSeenAt: "2026-01-02T00:00:00.000Z",
+  };
+
+  it("listContradictions reads GET /stacks/:stackId/contradictions with the segment encoded", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => reply(200, [FINDING]));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.listContradictions("stack/with space")).resolves.toEqual([FINDING]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack%2Fwith%20space/contradictions");
+    expect(init.method).toBe("GET");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("resolveContradiction posts ONLY {status} to the encoded finding path", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, {
+        outcome: "resolved",
+        findingId: "f/1",
+        status: "mark_disputed",
+        reason: "both claims stay visible",
+        resolvedAt: "2026-01-02T00:00:00.000Z",
+        message: "finding f/1 marked disputed",
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.resolveContradiction("stack 1", "f/1", "mark_disputed")).resolves.toMatchObject({
+      outcome: "resolved",
+      status: "mark_disputed",
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack%201/contradictions/f%2F1/resolve");
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body).toEqual({ status: "mark_disputed" });
+    expect(Object.keys(body)).toEqual(["status"]);
+  });
+
+  it("acceptFinding posts to /findings/:id/accept with NO body at all", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, {
+        outcome: "accepted",
+        findingId: "f 1",
+        rule: "contradicts-command",
+        reason: "the lower-threat claim was kept",
+        findingCount: 3,
+        acceptedCount: 1,
+        message: "accepted 1 of 3",
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.acceptFinding("stack-1", "f 1")).resolves.toMatchObject({
+      outcome: "accepted",
+      acceptedCount: 1,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack-1/findings/f%201/accept");
+    expect(init.method).toBe("POST");
+    // `{}` is a body; the contract asks for none. The transport must send nothing.
+    expect(init.body).toBeUndefined();
+    expect((init.headers as Record<string, string>)["content-type"]).toBeUndefined();
+  });
+
+  it("listContradictionBlocks defaults to status=open and honours the chosen status", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => reply(200, []));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await api.listContradictionBlocks("stack-1");
+    await api.listContradictionBlocks("stack-1", "justified");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [defaultUrl, defaultInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(defaultUrl).toBe("/api/stacks/stack-1/contradiction-blocks?status=open");
+    expect(defaultInit.method).toBe("GET");
+    expect(defaultInit.body).toBeUndefined();
+    const [chosenUrl] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(chosenUrl).toBe("/api/stacks/stack-1/contradiction-blocks?status=justified");
+  });
+
+  it("resolveContradictionBlock posts exactly {resolution, reason, actor} to the encoded token path", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, {
+        outcome: "resolved",
+        token: "tok/en 1",
+        findingId: "f-1",
+        status: "justified",
+        reason: "checked by hand",
+        note: null,
+        resolvedAt: "2026-01-02T00:00:00.000Z",
+        message: "block tok/en 1 justified",
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(
+      api.resolveContradictionBlock("stack-1", "tok/en 1", {
+        resolution: "justified",
+        reason: "checked by hand",
+        actor: "ana",
+      }),
+    ).resolves.toMatchObject({ token: "tok/en 1", status: "justified" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack-1/contradiction-blocks/tok%2Fen%201/resolve");
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body).toEqual({ resolution: "justified", reason: "checked by hand", actor: "ana" });
+    expect(Object.keys(body).sort()).toEqual(["actor", "reason", "resolution"]);
+  });
+});
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * The backend on the other side of these routes answers `{detail: "<msg>"}` on 404/409 and
+ * `{detail: [{type, loc, msg, input}]}` on 422 — FastAPI's envelope, not the `{error: {code,
+ * message}}` one the rest of this client reads. Without a detail-aware mapper a 409 "finding is
+ * already resolved" reaches the screen as `request failed with 409`, which tells a person
+ * nothing about what happened.
+ *
+ * The narrowing is the other half of the rule: the mapper belongs to the five contradiction
+ * calls ONLY. Every other route keeps `errorFrom`'s copy byte-identical, so a 404 `{detail}`
+ * on a sibling call is asserted to still take the old path.
+ */
+describe("contradiction errors carry the backend's detail (S17)", () => {
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  async function caught(promise: Promise<unknown>): Promise<ApiError> {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof ApiError) return error;
+      throw error;
+    }
+    throw new Error("expected the call to reject");
+  }
+
+  it("surfaces a 404 detail string verbatim on listContradictions", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(404, { detail: "Stack 'stack-1' not found" }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.listContradictions("stack-1"));
+    expect(error.status).toBe(404);
+    expect(error.message).toBe("Stack 'stack-1' not found");
+    expect(error.code).toBeUndefined();
+  });
+
+  it("surfaces a 409 detail string verbatim on resolveContradiction", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(409, { detail: "finding 'f-1' is already resolved" }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.resolveContradiction("stack-1", "f-1", "keep_both"));
+    expect(error.status).toBe(409);
+    expect(error.message).toBe("finding 'f-1' is already resolved");
+    expect(error.code).toBeUndefined();
+  });
+
+  it("surfaces the first 422 detail entry's msg", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(422, {
+        detail: [
+          {
+            type: "value_error",
+            loc: ["body", "reason"],
+            msg: "Value error, reason must not be blank",
+            input: "",
+          },
+          {
+            type: "literal_error",
+            loc: ["body", "resolution"],
+            msg: "Input should be 'justified' or 'rejected'",
+            input: "maybe",
+          },
+        ],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(
+      api.resolveContradictionBlock("stack-1", "tok-1", {
+        resolution: "justified",
+        reason: "   ",
+        actor: "ana",
+      }),
+    );
+    expect(error.status).toBe(422);
+    expect(error.message).toBe("Value error, reason must not be blank");
+  });
+
+  it("surfaces a 422 literal_error msg on resolveContradiction", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(422, {
+        detail: [
+          {
+            type: "literal_error",
+            loc: ["body", "status"],
+            msg: "Input should be 'keep_both', 'mark_disputed', 'supersede', 'reject_claim', 'request_more_evidence' or 'human_review'",
+            input: "nope",
+          },
+        ],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.resolveContradiction("stack-1", "f-1", "keep_both"));
+    expect(error.status).toBe(422);
+    expect(error.message).toBe(
+      "Input should be 'keep_both', 'mark_disputed', 'supersede', 'reject_claim', 'request_more_evidence' or 'human_review'",
+    );
+  });
+
+  it("surfaces a 404 detail string on acceptFinding too", async () => {
+    const fetchMock = vi.fn(async () => reply(404, { detail: "block 'tok-1' not found" }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.acceptFinding("stack-1", "f-1"));
+    expect(error.status).toBe(404);
+    expect(error.message).toBe("block 'tok-1' not found");
+  });
+
+  it("falls back to the shared formatter for the chat-style error envelope", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(404, { error: "not_found", message: "from the error envelope" }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.listContradictions("stack-1"));
+    expect(error.status).toBe(404);
+    expect(error.code).toBe("not_found");
+    expect(error.message).toBe("from the error envelope");
+  });
+
+  it("falls back when detail is blank, empty or not the expected shape", async () => {
+    const cases: Array<[number, unknown, string]> = [
+      [409, { detail: "   " }, "request failed with 409"],
+      [422, { detail: [] }, "request failed with 422"],
+      [404, { detail: 7 }, "request failed with 404"],
+      [409, { error: { code: "job_changed", message: "from ingest envelope" } }, "request failed with 409"],
+    ];
+    for (const [status, body, expected] of cases) {
+      const fetchMock = vi.fn(async () => reply(status, body));
+      const api = client(fetchMock as unknown as typeof fetch);
+      const error = await caught(api.listContradictions("stack-1"));
+      expect(error.status).toBe(status);
+      expect(error.message).toBe(expected);
+    }
+  });
+
+  it("keeps the status-only message when the body is not JSON", async () => {
+    const fetchMock = vi.fn(async () => new Response("not json", { status: 404 }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.listContradictions("stack-1"));
+    expect(error.status).toBe(404);
+    expect(error.message).toBe("request failed with 404");
+  });
+
+  it("leaves every other route on the shared mapper: a 404 detail string stays generic", async () => {
+    // The detail-aware mapping belongs to the contradiction calls only. A sibling read that
+    // receives the same FastAPI body keeps the copy it always had.
+    const fetchMock = vi.fn(async () => reply(404, { detail: "Stack 'x' not found" }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.listStackIds());
+    expect(error.status).toBe(404);
+    expect(error.message).toBe("request failed with 404");
+  });
+});
