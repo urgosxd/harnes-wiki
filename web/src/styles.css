@@ -1684,6 +1684,68 @@ body {
 }
 
 /*
+ * THE QUARANTINE: the HIGH half, a section of its own inside the actions block.
+ *
+ * Separated by a rule and a heading rather than by a colour, exactly like the inert contradiction
+ * block: the notice is what tells a reader these findings are quarantined, so it is text, not tone.
+ */
+.contradiction-actions__quarantine {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+}
+
+.contradiction-actions__heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.contradiction-actions__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contradiction-actions__block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.contradiction-actions__form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.contradiction-actions__resolution {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.contradiction-actions__legend {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  padding: 0;
+}
+
+/*
  * THE FINDINGS PAGE'S OWN SECTION, wrapped so the dimension's box has a node of its own to name.
  * It adds no box of its own: the page inside it keeps its look, its door and its rules.
  */

@@ -1,7 +1,7 @@
 /**
  * @file src/components/contradiction-actions.tsx
- * @description The MEDIUM half of the contradiction surface: the R1 listing, the R2 resolve
- * actions and the R3 accept action.
+ * @description The contradiction surface: the R1 listing, the R2 resolve actions and the R3 accept
+ * action for MEDIUM findings, and the R4 block listing with the R5 resolve form for HIGH ones.
  *
  * ## Why this is a sibling component and not a change inside `DimensionContradictions`
  *
@@ -24,6 +24,22 @@
  * facts are the backend's, and both are the transport's (`ApiClient`), which is why this component
  * passes a status and never assembles a payload itself.
  *
+ * ## The HIGH half is a QUARANTINE, and it is only requested when one exists
+ *
+ * A HIGH finding is not resolved by picking an action: the compile QUARANTINES it, and the block
+ * that holds it is answered with a `resolution`, a `reason` and an `actor`. So the block listing
+ * (R4) is requested ONLY when the loaded R1 list carries at least one `HIGH` finding — a Stack
+ * with none never sees that request, and the section that explains the quarantine is not drawn
+ * at all. Each block is listed with the fields the payload published, and its form exists only
+ * where the payload published the `token` R5 resolves by.
+ *
+ * ## Locally blank is never sent
+ *
+ * R5 requires all three of `resolution`, `reason` and `actor` non-blank. The form checks that
+ * BEFORE anything leaves the browser: a blank or whitespace-only field, or a resolution nobody
+ * chose, shows the local message and issues NO request. Sending it and letting the backend
+ * answer 422 would turn a field the user forgot into a server refusal about the same form.
+ *
  * ## A 200 can still say no
  *
  * `{outcome: "refused"}` is a 200 with a refusal inside it, and the server's own `message` is what
@@ -39,10 +55,13 @@
  * those values have.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { ApiClient } from "../lib/api.ts";
 import {
+  CONTRADICTION_BLOCK_RESOLUTIONS,
   CONTRADICTION_RESOLVE_STATUSES,
+  type ContradictionBlock,
+  type ContradictionBlockResolution,
   type ContradictionFinding,
   type ContradictionResolveStatus,
 } from "../lib/contradictions.ts";
@@ -69,6 +88,18 @@ type ListPhase =
   | { kind: "error"; message: string };
 
 /**
+ * What the R4 block listing currently is.
+ *
+ * `idle` is the state a Stack with no HIGH finding stays in: the listing was never asked for, and
+ * there is nothing to draw — not an empty list, not an error.
+ */
+type BlocksPhase =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "ready"; blocks: readonly ContradictionBlock[] }
+  | { kind: "error"; message: string };
+
+/**
  * What one row's last request ended as, keyed by the finding it belongs to.
  *
  * The key is the `findingId` and not the row's position: an action is only ever offered for a
@@ -80,6 +111,43 @@ type RowState =
   | { kind: "error"; message: string }
   | { kind: "outcome"; message: string };
 
+/** What one block's R5 form currently is, keyed by its `token`. */
+type BlockState =
+  | { kind: "invalid" }
+  | { kind: "pending" }
+  | { kind: "error"; message: string }
+  | { kind: "outcome"; message: string };
+
+/** One block's form fields, as the user has filled them so far. */
+interface BlockDraft {
+  /** Absent until a radio is chosen: nothing is decided on the user's behalf. */
+  readonly resolution: ContradictionBlockResolution | undefined;
+  readonly reason: string;
+  readonly actor: string;
+}
+
+const EMPTY_DRAFT: BlockDraft = { resolution: undefined, reason: "", actor: "" };
+
+/**
+ * One wire field of a block, named the way the payload names it.
+ *
+ * A field the payload did not publish has no element at all: absence is drawn as absence. A
+ * published `null` (the contract sends `note: null`) is drawn as the JSON token `null` rather than
+ * as an empty string, because "the payload said null" and "the payload said nothing" are two
+ * different readings of the same screen.
+ */
+function WireField({ field, value }: { field: string; value: string }): ReactElement {
+  return (
+    <span
+      className="contradiction-actions__field"
+      data-testid="contradiction-actions-block-field"
+      data-field={field}
+    >
+      {ingestText("lintContradictionsActionsFieldRow")(field, value)}
+    </span>
+  );
+}
+
 /** The server's own sentence, because it is the part a person can act on. */
 function refusalOf(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -89,6 +157,11 @@ function refusalOf(error: unknown): string {
 export function ContradictionActions({ client, stackId }: ContradictionActionsProps) {
   const [phase, setPhase] = useState<ListPhase>({ kind: "loading" });
   const [rows, setRows] = useState<Readonly<Record<string, RowState>>>({});
+  const [blocks, setBlocks] = useState<BlocksPhase>({ kind: "idle" });
+  /** Bumped by a successful R5 answer, so the block listing is re-read and never left stale. */
+  const [blocksReload, setBlocksReload] = useState(0);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, BlockDraft>>>({});
+  const [blockStates, setBlockStates] = useState<Readonly<Record<string, BlockState>>>({});
   /**
    * The in-flight guard, as a ref and not as the rendered state.
    *
@@ -97,6 +170,8 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
    * blocks another row.
    */
   const inFlight = useRef<Set<string>>(new Set());
+  /** The same guard for one block's R5 answer, keyed by its `token`. */
+  const blocksInFlight = useRef<Set<string>>(new Set());
 
   /*
     The listing is what this surface is: it loads on mount and again after every successful
@@ -177,6 +252,103 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
       const result = await client.acceptFinding(stackId, findingId);
       return { message: result.message };
     });
+
+  /** A HIGH finding anywhere in the listing is what makes the quarantine surface exist at all. */
+  const hasHigh =
+    phase.kind === "ready" && phase.findings.some((finding) => finding.threat === "HIGH");
+
+  /*
+    R4, requested ONLY for a Stack whose listing carries a HIGH finding.
+
+    Nothing here asks for blocks on a Stack whose findings are MEDIUM or LOW: no HIGH means no
+    quarantine, and a request nobody needs would be a network call invented by a screen. The
+    listing replaces itself after a successful R5 answer (`blocksReload`), and while it re-reads,
+    the previous list stays on screen instead of blanking out under the outcome line.
+  */
+  useEffect(() => {
+    if (!hasHigh) {
+      setBlocks((previous) => (previous.kind === "idle" ? previous : { kind: "idle" }));
+      return;
+    }
+    let cancelled = false;
+    setBlocks((previous) => (previous.kind === "ready" ? previous : { kind: "loading" }));
+    client.listContradictionBlocks(stackId).then(
+      (list) => {
+        if (!cancelled) setBlocks({ kind: "ready", blocks: list });
+      },
+      (error: unknown) => {
+        if (!cancelled) setBlocks({ kind: "error", message: refusalOf(error) });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [hasHigh, client, stackId, blocksReload]);
+
+  /** One block's draft, with the ONE field the caller is changing replaced. */
+  const updateDraft = (token: string, patch: Partial<BlockDraft>): void => {
+    setDrafts((previous) => ({
+      ...previous,
+      [token]: { ...(previous[token] ?? EMPTY_DRAFT), ...patch },
+    }));
+  };
+
+  /**
+   * One R5 answer, from the submit to the outcome line.
+   *
+   * The three fields are checked HERE, before anything leaves the browser: `resolution` must have
+   * been chosen and `reason`/`actor` must be non-blank after trimming. A failure shows the local
+   * message and returns without touching the transport — a 422 from the backend about the same
+   * blank field would be a server refusal for a mistake the form can see for itself. The trimmed
+   * values are what travel: a blank-by-whitespace field is exactly what the contract rejects.
+   */
+  const submitBlock = async (token: string): Promise<void> => {
+    const draft = drafts[token] ?? EMPTY_DRAFT;
+    const resolution = draft.resolution;
+    const reason = draft.reason.trim();
+    const actor = draft.actor.trim();
+
+    if (resolution === undefined || reason === "" || actor === "") {
+      setBlockStates((previous) => ({ ...previous, [token]: { kind: "invalid" } }));
+      return;
+    }
+
+    if (blocksInFlight.current.has(token)) return;
+    blocksInFlight.current.add(token);
+    setBlockStates((previous) => ({ ...previous, [token]: { kind: "pending" } }));
+
+    try {
+      const result = await client.resolveContradictionBlock(stackId, token, {
+        resolution,
+        reason,
+        actor,
+      });
+
+      if (result.message !== undefined) {
+        setBlockStates((previous) => ({
+          ...previous,
+          [token]: { kind: "outcome", message: result.message as string },
+        }));
+      } else {
+        setBlockStates((previous) => {
+          const next = { ...previous };
+          delete next[token];
+          return next;
+        });
+      }
+
+      // The answer changed the quarantine, so the listing is re-read for the same reason the
+      // finding listing is: what is on screen has to be what the server now holds.
+      setBlocksReload((count) => count + 1);
+    } catch (error: unknown) {
+      setBlockStates((previous) => ({
+        ...previous,
+        [token]: { kind: "error", message: refusalOf(error) },
+      }));
+    } finally {
+      blocksInFlight.current.delete(token);
+    }
+  };
 
   return (
     <section
@@ -336,6 +508,203 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
             );
           })}
         </ul>
+      )}
+
+      {/*
+        THE QUARANTINE, drawn only for a Stack whose listing carries a HIGH finding.
+
+        The notice comes first and is not a tooltip: a reader has to know that these are the
+        contradictions the compile QUARANTINED, that the quarantine is what blocks progress, and
+        that the block listed below is where the answer token lives. The blocks themselves are
+        listed as the payload published them, and the R5 form exists only on a block that carries
+        a `token` — the identity R5 resolves by.
+      */}
+      {hasHigh && (
+        <section
+          className="contradiction-actions__quarantine"
+          data-testid="contradiction-actions-quarantine"
+          aria-label={ingestText("lintContradictionsActionsQuarantineTitle")}
+        >
+          <h4 className="contradiction-actions__heading">
+            {ingestText("lintContradictionsActionsQuarantineTitle")}
+          </h4>
+          <p className="contradiction-actions__notice" data-testid="contradiction-actions-quarantine-notice">
+            {ingestText("lintContradictionsActionsQuarantineNotice")}
+          </p>
+
+          {blocks.kind === "loading" && (
+            <p className="jobs-panel__hint" data-testid="contradiction-actions-blocks-loading">
+              {ingestText("lintContradictionsActionsBlocksLoading")}
+            </p>
+          )}
+
+          {blocks.kind === "error" && (
+            <p
+              className="contradiction-actions__notice"
+              role="status"
+              data-testid="contradiction-actions-blocks-error"
+            >
+              {ingestText("lintContradictionsActionsBlocksError")(blocks.message)}
+            </p>
+          )}
+
+          {blocks.kind === "ready" && blocks.blocks.length === 0 && (
+            <p className="jobs-panel__hint" data-testid="contradiction-actions-blocks-empty">
+              {ingestText("lintContradictionsActionsBlocksEmpty")}
+            </p>
+          )}
+
+          {blocks.kind === "ready" && blocks.blocks.length > 0 && (
+            <ul className="contradiction-actions__blocks">
+              {blocks.blocks.map((block, position) => {
+                const token = block.token;
+                const draft = token === undefined ? undefined : (drafts[token] ?? EMPTY_DRAFT);
+                const blockState = token === undefined ? undefined : blockStates[token];
+                const blockPending = blockState?.kind === "pending";
+
+                return (
+                  <li
+                    key={token ?? `block-sin-token-${position}`}
+                    className="contradiction-actions__block"
+                    data-testid="contradiction-actions-block"
+                  >
+                    <SpacedParts as="p" className="contradiction-actions__fields">
+                      {block.token !== undefined && <WireField field="token" value={block.token} />}
+                      {block.findingId !== undefined && (
+                        <WireField field="findingId" value={block.findingId} />
+                      )}
+                      {block.status !== undefined && (
+                        <WireField field="status" value={block.status} />
+                      )}
+                      {block.note !== undefined && (
+                        <WireField field="note" value={block.note === null ? "null" : block.note} />
+                      )}
+                      {block.createdAt !== undefined && (
+                        <WireField field="createdAt" value={block.createdAt} />
+                      )}
+                    </SpacedParts>
+
+                    {token !== undefined && draft !== undefined && (
+                      <form
+                        className="contradiction-actions__form"
+                        data-testid="contradiction-actions-block-form"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void submitBlock(token);
+                        }}
+                      >
+                        <fieldset className="contradiction-actions__resolution">
+                          <legend className="contradiction-actions__legend">
+                            {ingestText("lintContradictionsActionsResolutionLegend")}
+                          </legend>
+                          {CONTRADICTION_BLOCK_RESOLUTIONS.map((resolution) => (
+                            <label key={resolution} className="jobs-panel__checkbox">
+                              <input
+                                type="radio"
+                                name={`contradiction-resolution-${token}`}
+                                value={resolution}
+                                data-testid={`contradiction-actions-resolution-${resolution}`}
+                                checked={draft.resolution === resolution}
+                                disabled={blockPending}
+                                onChange={() => updateDraft(token, { resolution })}
+                              />
+                              <span>{resolution}</span>
+                            </label>
+                          ))}
+                        </fieldset>
+
+                        <label className="jobs-panel__field">
+                          <span className="jobs-panel__label">
+                            {ingestText("lintContradictionsActionsReasonLabel")}
+                          </span>
+                          <input
+                            type="text"
+                            className="jobs-panel__input"
+                            data-testid="contradiction-actions-reason"
+                            value={draft.reason}
+                            disabled={blockPending}
+                            onChange={(event) => updateDraft(token, { reason: event.target.value })}
+                          />
+                        </label>
+
+                        <label className="jobs-panel__field">
+                          <span className="jobs-panel__label">
+                            {ingestText("lintContradictionsActionsActorLabel")}
+                          </span>
+                          <input
+                            type="text"
+                            className="jobs-panel__input"
+                            data-testid="contradiction-actions-actor"
+                            value={draft.actor}
+                            disabled={blockPending}
+                            onChange={(event) => updateDraft(token, { actor: event.target.value })}
+                          />
+                        </label>
+
+                        <button
+                          type="submit"
+                          className="button button--primary"
+                          data-testid="contradiction-actions-submit"
+                          disabled={blockPending}
+                        >
+                          {blockPending
+                            ? ingestText("lintContradictionsActionsBlockSubmitting")
+                            : ingestText("lintContradictionsActionsBlockSubmit")}
+                        </button>
+
+                        {/* The effect, beside the control that causes it: one raises the
+                            quarantine and the other keeps it. */}
+                        <p className="jobs-panel__hint" data-testid="contradiction-actions-effect">
+                          {ingestText("lintContradictionsActionsEffect")}
+                        </p>
+
+                        {blockState?.kind === "invalid" && (
+                          <p
+                            className="contradiction-actions__notice"
+                            role="status"
+                            data-testid="contradiction-actions-validation"
+                          >
+                            {ingestText("lintContradictionsActionsBlockValidation")}
+                          </p>
+                        )}
+
+                        {blockState?.kind === "pending" && (
+                          <p
+                            className="contradiction-actions__pending"
+                            role="status"
+                            data-testid="contradiction-actions-block-pending"
+                          >
+                            {ingestText("lintContradictionsActionsBlockSubmitting")}
+                          </p>
+                        )}
+
+                        {blockState?.kind === "error" && (
+                          <p
+                            className="contradiction-actions__notice"
+                            role="status"
+                            data-testid="contradiction-actions-block-error"
+                          >
+                            {ingestText("lintContradictionsActionsBlockError")(blockState.message)}
+                          </p>
+                        )}
+
+                        {blockState?.kind === "outcome" && (
+                          <p
+                            className="contradiction-actions__outcome"
+                            role="status"
+                            data-testid="contradiction-actions-block-outcome"
+                          >
+                            {blockState.message}
+                          </p>
+                        )}
+                      </form>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       )}
     </section>
   );

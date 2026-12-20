@@ -1440,6 +1440,60 @@ export const INGEST_TEXTS = {
      */
     lintContradictionsActionsError: (said: string) =>
       `La acción no se pudo completar. El servidor dijo: ${said}`,
+
+    // -----------------------------------------------------------------------
+    // THE QUARANTINE: the HIGH half — R4 blocks and the R5 answer form
+
+    /** The quarantine section's own heading, and its accessible name. `HIGH` is wire vocabulary. */
+    lintContradictionsActionsQuarantineTitle: "Cuarentena de contradicciones HIGH",
+    /**
+     * THE NOTICE, and it has to carry three facts before any control is read:
+     *
+     *  1. these contradictions are QUARANTINED;
+     *  2. the quarantine is what BLOCKS progress;
+     *  3. each listed block carries the `token` the answer is sent with.
+     *
+     * `block` and `token` stay in English: they are the payload's own names for the record and
+     * the identity, and a reader who saw `ficha` here could not match it against anything.
+     */
+    lintContradictionsActionsQuarantineNotice:
+      "Estas contradicciones HIGH están en cuarentena: la cuarentena es lo que bloquea el avance " +
+      "de este Stack. Cada block listado trae el token con el que se responde.",
+    /** The R4 listing is on its way. */
+    lintContradictionsActionsBlocksLoading: "Cargando los blocks en cuarentena…",
+    /** R4 answered with an empty array: no block is quarantined, which is an answer. */
+    lintContradictionsActionsBlocksEmpty: "Este Stack no informa blocks en cuarentena.",
+    /** The R4 listing could not be read; `said` is the server's sentence, verbatim. */
+    lintContradictionsActionsBlocksError: (said: string) =>
+      `No se pudieron cargar los blocks en cuarentena. El servidor dijo: ${said}`,
+    /** The R5 resolution control's legend. `resolution` is the body's own key. */
+    lintContradictionsActionsResolutionLegend: "resolution",
+    /** The R5 `reason` field's label: the wire's own key name, quoted and not translated. */
+    lintContradictionsActionsReasonLabel: "reason",
+    /** The R5 `actor` field's label: the wire's own key name, quoted and not translated. */
+    lintContradictionsActionsActorLabel: "actor",
+    /** The R5 submit. `block` is wire vocabulary. */
+    lintContradictionsActionsBlockSubmit: "Responder el block",
+    /** While the R5 answer is out: the submit is disabled and its label says so. */
+    lintContradictionsActionsBlockSubmitting: "Enviando la respuesta…",
+    /**
+     * THE EFFECT OF EACH RESOLUTION, beside the control that causes it.
+     *
+     * The two tokens are the contract's and stay verbatim: `justified` LIFTS the quarantine and
+     * `rejected` KEEPS it. Two symmetric words with opposite effects are exactly what a reader
+     * must not have to guess.
+     */
+    lintContradictionsActionsEffect:
+      "justified levanta la cuarentena; rejected la sostiene.",
+    /**
+     * THE LOCAL REFUSAL, before any request leaves the browser: all three fields are required and
+     * must be non-blank after trimming, and the field names are the body's own keys.
+     */
+    lintContradictionsActionsBlockValidation:
+      "Faltan datos: resolution, reason y actor son obligatorios y no pueden quedar en blanco.",
+    /** A refused R5 answer, in the server's own words (404 block_not_found, 409 already_resolved, 409 unanswerable). */
+    lintContradictionsActionsBlockError: (said: string) =>
+      `La respuesta no se pudo completar. El servidor dijo: ${said}`,
   },
 } as const;
 
