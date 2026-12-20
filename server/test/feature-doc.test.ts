@@ -327,6 +327,7 @@ if (inCheckout) {
       evaluatedDocuments.sort(),
       [
         "chat-jump-to-latest.md",
+        "contradiction-actions-web.md",
         "ingest-dimensions-array.md",
         "ingest-dimensions-union.md",
         "ingest-follow-resilience.md",
