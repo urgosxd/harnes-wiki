@@ -4,7 +4,7 @@ import { EntityOverrides } from "./entity-overrides.tsx";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
 import { ApiClient } from "../lib/api.ts";
 import type { SourceDocument, StackRelationship } from "../lib/relationships.ts";
-import { ingestText } from "../lib/ingest-texts.ts";
+import { INGEST_TEXTS, entityOverridesUpdateWikiStateMessage, ingestText } from "../lib/ingest-texts.ts";
 import type { UseIngestResult } from "../lib/use-ingest.ts";
 
 /**
@@ -1143,22 +1143,37 @@ function retiredEdgeEntries(row: HTMLElement): Array<Array<[string | null, strin
   );
 }
 
-/** The exact S7 literal, copied character for character from the spec and not from the key. */
-const HONEST_LITERAL =
+/**
+ * The S7 literal AS IT STOOD before S12-S14 superseded it, copied from the spec and not the key.
+ *
+ * It is pinned here only to prove it is GONE: the per-state copy replaced the single sentence, and
+ * its surviving clause (`la arista retirada deja de servirse en el grafo`) is now the always-visible
+ * retired-edges notice. Keeping the old sentence as a check is what makes a stale re-render fail.
+ */
+const SUPERSEDED_HONEST_LITERAL =
   "la arista retirada deja de servirse en el grafo; la prosa de la pagina se corrige por la via wiki";
 
+/** The surviving clause S14 keeps, verbatim from the spec. */
+const RETIRED_EDGES_NOTICE_LITERAL = "la arista retirada deja de servirse en el grafo";
+
 describe("EntityOverrides: the document source update action (S6/S7/S8)", () => {
-  it("renders the mandatory honest notice as a visible paragraph inside the document row", async () => {
+  it("renders the retired-edges notice as a visible paragraph, and the superseded literal is gone", async () => {
     const { client } = surface({ documents: [doc()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
 
     const row = await screen.findByTestId("entity-overrides-document-row");
-    const notice = within(row).getByTestId("entity-overrides-update-honest-notice");
+    const notice = within(row).getByTestId("entity-overrides-update-retired-edges-notice");
     expect(notice.tagName).toBe("P");
-    expect(notice.textContent).toBe(HONEST_LITERAL);
-    expect(notice.textContent).toBe(ingestText("entityOverridesUpdateHonestNotice"));
+    expect(notice.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
+    expect(notice.textContent).toBe(ingestText("entityOverridesUpdateRetiredEdgesNotice"));
     // A visible paragraph, not a tooltip: no `title` carries the sentence instead.
     expect(notice.getAttribute("title")).toBeNull();
+    // The old full S7 literal is gone from the row, and so are its element and its copy key.
+    expect(row.textContent).not.toContain(SUPERSEDED_HONEST_LITERAL);
+    expect(within(row).queryByTestId("entity-overrides-update-honest-notice")).toBeNull();
+    expect("entityOverridesUpdateHonestNotice" in INGEST_TEXTS.es).toBe(false);
+    // The surviving clause was the first half of what it replaced, and it is always visible.
+    expect(SUPERSEDED_HONEST_LITERAL).toContain(RETIRED_EDGES_NOTICE_LITERAL);
   });
 
   it("refuses a submit with no file locally and sends ZERO requests", async () => {
@@ -1486,6 +1501,267 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
       expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "PUT"]);
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// 7b. The per-state copy of the source update result (S13/S14/S15/S16)
+// ---------------------------------------------------------------------------
+
+/**
+ * The four sentences S14 fixes, copied character for character from the spec and NOT from the key.
+ *
+ * The four are separate keys on purpose: `unchanged` must never borrow the `not_linked` wording
+ * (`no alimenta una página`), and neither may answer as the neutral unknown sentence.
+ */
+const WIKI_UPDATED_LITERAL =
+  "actualizado; recompilá la página para regenerar la prosa con el botón «Recompilar»";
+const WIKI_NOT_LINKED_LITERAL =
+  "este documento no alimenta una página wiki; la prosa no se regenera desde acá";
+const WIKI_UNCHANGED_LITERAL = "sin cambios: el contenido es idéntico al actual";
+const WIKI_UNKNOWN_LITERAL =
+  "sin estado informado: la respuesta no dice si el documento alimenta una página wiki";
+
+/** The one write the source update is allowed to leave: a single PUT to the document's own path. */
+const ONE_PUT = [`PUT /api/stacks/${STACK_ID}/documents/${encodeURIComponent(DOC_ID)}`];
+
+/** Every recorded call that is not a read, as `METHOD url`, so the count is visible. */
+function writeCalls(seen: readonly Seen[]): string[] {
+  return seen
+    .filter((entry) => entry.method !== "GET")
+    .map((entry) => `${entry.method} ${entry.url}`);
+}
+
+/**
+ * Any compile request at all: the POST an ingest/recompile travels by, the jobs path, or a URL
+ * that names a compile. S15 forbids the surface from triggering one after the 200.
+ */
+function compileCalls(seen: readonly Seen[]): Seen[] {
+  return seen.filter(
+    (entry) =>
+      entry.method === "POST" ||
+      entry.url.includes("/ingest/jobs") ||
+      entry.url.toLowerCase().includes("compile"),
+  );
+}
+
+/** Drives the confirmed source update over a recording transport and answers the document row. */
+async function runConfirmedUpdate(body: unknown): Promise<{ row: HTMLElement; seen: Seen[] }> {
+  const { client, seen } = surface({ documents: [doc()], onWrite: () => json(body) });
+  render(<EntityOverrides client={client} stackId={STACK_ID} />);
+  const row = await screen.findByTestId("entity-overrides-document-row");
+  // The BEFORE side of the write filter: only the two mount GETs have happened.
+  expect(writeCalls(seen)).toEqual([]);
+  expect(compileCalls(seen)).toEqual([]);
+
+  chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
+  fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+  fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+  return { row, seen };
+}
+
+describe("EntityOverrides: the source update result's per-state copy (S13/S14/S15/S16)", () => {
+  interface StateCase {
+    readonly name: string;
+    readonly body: unknown;
+    readonly literal: string;
+    readonly key:
+      | "entityOverridesUpdateWikiStateUpdated"
+      | "entityOverridesUpdateWikiStateNotLinked"
+      | "entityOverridesUpdateWikiStateUnchanged";
+  }
+
+  const stateCases: readonly StateCase[] = [
+    {
+      name: 'the wire token "updated"',
+      body: {
+        documentId: DOC_ID,
+        sourceHash: "1".repeat(64),
+        chunks: 3,
+        retiredEdges: [],
+        wikiSourceUpdated: true,
+        wikiSource: "updated",
+      },
+      literal: WIKI_UPDATED_LITERAL,
+      key: "entityOverridesUpdateWikiStateUpdated",
+    },
+    {
+      name: 'the wire token "not_linked"',
+      body: {
+        documentId: DOC_ID,
+        sourceHash: "2".repeat(64),
+        chunks: 2,
+        retiredEdges: [],
+        wikiSourceUpdated: false,
+        wikiSource: "not_linked",
+      },
+      literal: WIKI_NOT_LINKED_LITERAL,
+      key: "entityOverridesUpdateWikiStateNotLinked",
+    },
+    {
+      name: 'the wire token "unchanged"',
+      body: {
+        documentId: DOC_ID,
+        sourceHash: "3".repeat(64),
+        chunks: 5,
+        retiredEdges: [],
+        wikiSourceUpdated: false,
+        wikiSource: "unchanged",
+      },
+      literal: WIKI_UNCHANGED_LITERAL,
+      key: "entityOverridesUpdateWikiStateUnchanged",
+    },
+  ];
+
+  for (const stateCase of stateCases) {
+    it(`renders the ${stateCase.name} sentence after the result and sends no compile request`, async () => {
+      const { row, seen } = await runConfirmedUpdate(stateCase.body);
+
+      const line = await within(row).findByTestId("entity-overrides-update-wiki-state");
+      expect(line.textContent).toBe(stateCase.literal);
+      expect(ingestText(stateCase.key)).toBe(stateCase.literal);
+
+      // AFTER the 200: exactly ONE PUT, and no compile request of any shape (S15).
+      expect(writeCalls(seen)).toEqual(ONE_PUT);
+      expect(compileCalls(seen)).toEqual([]);
+      expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(1);
+    });
+  }
+
+  interface FallbackCase {
+    readonly name: string;
+    readonly body: unknown;
+    readonly literal: string;
+  }
+
+  const fallbackCases: readonly FallbackCase[] = [
+    {
+      name: "the boolean fallback true (wikiSource absent)",
+      body: {
+        documentId: DOC_ID,
+        sourceHash: "4".repeat(64),
+        chunks: 3,
+        retiredEdges: [],
+        wikiSourceUpdated: true,
+      },
+      literal: WIKI_UPDATED_LITERAL,
+    },
+    {
+      name: "the boolean fallback false (wikiSource absent)",
+      body: {
+        documentId: DOC_ID,
+        sourceHash: "5".repeat(64),
+        chunks: 1,
+        retiredEdges: [],
+        wikiSourceUpdated: false,
+      },
+      literal: WIKI_NOT_LINKED_LITERAL,
+    },
+  ];
+
+  for (const fallbackCase of fallbackCases) {
+    it(`renders ${fallbackCase.name} and sends no compile request`, async () => {
+      const { row, seen } = await runConfirmedUpdate(fallbackCase.body);
+
+      const line = await within(row).findByTestId("entity-overrides-update-wiki-state");
+      expect(line.textContent).toBe(fallbackCase.literal);
+      expect(writeCalls(seen)).toEqual(ONE_PUT);
+      expect(compileCalls(seen)).toEqual([]);
+    });
+  }
+
+  it("shows the neutral unknown sentence when neither appended field is readable", async () => {
+    const { row, seen } = await runConfirmedUpdate({
+      documentId: DOC_ID,
+      sourceHash: "6".repeat(64),
+      chunks: 4,
+      retiredEdges: [],
+    });
+
+    const line = await within(row).findByTestId("entity-overrides-update-wiki-state");
+    expect(line.textContent).toBe(WIKI_UNKNOWN_LITERAL);
+    expect(ingestText("entityOverridesUpdateWikiStateUnknown")).toBe(WIKI_UNKNOWN_LITERAL);
+    expect(writeCalls(seen)).toEqual(ONE_PUT);
+    expect(compileCalls(seen)).toEqual([]);
+  });
+
+  it("never says «no alimenta una página» for unchanged, and never tells the reader to recompile", async () => {
+    const { row } = await runConfirmedUpdate({
+      documentId: DOC_ID,
+      sourceHash: "7".repeat(64),
+      chunks: 5,
+      retiredEdges: [],
+      wikiSourceUpdated: false,
+      wikiSource: "unchanged",
+    });
+
+    const line = await within(row).findByTestId("entity-overrides-update-wiki-state");
+    expect(line.textContent).toBe(WIKI_UNCHANGED_LITERAL);
+    expect(line.textContent).not.toContain("no alimenta una página");
+    expect(line.textContent).not.toContain("Recompilar");
+    expect(ingestText("entityOverridesUpdateWikiStateNotLinked")).not.toBe(
+      ingestText("entityOverridesUpdateWikiStateUnchanged"),
+    );
+  });
+
+  it("keeps the retired-edges notice visible before and after the result", async () => {
+    const { client, seen } = surface({
+      documents: [doc()],
+      onWrite: () =>
+        json({
+          documentId: DOC_ID,
+          sourceHash: "8".repeat(64),
+          chunks: 1,
+          retiredEdges: [],
+          wikiSourceUpdated: true,
+          wikiSource: "updated",
+        }),
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const row = await screen.findByTestId("entity-overrides-document-row");
+
+    const noticeBefore = within(row).getByTestId("entity-overrides-update-retired-edges-notice");
+    expect(noticeBefore.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
+
+    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+
+    await within(row).findByTestId("entity-overrides-update-outcome");
+    const noticeAfter = within(row).getByTestId("entity-overrides-update-retired-edges-notice");
+    expect(noticeAfter.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
+    // The per-state line sits AFTER the result, not in place of the retired-edges notice.
+    expect(await within(row).findByTestId("entity-overrides-update-wiki-state")).toBeDefined();
+    expect(writeCalls(seen)).toEqual(ONE_PUT);
+    expect(compileCalls(seen)).toEqual([]);
+  });
+
+  it("names the real per-document Recompilar control in the updated copy", () => {
+    // The control lives in IngestJobsPanel, per document, which mounts this component.
+    expect(ingestText("recompileDocument")).toBe("Recompilar");
+    expect(WIKI_UPDATED_LITERAL).toContain(`«${ingestText("recompileDocument")}»`);
+  });
+});
+
+describe("entityOverridesUpdateWikiStateMessage: the exhaustive tri-state dispatch (S14)", () => {
+  it("answers each state's copy, and the unknown copy for an absent state", () => {
+    expect(entityOverridesUpdateWikiStateMessage("updated")).toBe(WIKI_UPDATED_LITERAL);
+    expect(entityOverridesUpdateWikiStateMessage("not_linked")).toBe(WIKI_NOT_LINKED_LITERAL);
+    expect(entityOverridesUpdateWikiStateMessage("unchanged")).toBe(WIKI_UNCHANGED_LITERAL);
+    expect(entityOverridesUpdateWikiStateMessage(undefined)).toBe(WIKI_UNKNOWN_LITERAL);
+    // The dispatch reads the copy keys, so a key edited alone can never drift from the dispatch.
+    expect(entityOverridesUpdateWikiStateMessage("updated")).toBe(
+      ingestText("entityOverridesUpdateWikiStateUpdated"),
+    );
+    expect(entityOverridesUpdateWikiStateMessage("not_linked")).toBe(
+      ingestText("entityOverridesUpdateWikiStateNotLinked"),
+    );
+    expect(entityOverridesUpdateWikiStateMessage("unchanged")).toBe(
+      ingestText("entityOverridesUpdateWikiStateUnchanged"),
+    );
+    expect(entityOverridesUpdateWikiStateMessage(undefined)).toBe(
+      ingestText("entityOverridesUpdateWikiStateUnknown"),
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------

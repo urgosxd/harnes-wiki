@@ -31,7 +31,9 @@
  *    for by the caller as an argument instead (`describeIngesting(stageLabel(...))`).
  *  - It decides no state. `lintStateBody` and friends were `switch`es over a state in a
  *    component; the STATE is still `jobLintPresence`'s and `readDimensionLint`'s, and this
- *    module only answers "what does this state read as".
+ *    module only answers "what does this state read as". The ONE thing it takes from another
+ *    module is the TYPE of the source update's tri-state, imported with `import type` so it is
+ *    erased at run time and copy stays data with no runtime dependency at all.
  *  - It carries no markup, no class names and no test ids. A sentence is text.
  *
  * ## Neutral Spanish, and why the wire's own words are left alone
@@ -58,6 +60,15 @@
  * `informó 171 findings`, `errores: 769` is `errors: 769`, and the Spanish sentence around those
  * words stays Spanish. A `warning` on the wire never reaches the screen as `advertencia`.
  */
+
+/**
+ * TYPE-ONLY, and erased before a line of this module runs.
+ *
+ * The source update's tri-state is a CLOSED union declared where the wire keys are isolated
+ * (`relationships.ts`), and the dispatch table below is keyed by it so the compiler - not a test -
+ * is what catches a state with no sentence. Copy still imports no runtime value from anywhere.
+ */
+import type { DocumentSourceWikiState } from "./relationships.ts";
 
 /**
  * A COUNT AND THE WORD IT COUNTS, in both shapes.
@@ -1641,12 +1652,41 @@ export const INGEST_TEXTS = {
     /** The confirmation step's way back: no request is sent and the form stays as it was. */
     entityOverridesUpdateCancel: "Cancelar",
     /**
-     * THE HONEST NOTICE OF THE SOURCE UPDATE (S7), verbatim and visible: the retired edge stops
-     * being served in the graph, and the page's prose is fixed through the wiki instead — this
-     * action never rewrites the wiki page's body.
+     * THE SURVIVING CLAUSE OF THE SOURCE UPDATE NOTICE (S14), visible and always on: the retired
+     * edge stops being served in the graph, whatever the result's own state says afterwards.
+     *
+     * REPLACES the S7 key `entityOverridesUpdateHonestNotice`, whose full wording was exactly:
+     * "la arista retirada deja de servirse en el grafo; la prosa de la pagina se corrige por la via
+     * wiki". S7 is SUPERSEDED by S12-S14 of this document (`## Supersedes`): the second clause is
+     * no longer one sentence for every outcome, because whether the prose regenerates depends on
+     * the state the 200 reports. This clause is what survives unchanged, and the per-state
+     * sentences below say the rest — one key each, so `unchanged` can never borrow the
+     * `not_linked` wording.
      */
-    entityOverridesUpdateHonestNotice:
-      "la arista retirada deja de servirse en el grafo; la prosa de la pagina se corrige por la via wiki",
+    entityOverridesUpdateRetiredEdgesNotice:
+      "la arista retirada deja de servirse en el grafo",
+    /**
+     * THE PER-STATE COPY OF A SUCCESSFUL SOURCE UPDATE (S14), one key per state the 200 reports.
+     *
+     * `updated`: the replacement landed and the wiki's prose is now stale, so it names the existing
+     * per-document control whose visible word is `Recompilar` (it lives in `IngestJobsPanel`, which
+     * mounts this surface). Nothing here triggers a compile: the sentence sends the reader to the
+     * button, and the surface itself sends no second request.
+     */
+    entityOverridesUpdateWikiStateUpdated:
+      "actualizado; recompilá la página para regenerar la prosa con el botón «Recompilar»",
+    /** `not_linked`: the document feeds no wiki page, so there is no prose here to regenerate. */
+    entityOverridesUpdateWikiStateNotLinked:
+      "este documento no alimenta una página wiki; la prosa no se regenera desde acá",
+    /** `unchanged`: the same content was already the source — a measurement, not a refusal. */
+    entityOverridesUpdateWikiStateUnchanged:
+      "sin cambios: el contenido es idéntico al actual",
+    /**
+     * NEITHER appended field was readable: the payload did not report a state, and this says so
+     * instead of borrowing one of the three above - an invented state would be a claim nobody made.
+     */
+    entityOverridesUpdateWikiStateUnknown:
+      "sin estado informado: la respuesta no dice si el documento alimenta una página wiki",
     /** The `sourceHash` field's label: the wire's own key, quoted and not translated. */
     entityOverridesUpdateSourceHashLabel: "sourceHash",
     /** The `chunks` field's label: the wire's own key, quoted and not translated. */
@@ -1790,6 +1830,36 @@ const INCOMPLETE_FIELD_WORDS: Readonly<Record<string, string>> = {
   unstampedCount: "recuento sin procedencia desconocido",
   findingsByThreat: "recuento por tier no publicado",
 };
+
+/**
+ * The copy each state of the source update's tri-state reads as (S14).
+ *
+ * Keyed by the CLOSED union the tolerant reader answers, so a fourth state is a compile error
+ * here instead of a blank sentence on screen — the same shape `RUN_SCOPE_WORDS` and
+ * `DIMENSION_BOX_TITLES` use above, with the one difference that the key is a union the compiler
+ * enforces rather than a free-form wire token. Each state has its OWN key: `unchanged` can never
+ * render the `not_linked` wording, because the two are different constants.
+ */
+const WIKI_STATE_MESSAGES: Readonly<Record<DocumentSourceWikiState, string>> = {
+  updated: INGEST_TEXTS.es.entityOverridesUpdateWikiStateUpdated,
+  not_linked: INGEST_TEXTS.es.entityOverridesUpdateWikiStateNotLinked,
+  unchanged: INGEST_TEXTS.es.entityOverridesUpdateWikiStateUnchanged,
+};
+
+/**
+ * WHICH SENTENCE A SUCCESSFUL SOURCE UPDATE SHOWS, dispatched HERE so no component decides a
+ * wording and no component branches on a state token.
+ *
+ * An ABSENT state — neither appended field was readable — resolves to the neutral unknown copy:
+ * the surface states that the response did not report the state, and invents none of the three.
+ */
+export function entityOverridesUpdateWikiStateMessage(
+  state: DocumentSourceWikiState | undefined,
+): string {
+  return state === undefined
+    ? INGEST_TEXTS.es.entityOverridesUpdateWikiStateUnknown
+    : WIKI_STATE_MESSAGES[state];
+}
 
 /** The locales this build ships. Derived from the map, so it cannot list a locale that is not one. */
 export type IngestLocale = keyof typeof INGEST_TEXTS;

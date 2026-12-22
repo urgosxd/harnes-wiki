@@ -1686,3 +1686,146 @@ describe("document source update (S5)", () => {
     expect(error.existingDocumentId).toBeUndefined();
   });
 });
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * S12 appends two fields to the SAME 200 body — `wikiSource: "updated"|"not_linked"|"unchanged"`
+ * and `wikiSourceUpdated: boolean` — on every 200 (real replacement and same-hash no-op alike).
+ * S13 makes the reader TOLERANT of them: the tri-state is read with the closed vocabulary (an
+ * unknown token is dropped, never coerced), the boolean with the boolean helper (a non-boolean is
+ * dropped), and when the string is absent but the boolean is present the reader derives the
+ * tri-state once (true -> "updated", false -> "not_linked"). When BOTH are absent neither key is
+ * invented: the surface then shows the neutral unknown copy instead of a made-up state.
+ */
+describe("document source update: the appended wiki-source fields (S12/S13)", () => {
+  /** The three tokens S12 names, copied from the spec rather than read from the reader's union. */
+  const WIKI_SOURCE_TOKENS = ["updated", "not_linked", "unchanged"] as const;
+
+  const reply = (status: number, body: unknown): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  /** A `File` in the transport's own `FormData` realm (see the S5 describe above). */
+  async function shapeFile(): Promise<File> {
+    const seed = new FormData();
+    const blank = await new Response("# informe\n\ncontenido", {
+      headers: { "content-type": "text/markdown" },
+    }).blob();
+    seed.append("file", blank, "informe.md");
+    return seed.get("file") as unknown as File;
+  }
+
+  /** One 200 body with the two appended fields as the wire publishes them. */
+  async function read200(body: unknown) {
+    const fetchMock = vi.fn(async () => reply(200, body));
+    const api = client(fetchMock as unknown as typeof fetch);
+    return api.updateDocumentSource("stack-1", "doc-1", await shapeFile());
+  }
+
+  it("reads each of the three tokens S12 names through updateDocumentSource", async () => {
+    for (const token of WIKI_SOURCE_TOKENS) {
+      const result = await read200({
+        documentId: "doc-1",
+        sourceHash: "h1",
+        chunks: 1,
+        retiredEdges: [],
+        wikiSourceUpdated: token === "updated",
+        wikiSource: token,
+      });
+      expect(result.wikiSource).toBe(token);
+      expect(result.wikiSourceUpdated).toBe(token === "updated");
+    }
+  });
+
+  it("keeps the tri-state string authoritative when both appended fields are present", async () => {
+    const result = await read200({
+      documentId: "doc-1",
+      sourceHash: "h1",
+      chunks: 1,
+      retiredEdges: [],
+      wikiSourceUpdated: true,
+      wikiSource: "not_linked",
+    });
+    expect(result.wikiSource).toBe("not_linked");
+    expect(result.wikiSourceUpdated).toBe(true);
+  });
+
+  it("derives the tri-state from wikiSourceUpdated when wikiSource is absent", async () => {
+    const cases: Array<[boolean, "updated" | "not_linked"]> = [
+      [true, "updated"],
+      [false, "not_linked"],
+    ];
+    for (const [flag, expected] of cases) {
+      const result = await read200({
+        documentId: "doc-1",
+        sourceHash: "h1",
+        chunks: 1,
+        retiredEdges: [],
+        wikiSourceUpdated: flag,
+      });
+      expect(result.wikiSource).toBe(expected);
+      expect(result.wikiSourceUpdated).toBe(flag);
+    }
+  });
+
+  it("invents neither appended key when both fields are absent", async () => {
+    const result = await read200({
+      documentId: "doc-1",
+      sourceHash: "h1",
+      chunks: 1,
+      retiredEdges: [],
+    });
+    expect("wikiSource" in result).toBe(false);
+    expect("wikiSourceUpdated" in result).toBe(false);
+    expect(Object.keys(result)).toEqual(["documentId", "sourceHash", "chunks", "retiredEdges"]);
+  });
+
+  it("drops an unknown wikiSource token instead of coercing it", async () => {
+    // Both appended fields unreadable: nothing is invented and neither key is written.
+    const bothUnreadable = await read200({
+      documentId: "doc-1",
+      sourceHash: "h1",
+      chunks: 1,
+      retiredEdges: [],
+      wikiSource: "pending",
+      wikiSourceUpdated: "yes",
+    });
+    expect("wikiSource" in bothUnreadable).toBe(false);
+    expect("wikiSourceUpdated" in bothUnreadable).toBe(false);
+
+    // The token is dropped, so the readable boolean is what the derivation uses.
+    const tokenDropped = await read200({
+      documentId: "doc-1",
+      sourceHash: "h1",
+      chunks: 1,
+      retiredEdges: [],
+      wikiSource: "pending",
+      wikiSourceUpdated: false,
+    });
+    expect(tokenDropped.wikiSource).toBe("not_linked");
+    expect(tokenDropped.wikiSourceUpdated).toBe(false);
+  });
+
+  it("reads the same-hash no-op 200 as unchanged with no retired edges", async () => {
+    await expect(
+      read200({
+        documentId: "doc-1",
+        sourceHash: "f".repeat(64),
+        chunks: 4,
+        retiredEdges: [],
+        wikiSourceUpdated: false,
+        wikiSource: "unchanged",
+      }),
+    ).resolves.toEqual({
+      documentId: "doc-1",
+      sourceHash: "f".repeat(64),
+      chunks: 4,
+      retiredEdges: [],
+      wikiSource: "unchanged",
+      wikiSourceUpdated: false,
+    });
+  });
+});

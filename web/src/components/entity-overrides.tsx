@@ -49,15 +49,21 @@
  * not match what the verbs suggest, and retiring is the only one of the three that removes
  * anything from what is served.
  *
- * ## The source update (S6/S7): file required, confirmed, and its own honest notice
+ * ## The source update (S6/S7/S13-S15): file required, confirmed, and a per-state copy
  *
  * Each document row also carries «Actualizar fuente»: a file input that refuses locally — with
  * ZERO requests — when no file was chosen, and a confirmation step that states what the act
  * does before anything travels: it REPLACES the bytes at the same id and RETIRES the edges the
  * new content no longer supports, irreversibly (graph_events is append-only). The 200 is drawn
  * as data (sourceHash, chunks and the retired edges, or "sin aristas retiradas"), the failure
- * as the sentence of its own code, and the S7 source-update notice is a second visible paragraph
- * inside the row's update section: the PUT never rewrites the wiki page's prose.
+ * as the sentence of its own code.
+ *
+ * Two lines carry the copy the result earns: the surviving clause of the retired-edges notice is
+ * ALWAYS visible inside the update form (the retired edges stop being served whatever happens),
+ * and after a successful result the tri-state line is dispatched by `ingest-texts.ts` from the
+ * result's own state — this component branches on no state token and decides no wording. The
+ * surface sends NO compile request: the sentence names the existing `Recompilar` control, and
+ * the reader presses it.
  */
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
@@ -70,7 +76,7 @@ import {
   type SourceDocument,
   type StackRelationship,
 } from "../lib/relationships.ts";
-import { ingestText } from "../lib/ingest-texts.ts";
+import { entityOverridesUpdateWikiStateMessage, ingestText } from "../lib/ingest-texts.ts";
 import { SpacedParts } from "./spaced-parts.tsx";
 
 /**
@@ -1143,15 +1149,15 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
                       </h5>
 
                       {/*
-                        THE SOURCE UPDATE'S HONEST NOTICE (S7): a visible paragraph inside the
-                        row's update section, never a tooltip. The PUT replaces the bytes and
-                        retires the edges; it does not rewrite the wiki page's prose.
+                        THE RETIRED-EDGES NOTICE (S14): always visible inside the row's update
+                        section, never a tooltip. It is the surviving clause of the S7 notice -
+                        whatever the result's state, the retired edge stops being served.
                       */}
                       <p
                         className="entity-overrides__notice"
-                        data-testid="entity-overrides-update-honest-notice"
+                        data-testid="entity-overrides-update-retired-edges-notice"
                       >
-                        {ingestText("entityOverridesUpdateHonestNotice")}
+                        {ingestText("entityOverridesUpdateRetiredEdgesNotice")}
                       </p>
 
                       <label className="jobs-panel__field">
@@ -1302,6 +1308,21 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
                               </ul>
                             </div>
                           )}
+
+                          {/*
+                            THE PER-STATE SENTENCE (S14), shown AFTER the result. The wording is
+                            dispatched by `ingest-texts.ts` from the result's own state: this
+                            component branches on no state token and chooses no sentence.
+                          */}
+                          <p
+                            className="entity-overrides__outcome"
+                            role="status"
+                            data-testid="entity-overrides-update-wiki-state"
+                          >
+                            {entityOverridesUpdateWikiStateMessage(
+                              updateState.result.wikiSource,
+                            )}
+                          </p>
                         </div>
                       )}
                     </form>

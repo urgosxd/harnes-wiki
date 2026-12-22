@@ -164,6 +164,14 @@ export interface RetiredEdge {
 }
 
 /**
+ * The closed vocabulary the source update's appended tri-state publishes (S12).
+ *
+ * A CLOSED union, unlike the opaque relationship tokens above: the wire names exactly these three
+ * words, so a value outside them is unreadable rather than an unanticipated token to keep verbatim.
+ */
+export type DocumentSourceWikiState = "updated" | "not_linked" | "unchanged";
+
+/**
  * What `PUT /stacks/:stackId/documents/:documentId` (S1.1) answers on 200.
  *
  * `documentId` is the SAME document — the bytes were replaced in place — `sourceHash` is the
@@ -171,14 +179,29 @@ export interface RetiredEdge {
  * `retiredEdges` is the deterministic list of edges it no longer supports: `[]` when none,
  * including the same-hash idempotent no-op.
  *
- * The fields are required because S5 names them that way. The reader below still never throws:
- * a 200 whose keys it cannot read answers the empty shape (`""`, `0`, `[]`) instead of a crash.
+ * The four fields above are required because S5 names them that way. The reader below still never
+ * throws: a 200 whose keys it cannot read answers the empty shape (`""`, `0`, `[]`) instead of a
+ * crash.
+ *
+ * ## The two appended fields (S12) are OPTIONAL and never invented
+ *
+ * Every 200 now also carries `wikiSourceUpdated: boolean` and `wikiSource: "updated"|"not_linked"|
+ * "unchanged"`, in that order, appended on the real replacement AND on the same-hash no-op. Both
+ * are OPTIONAL here because the reader writes a key only when it could READ one: an absent,
+ * unknown or wrong-typed value leaves the key off instead of defaulting it, and the surface then
+ * shows the neutral unknown copy. When only the boolean is readable the reader derives the
+ * tri-state once (true -> `updated`, false -> `not_linked`); when both are readable the tri-state
+ * string is authoritative and the boolean is kept as read.
  */
 export interface DocumentSourceUpdateResult {
   readonly documentId: string;
   readonly sourceHash: string;
   readonly chunks: number;
   readonly retiredEdges: RetiredEdge[];
+  /** The tri-state as read, or derived once from a readable `wikiSourceUpdated` (S13). */
+  readonly wikiSource?: DocumentSourceWikiState;
+  /** The flag as the wire sent it; ABSENT when it was absent or not a boolean. */
+  readonly wikiSourceUpdated?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -190,6 +213,14 @@ export interface DocumentSourceUpdateResult {
 
 /** Collection keys the documents listing may arrive under. The envelope is not ours. */
 const DOCUMENT_COLLECTION_KEYS = ["documents", "sources", "items", "data"] as const;
+
+/**
+ * The CLOSED vocabulary of the source update's tri-state (S12), in the order S12 spells it.
+ *
+ * The one place in this repository that names these three tokens for reading: a token outside this
+ * list is unreadable and is dropped by `enumField` rather than coerced into one of the three.
+ */
+const WIKI_SOURCE_STATES = ["updated", "not_linked", "unchanged"] as const;
 
 /** The wrapper key the relationships listing arrives under (a bare array is accepted too). */
 const RELATIONSHIP_COLLECTION_KEY = "relationships";
@@ -544,17 +575,45 @@ function readRetiredEdge(value: unknown): RetiredEdge | undefined {
  * an object, or that lacks a readable `from`/`to`/`type`, is skipped. A body whose keys this
  * build cannot read answers `{documentId: "", sourceHash: "", chunks: 0, retiredEdges: []}` —
  * the empty result a surface renders as "nothing we could read", never a crash on a 200.
+ *
+ * ## The two appended fields (S13), read tolerantly and derived ONCE here
+ *
+ * `wikiSource` is read with the closed-vocabulary helper: a token outside the three the contract
+ * names is DROPPED, never coerced into one of them. `wikiSourceUpdated` is read with the boolean
+ * helper: a non-boolean is dropped. Then, and only here:
+ *
+ *  - `wikiSource` readable -> keep it, and keep `wikiSourceUpdated` as read when it was readable
+ *    too (the tri-state string is authoritative when both are present);
+ *  - `wikiSource` absent but `wikiSourceUpdated` readable -> derive once: `true` -> `updated`,
+ *    `false` -> `not_linked`, and keep the boolean as read;
+ *  - neither readable -> write NEITHER key, so the surface shows its neutral unknown copy instead
+ *    of a state nobody reported.
  */
 export function readDocumentSourceUpdateResult(value: unknown): DocumentSourceUpdateResult {
   const fields = asFields(value);
   if (fields === undefined) {
     return { documentId: "", sourceHash: "", chunks: 0, retiredEdges: [] };
   }
-  return {
+  const result: {
+    -readonly [K in keyof DocumentSourceUpdateResult]: DocumentSourceUpdateResult[K];
+  } = {
     documentId: textField(fields, "documentId") ?? "",
     sourceHash: textField(fields, "sourceHash") ?? "",
     chunks: numberField(fields, "chunks") ?? 0,
     retiredEdges: readEntries(fields["retiredEdges"], readRetiredEdge),
   };
+
+  const wikiSource = enumField(fields, "wikiSource", WIKI_SOURCE_STATES);
+  const wikiSourceUpdated = booleanField(fields, "wikiSourceUpdated");
+
+  if (wikiSource !== undefined) {
+    result.wikiSource = wikiSource;
+    if (wikiSourceUpdated !== undefined) result.wikiSourceUpdated = wikiSourceUpdated;
+  } else if (wikiSourceUpdated !== undefined) {
+    result.wikiSource = wikiSourceUpdated ? "updated" : "not_linked";
+    result.wikiSourceUpdated = wikiSourceUpdated;
+  }
+
+  return result;
 }
 
