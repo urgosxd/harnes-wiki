@@ -22,6 +22,18 @@ import {
   type ContradictionResolveStatus,
   type FindingAcceptResult,
 } from "./contradictions.ts";
+import {
+  readDocumentSupersedeResult,
+  readRelationshipRetireResult,
+  readRelationshipSupersedeResult,
+  readStackDocuments,
+  readStackRelationships,
+  type DocumentSupersedeResult,
+  type RelationshipRetireResult,
+  type RelationshipSupersedeResult,
+  type SourceDocument,
+  type StackRelationship,
+} from "./relationships.ts";
 
 /**
  * A document this user uploaded.
@@ -685,6 +697,118 @@ export class ApiClient {
     return readContradictionBlockResolveResult(body);
   }
 
+  // -------------------------------------------------------------------------
+  // Entity override actions (S6)
+  // -------------------------------------------------------------------------
+
+  /**
+   * List one Stack's relationships (S1).
+   *
+   * `include_retired` is sent ONLY when the caller named it: the backend's own default decides
+   * when the argument is absent, and the query carries the lowercase literal `true`/`false` the
+   * route validates. The Stack id travels as ONE percent-encoded path segment, and the body is
+   * read through `readStackRelationships`, so a partial payload answers the rows it can read
+   * instead of throwing over one.
+   */
+  async listRelationships(
+    stackId: string,
+    includeRetired?: boolean,
+  ): Promise<StackRelationship[]> {
+    const query =
+      includeRetired === undefined ? "" : `?include_retired=${includeRetired ? "true" : "false"}`;
+    const body = await this.json<unknown>(
+      "GET",
+      `/stacks/${encodeURIComponent(stackId)}/relationships${query}`,
+      undefined,
+      undefined,
+      (response) => this.detailErrorFrom(response),
+    );
+    return readStackRelationships(body);
+  }
+
+  /**
+   * List the documents that still source one Stack (S2).
+   *
+   * Named `listStackDocuments` and NOT `listDocuments`: this client already has `listDocuments()`
+   * for our own `GET /documents`, and shadowing it would break every existing caller. It mirrors
+   * the server adapter's own `listStackDocuments` and reads the body through
+   * `readStackDocuments`.
+   */
+  async listStackDocuments(stackId: string): Promise<SourceDocument[]> {
+    const body = await this.json<unknown>(
+      "GET",
+      `/stacks/${encodeURIComponent(stackId)}/documents`,
+      undefined,
+      undefined,
+      (response) => this.detailErrorFrom(response),
+    );
+    return readStackDocuments(body);
+  }
+
+  /**
+   * Retire one relationship (R7).
+   *
+   * The body is exactly `{reason, actor}` and NOTHING else: both are required and non-blank on
+   * the backend, and the local non-blank check belongs to the form, not this transport. The
+   * relationship id travels as its own encoded path segment.
+   */
+  async retireRelationship(
+    stackId: string,
+    relationshipId: string,
+    input: { reason: string; actor: string },
+  ): Promise<RelationshipRetireResult> {
+    const body = await this.json<unknown>(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/relationships/${encodeURIComponent(relationshipId)}/retire`,
+      { reason: input.reason, actor: input.actor },
+      undefined,
+      (response) => this.detailErrorFrom(response),
+    );
+    return readRelationshipRetireResult(body);
+  }
+
+  /**
+   * Supersede one relationship (R6).
+   *
+   * The body is exactly the three required fields `{supersededBy, reason, actor}`; the
+   * relationship id travels as its own encoded path segment.
+   */
+  async supersedeRelationship(
+    stackId: string,
+    relationshipId: string,
+    input: { supersededBy: string; reason: string; actor: string },
+  ): Promise<RelationshipSupersedeResult> {
+    const body = await this.json<unknown>(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/relationships/${encodeURIComponent(relationshipId)}/supersede`,
+      { supersededBy: input.supersededBy, reason: input.reason, actor: input.actor },
+      undefined,
+      (response) => this.detailErrorFrom(response),
+    );
+    return readRelationshipSupersedeResult(body);
+  }
+
+  /**
+   * Supersede one document (R8).
+   *
+   * Same three required fields as the relationship supersede; the document id travels as its
+   * own encoded path segment.
+   */
+  async supersedeDocument(
+    stackId: string,
+    documentId: string,
+    input: { supersededBy: string; reason: string; actor: string },
+  ): Promise<DocumentSupersedeResult> {
+    const body = await this.json<unknown>(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/documents/${encodeURIComponent(documentId)}/supersede`,
+      { supersededBy: input.supersededBy, reason: input.reason, actor: input.actor },
+      undefined,
+      (response) => this.detailErrorFrom(response),
+    );
+    return readDocumentSupersedeResult(body);
+  }
+
   /**
    * One request.
    *
@@ -734,7 +858,7 @@ export class ApiClient {
     path: string,
     body?: unknown,
     headers?: Record<string, string>,
-    /** Only the ingest calls pass this; everything else keeps `errorFrom`'s copy. */
+    /** Per-call overrides (the ingest and detail-envelope calls pass one); the rest keep `errorFrom`. */
     errorMapper?: (response: Response) => Promise<ApiError>,
   ): Promise<T> {
     // A File (or any BodyInit that is not plain JSON) is sent as bytes.
@@ -794,22 +918,25 @@ export class ApiClient {
   }
 
   /**
-   * An error from the contradiction routes, told in the backend's own words.
+   * An error from the backend routes that answer FastAPI's detail envelope.
    *
-   * The routes on the other side of R1-R5 answer FastAPI's envelopes: `{detail: "<msg>"}` on
-   * 404 and 409, and `{detail: [{type, loc, msg, input}]}` on 422. The shared `errorFrom` reads
-   * only `{error, message}`, so without this a 409 "finding 'f-1' is already resolved" would
-   * reach the screen as `request failed with 409` — a status code and nothing to act on, in the
-   * exact place where the sentence is what tells a person the finding was already answered.
+   * The routes on the other side of the contradiction actions and the entity-override actions
+   * answer FastAPI's envelopes: `{detail: "<msg>"}` on 404 and 409, and
+   * `{detail: [{type, loc, msg, input}]}` on 422. The shared `errorFrom` reads only
+   * `{error, message}`, so without this a 409 "finding 'f-1' is already resolved" would reach
+   * the screen as `request failed with 409` — a status code and nothing to act on, in the exact
+   * place where the sentence is what tells a person the finding was already answered.
    *
    * The 422 case takes the FIRST entry's `msg` on purpose: FastAPI lists one entry per rejected
    * field, and the first is the one the request hit first. A detail that is blank, empty or of
    * another shape falls through to `errorFrom`, so every other envelope keeps the copy it always
    * had — and the response is cloned so the body survives for that fallback.
    *
-   * Used ONLY by the five contradiction calls: no sibling route's mapping changes.
+   * Shared by the five contradiction calls and the entity-override calls (`listRelationships`,
+   * `listStackDocuments`, `retireRelationship`, `supersedeRelationship`, `supersedeDocument`);
+   * every other route keeps `errorFrom`'s copy byte-identical.
    */
-  private async contradictionErrorFrom(response: Response): Promise<ApiError> {
+  private async detailErrorFrom(response: Response): Promise<ApiError> {
     let detailMessage: string | undefined;
     try {
       const body: unknown = await response.clone().json();
@@ -832,6 +959,11 @@ export class ApiClient {
     }
     if (detailMessage === undefined) return this.errorFrom(response);
     return new ApiError(response.status, undefined, detailMessage);
+  }
+
+  /** The contradiction calls' name for {@link ApiClient.detailErrorFrom}: the same mapping. */
+  private async contradictionErrorFrom(response: Response): Promise<ApiError> {
+    return this.detailErrorFrom(response);
   }
 
   private async errorFrom(response: Response): Promise<ApiError> {

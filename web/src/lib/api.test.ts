@@ -915,3 +915,303 @@ describe("contradiction errors carry the backend's detail (S17)", () => {
     expect(error.message).toBe("request failed with 404");
   });
 });
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * The entity-override surface (S6) rides the same transport as the contradiction actions, and
+ * each call has a fact that can break silently:
+ *
+ *  - `listRelationships` sends `include_retired` ONLY when the caller named it, and always as
+ *    the lowercase literal `true`/`false` the backend validates;
+ *  - `listStackDocuments` (named so it does not shadow the existing `listDocuments`) is a bare
+ *    GET of the Stack's documents with no query and no body;
+ *  - retire sends ONLY `{reason, actor}` and both supersede calls send ONLY
+ *    `{supersededBy, reason, actor}` — a stray key is a rejected request;
+ *  - every id travels as ONE percent-encoded path segment;
+ *  - every response goes through the tolerant readers of `relationships.ts`, so a garbage 200
+ *    answers an empty list rather than a throw;
+ *  - the detail-aware mapper is now shared: 404/409 `{detail}` and 422 `{detail:[...]}` surface
+ *    the backend's sentence, and every other envelope still falls through to `errorFrom`.
+ */
+describe("entity override actions (S6)", () => {
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  async function caught(promise: Promise<unknown>): Promise<ApiError> {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof ApiError) return error;
+      throw error;
+    }
+    throw new Error("expected the call to reject");
+  }
+
+  const RELATIONSHIP = {
+    relationshipId: "rel1",
+    fromEntityId: "e1",
+    toEntityId: "e2",
+    fromLabel: null,
+    toLabel: null,
+    type: "depends_on",
+    polarity: "positive",
+    modality: "asserted",
+    retiredAt: null,
+    supersededBy: null,
+  };
+
+  const DOCUMENT = {
+    id: "doc1",
+    stack_id: "s1",
+    filename: "informe.md",
+    size_bytes: 10,
+    content_type: "text/markdown",
+    source_hash: "h1",
+    truncated: false,
+    original_length: 10,
+    ingested_at: "2026-01-01T00:00:00.000Z",
+    audit: {},
+  };
+
+  it("listRelationships omits include_retired when no second argument is given", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, { relationships: [RELATIONSHIP] }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.listRelationships("stack 1")).resolves.toEqual([RELATIONSHIP]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack%201/relationships");
+    expect(url.includes("?")).toBe(false);
+    expect(init.method).toBe("GET");
+    expect(init.body).toBeUndefined();
+    expect((init.headers as Record<string, string>)["content-type"]).toBeUndefined();
+  });
+
+  it("listRelationships sends include_retired=true and =false as lowercase literals", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, { relationships: [] }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await api.listRelationships("stack-1", true);
+    await api.listRelationships("stack-1", false);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [trueUrl, trueInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(trueUrl).toBe("/api/stacks/stack-1/relationships?include_retired=true");
+    expect(trueInit.method).toBe("GET");
+    expect(trueInit.body).toBeUndefined();
+    const [falseUrl] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(falseUrl).toBe("/api/stacks/stack-1/relationships?include_retired=false");
+  });
+
+  it("listStackDocuments reads GET /stacks/:stackId/documents with the segment encoded", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, [DOCUMENT]),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.listStackDocuments("stack/with space")).resolves.toEqual([DOCUMENT]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack%2Fwith%20space/documents");
+    expect(url.includes("?")).toBe(false);
+    expect(init.method).toBe("GET");
+    expect(init.body).toBeUndefined();
+    expect((init.headers as Record<string, string>)["content-type"]).toBeUndefined();
+  });
+
+  it("listRelationships parses through the tolerant reader instead of indexing wire keys", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        relationships: [{ ...RELATIONSHIP, type: "teleports_to", extraKey: "ignored" }],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const rows = await api.listRelationships("stack-1");
+    // The unknown token is preserved verbatim (an opaque field, not a closed enum), while a key
+    // the contract does not carry is dropped by the reader: proof the body went through it.
+    expect(rows).toEqual([{ ...RELATIONSHIP, type: "teleports_to" }]);
+    expect("extraKey" in (rows[0] ?? {})).toBe(false);
+  });
+
+  it("retireRelationship posts ONLY {reason, actor} to the encoded relationship path", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, {
+        outcome: "retired",
+        relationshipId: "rel/en 1",
+        from: "a",
+        to: "b",
+        type: "depends_on",
+        polarity: "positive",
+        modality: "asserted",
+        retiredAt: "2026-01-02T00:00:00.000Z",
+        message: "relationship rel/en 1 retired",
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(
+      api.retireRelationship("stack-1", "rel/en 1", { reason: "stale", actor: "ana" }),
+    ).resolves.toMatchObject({ outcome: "retired", relationshipId: "rel/en 1" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack-1/relationships/rel%2Fen%201/retire");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>)["content-type"]).toBe("application/json");
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body).toEqual({ reason: "stale", actor: "ana" });
+    expect(Object.keys(body).sort()).toEqual(["actor", "reason"]);
+  });
+
+  it("supersedeRelationship posts ONLY {supersededBy, reason, actor} to the encoded path", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, {
+        outcome: "superseded",
+        relationshipId: "rel/en 1",
+        supersededBy: "rel2",
+        supersededAt: "2026-01-02T00:00:00.000Z",
+        message: "relationship rel/en 1 superseded",
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(
+      api.supersedeRelationship("stack 1", "rel/en 1", {
+        supersededBy: "rel2",
+        reason: "replaced",
+        actor: "ana",
+      }),
+    ).resolves.toMatchObject({ outcome: "superseded", supersededBy: "rel2" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack%201/relationships/rel%2Fen%201/supersede");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>)["content-type"]).toBe("application/json");
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body).toEqual({ supersededBy: "rel2", reason: "replaced", actor: "ana" });
+    expect(Object.keys(body).sort()).toEqual(["actor", "reason", "supersededBy"]);
+  });
+
+  it("supersedeDocument posts ONLY {supersededBy, reason, actor} to the encoded document path", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, {
+        outcome: "superseded",
+        documentId: "doc/word space",
+        supersededBy: "doc2",
+        supersededAt: "2026-01-02T00:00:00.000Z",
+        message: "document doc/word space superseded",
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(
+      api.supersedeDocument("stack 1", "doc/word space", {
+        supersededBy: "doc2",
+        reason: "replaced",
+        actor: "ana",
+      }),
+    ).resolves.toMatchObject({ outcome: "superseded", documentId: "doc/word space" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack%201/documents/doc%2Fword%20space/supersede");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>)["content-type"]).toBe("application/json");
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body).toEqual({ supersededBy: "doc2", reason: "replaced", actor: "ana" });
+    expect(Object.keys(body).sort()).toEqual(["actor", "reason", "supersededBy"]);
+  });
+
+  it("surfaces a 409 detail sentence verbatim on retireRelationship", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(409, { detail: "relationship 'rel1' is already retired" }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(
+      api.retireRelationship("stack-1", "rel1", { reason: "stale", actor: "ana" }),
+    );
+    expect(error.status).toBe(409);
+    expect(error.message).toBe("relationship 'rel1' is already retired");
+    expect(error.code).toBeUndefined();
+  });
+
+  it("surfaces a 404 detail sentence verbatim on listRelationships", async () => {
+    const fetchMock = vi.fn(async () => reply(404, { detail: "Stack 'stack-1' not found" }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.listRelationships("stack-1"));
+    expect(error.status).toBe(404);
+    expect(error.message).toBe("Stack 'stack-1' not found");
+    expect(error.code).toBeUndefined();
+  });
+
+  it("surfaces the first 422 detail entry's msg on supersedeRelationship", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(422, {
+        detail: [
+          {
+            type: "value_error",
+            loc: ["body", "reason"],
+            msg: "Value error, reason must not be blank",
+            input: "",
+          },
+          {
+            type: "missing",
+            loc: ["body", "actor"],
+            msg: "Field required",
+          },
+        ],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(
+      api.supersedeRelationship("stack-1", "rel1", {
+        supersededBy: "rel2",
+        reason: "   ",
+        actor: "ana",
+      }),
+    );
+    expect(error.status).toBe(422);
+    expect(error.message).toBe("Value error, reason must not be blank");
+  });
+
+  it("a generic 500 error envelope still maps through errorFrom", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(500, { error: "ingest_service_error", message: "the wiki refused the call" }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(
+      api.supersedeDocument("stack-1", "doc1", {
+        supersededBy: "doc2",
+        reason: "replaced",
+        actor: "ana",
+      }),
+    );
+    expect(error.status).toBe(500);
+    expect(error.code).toBe("ingest_service_error");
+    expect(error.message).toBe("the wiki refused the call");
+  });
+
+  it("a garbage 200 on the listings answers an empty list instead of throwing", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => reply(200, { nope: 1 }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.listRelationships("stack-1")).resolves.toEqual([]);
+    await expect(api.listStackDocuments("stack-1")).resolves.toEqual([]);
+  });
+});
