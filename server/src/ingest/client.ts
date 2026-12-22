@@ -494,6 +494,23 @@ export class IngestClient {
     );
   }
 
+  /**
+   * S6: `GET /stacks/:stackId/relationships[?include_retired=...]`, the Stack's relationships
+   * unreshaped.
+   *
+   * Absent or blank omits the parameter (the service's own default decides); a non-blank
+   * value travels RAW, encoded, never trimmed — the route layer already refused anything
+   * outside the admitted literals. The Stack id is one percent-encoded path segment, like
+   * every other `/stacks/*` read here: this is the service's Stack RESOURCE, not the
+   * `?stackId=` family.
+   */
+  async listStackRelationships(stackId: string, includeRetired?: string): Promise<UpstreamResponse> {
+    const raw = includeRetired;
+    const query =
+      raw !== undefined && raw.trim() !== "" ? `?include_retired=${encodeURIComponent(raw)}` : "";
+    return this.request("GET", `/stacks/${encodeURIComponent(stackId)}/relationships${query}`);
+  }
+
   /** R6: `POST /stacks/:stackId/relationships/:relationshipId/supersede`. */
   async supersedeRelationship(
     stackId: string,

@@ -339,6 +339,7 @@ if (inCheckout) {
         "ontology-contract-strict-r2.md",
         "prod-hardening.md",
         "role-by-volume.md",
+        "s6-entity-override-actions.md",
         "skills-volume-and-role.md",
         "stack-in-prompt.md",
         "ui-improve.md",

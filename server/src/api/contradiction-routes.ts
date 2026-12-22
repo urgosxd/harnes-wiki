@@ -2,7 +2,8 @@
  * @file src/api/contradiction-routes.ts
  * @description Server-side BFF proxy for the external compilation backend's eight
  * contradiction acts (R1-R8): findings, contradiction blocks, relationship supersede/retire
- * and document supersede.
+ * and document supersede — plus the two read-only entity-override listings (S6): the Stack's
+ * relationships and its documents.
  *
  * ## Why this is a proxy at all
  *
@@ -48,13 +49,17 @@ import type {
 } from "../ingest/client.ts";
 
 /**
- * The eight backend calls these routes need, and nothing else.
+ * The ten backend calls these routes need, and nothing else.
  *
  * Narrower than `IngestClient` on purpose, the way `RetractionClient` is in
  * `api/document-retraction.ts`: these routes acquire no opinion about ingest jobs or Stack
  * listings, and a narrow seam lets a test count "zero upstream calls" without a network.
  */
 export interface ContradictionClient {
+  /** S6: `GET /stacks/:stackId/relationships[?include_retired=...]`. */
+  listStackRelationships(stackId: string, includeRetired?: string): Promise<UpstreamResponse>;
+  /** S6: `GET /stacks/:stackId/documents` (the existing Stack documents read). */
+  listStackDocuments(stackId: string): Promise<UpstreamResponse>;
   /** R1: `GET /stacks/:stackId/contradictions`. */
   listContradictions(stackId: string): Promise<UpstreamResponse>;
   /** R2: `POST /stacks/:stackId/contradictions/:findingId/resolve`. */
@@ -117,6 +122,9 @@ const BLOCK_STATUSES = ["open", "justified", "rejected"] as const;
 
 /** R5's resolution literals. */
 const BLOCK_RESOLUTIONS = ["justified", "rejected"] as const;
+
+/** S6's `include_retired` literals: exactly these two strings, case-sensitive and untrimmed. */
+const INCLUDE_RETIRED_VALUES = ["true", "false"] as const;
 
 /**
  * Refuse an enum value here, before any upstream call, quoting the accepted literals.
@@ -209,6 +217,47 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
     }
     throw new HttpError(502, "ingest_service_error", `the ingest service answered ${upstream.status}`);
   };
+
+  // ---------------------------------------------------------------------------
+  // S6 — entity override listings (read-only)
+  // ---------------------------------------------------------------------------
+
+  router.get("/stacks/:stackId/relationships", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    // EVERY occurrence of the parameter is read, not just the first, for the same reason
+    // `?status=` below does: a repeated parameter can carry an invalid value in second
+    // position, and reading only the first would silently ignore what the caller stated.
+    const values = ctx.url.searchParams.getAll("include_retired");
+    // Absent, or a single blank value, stays absent: an empty parameter would ask the
+    // service whether a Stack named "" includes retired rows.
+    let includeRetired: string | undefined;
+    if (values.length === 0 || (values.length === 1 && (values[0] as string).trim() === "")) {
+      includeRetired = undefined;
+    } else if (values.length === 1) {
+      includeRetired = requireEnumField(
+        values[0],
+        "invalid_include_retired",
+        "include_retired",
+        INCLUDE_RETIRED_VALUES,
+      );
+    } else {
+      throw new HttpError(
+        400,
+        "invalid_include_retired",
+        'include_retired must be exactly "true" or "false" (case-sensitive, untrimmed); ' +
+          `the request sent ${values.length} values: ${describe(values)}`,
+      );
+    }
+    await forward(ctx.res, (c) => c.listStackRelationships(stackId, includeRetired));
+  });
+
+  router.get("/stacks/:stackId/documents", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    // A read that carries nothing else: any query the caller added is NOT forwarded, the
+    // Stack comes from the path alone, and `listStackDocuments` addresses the existing
+    // Stack documents resource unreshaped.
+    await forward(ctx.res, (c) => c.listStackDocuments(stackId));
+  });
 
   // ---------------------------------------------------------------------------
   // R1 — findings
