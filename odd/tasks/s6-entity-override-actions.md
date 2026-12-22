@@ -5,7 +5,7 @@ Stack's relationships and its documents) behind the existing passthrough proxy, 
 client layer with tolerant readers, and a new sibling component with the retire and
 supersede actions. Texts live in web/src/lib/ingest-texts.ts.
 
-Status: in progress
+Status: complete
 Branch: feat/s6-entity-override-actions
 Created: 2026-12-22
 Requester: Chief (unidad camino 3 / S6)
@@ -44,10 +44,10 @@ S12 (contract isolation, verbatim). AISLA los nombres de campo en un modulo de t
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | BFF list routes for relationships + documents (+ client method) | S1-S4, S9, S10, S11, S12 | gentle-ai-worker | pending close-out |
-| T2 | Web lib: api calls + relationships tolerant readers | S5, S9, S12 | gentle-ai-worker | pending close-out |
-| T3 | Web UI: entity-overrides component + texts + jsdom tests | S6, S7, S8, S9 | gentle-ai-worker | pending close-out |
-| T4 | Independent feature verification + commit cells | S9, S10 | gentle-ai-verify | pending |
+| T1 | BFF list routes for relationships + documents (+ client method) | S1-S4, S9, S10, S11, S12 | gentle-ai-worker | a35d242e81e83aa0fefd9b688e7f56038d3f1add |
+| T2 | Web lib: api calls + relationships tolerant readers | S5, S9, S12 | gentle-ai-worker | 97450c44d679aaade7a2915ec897c96ebc7a3d14 |
+| T3 | Web UI: entity-overrides component + texts + jsdom tests | S6, S7, S8, S9 | gentle-ai-worker | 7a90dc53a0a434866778dbdb5d51769b19399ca0 |
+| T4 | Independent feature verification + commit cells | S9, S10 | gentle-ai-verify | this commit |
 
 ## Log
 
@@ -175,3 +175,17 @@ L8 (verifier verdict recorded and its durable probe added; T3 stays closed at Co
 - Cerco: only `web/src/components/entity-overrides.test.tsx` and this document changed in this step; T3 stays done with `Commit: pending close-out`; nothing staged or committed, no push, no amend, no other `odd/tasks/*` file, Specs and the other task rows untouched.
 - Covered: S6, S7, S8 (probe only; no requirement changed), S9 web gates re-confirmed.
 - Commit: pending close-out.
+
+L9 (evidence, T4 closed — the docs-only close-out of the feature; slice boundary: this feature document only, the commit cells of T1-T3 filled from the independent verifier's read-only git log, the header set to `Status: complete` and this entry. No source, no test, no config, no other `odd/tasks/*` file):
+
+- Independent whole-feature verifier verdict: **S1-S12 all PASS, no blockers.** It audited the three work-unit commits `7a90dc5` / `97450c4` / `a35d242` against base `2ce2731` with the working tree clean, reading the whole document and running the spec's own probes.
+- Commit cells now name the real commits confirmed by that read-only git log (no SHA invented; T4's own cell reads `this commit`, because a commit cannot contain its own SHA): T1 -> `a35d242e81e83aa0fefd9b688e7f56038d3f1add`, T2 -> `97450c44d679aaade7a2915ec897c96ebc7a3d14`, T3 -> `7a90dc53a0a434866778dbdb5d51769b19399ca0`. No row carries a SHA beside a `pending` word and no row reads `pending`, so the header is `Status: complete`; the two `feature-doc.test.ts` sentinel tests for this document pass (`ok 47` "no task with a commit is still pending", `ok 48` "the rows and the header agree about what is pending").
+- Gate results (server): `cd server && npm run typecheck` -> exit 0, no output; `node --experimental-strip-types --test test/contradiction-actions.test.ts` -> 35 tests, 35 pass, 0 fail, exit 0; `node --experimental-strip-types --test test/entity-override-list.test.ts` -> 16 tests, 16 pass, 0 fail, exit 0; `node --experimental-strip-types --test test/feature-doc.test.ts` -> 70 tests, 66 pass, 4 fail, exit 1. Explicit finding on those 4 failures: the SAME 4 already fail on the base commit `2ce2731` — the base run gives 68 tests, 64 pass, 4 fail (`chat-mermaid-codeblocks.md` pending-vs-header disagreement, the census comparing against `chat-mermaid-codeblocks.md` alone, the three legacy documents lacking the header and `## Tasks`, and the legacy exemption corpus) — so they are PRE-EXISTING and not caused by this feature. This document's own sentinel tests pass and the census diff does not name it.
+- Gate results (web): `cd web && npm test` -> 32 test files, 1021 tests, 0 fail, exit 0, identical across two consecutive runs (stable); `cd web && npm run typecheck` -> exit 0, no output.
+- HONEST LIMITATION (observed, not inferred): this worktree has no `node_modules` in either package, so every gate above was observed in a mirrored scratch copy of the same sources plus the primary clone's `node_modules` (`/home/urgosxd/Desktop/ofk/AgentDocumentor/{server,web}/node_modules`); in-place attempts fail exit 127 with `sh: 1: tsc: not found` / `sh: 1: vitest: not found`. Nothing was installed into the checkout and no `node_modules` was copied into the worktree.
+- Lead-granted reconciliations of three pre-existing request-count assertions (count-only, no behaviour assertion weakened) — recorded with their before/after in L7 of this Log: `web/src/components/contradiction-actions.test.tsx` and `web/src/components/corpus-lint-panel.test.tsx` each gained the two listing GETs the S6 sibling now issues on mount in their expected `seen` array, and `web/src/components/ingest-jobs.test.tsx` narrowed two counts from `url.endsWith("/documents")` to `url === "/api/documents"` so the panel's own listing is counted instead of the sibling's `GET /api/stacks/<id>/documents`.
+- Open risk carried forward, NOT closed: this checkout still does not establish that `documents[].id` from `GET /stacks/:stackId/documents` is the identity `POST .../documents/:documentId/supersede` (R8) accepts. The brief orders the picker to use the listing's id, so that is what it does; adapting it stays a one-place edit in `web/src/lib/relationships.ts` (S12).
+- T4 verification run for this edit: `node --experimental-strip-types --test test/feature-doc.test.ts` in a scratch mirror (`/tmp/s6-t4-verify.DG0r4m`: this worktree's `server/` and `odd/` copied out, the primary clone's `server/node_modules` copied in, worktree never written to) -> 70 tests, 66 pass, 4 fail (the four pre-existing above), exit 1, with `ok 47` and `ok 48` for `s6-entity-override-actions.md`; the scratch copy was removed afterwards and its absence confirmed.
+- Cerco: only `odd/tasks/s6-entity-override-actions.md` changed in this step; Specs, the `S#` entries, the T1-T4 ids, the L1-L8 entries and every other `odd/tasks/*` file untouched; nothing staged or committed, no push, no amend.
+- Covered: S9, S10 (close-out: commit cells, header, evidence log).
+- Final commit: this docs-only close-out commit is the last commit of the feature on branch `feat/s6-entity-override-actions`. Commit: this commit.
