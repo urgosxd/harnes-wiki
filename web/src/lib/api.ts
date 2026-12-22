@@ -23,17 +23,25 @@ import {
   type FindingAcceptResult,
 } from "./contradictions.ts";
 import {
+  readDocumentSourceUpdateResult,
   readDocumentSupersedeResult,
   readRelationshipRetireResult,
   readRelationshipSupersedeResult,
   readStackDocuments,
   readStackRelationships,
+  type DocumentSourceUpdateResult,
   type DocumentSupersedeResult,
   type RelationshipRetireResult,
   type RelationshipSupersedeResult,
+  type RetiredEdge,
   type SourceDocument,
   type StackRelationship,
 } from "./relationships.ts";
+
+// The two 200 shapes the document source update call answers (`documentId`, `sourceHash`, `chunks`,
+// `retiredEdges` and its edge rows) live in `relationships.ts` with the other tolerant readers;
+// they are re-exported here so this module's surface carries the shape it resolves with.
+export type { DocumentSourceUpdateResult, RetiredEdge };
 
 /**
  * A document this user uploaded.
@@ -126,11 +134,23 @@ export interface ConversationDetail extends Conversation {
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
+  /**
+   * The conflicting document the backend named on a `409 hash_conflict`, when its envelope
+   * carried one. Additive and OPTIONAL: every other error leaves it `undefined`, and the
+   * constructor's existing three-argument call sites are unchanged.
+   */
+  readonly existingDocumentId: string | undefined;
 
-  constructor(status: number, code: string | undefined, message: string) {
+  constructor(
+    status: number,
+    code: string | undefined,
+    message: string,
+    existingDocumentId?: string,
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.existingDocumentId = existingDocumentId;
   }
 }
 
@@ -812,6 +832,43 @@ export class ApiClient {
   }
 
   /**
+   * Replace one document's source bytes in place (S5 / CONTRATO 1).
+   *
+   * The body is a `FormData` holding exactly ONE field named `file`: no `reason` and no `actor`
+   * travel from here — the backend's act fixes those. `content-type` is NOT set: the runtime
+   * writes the multipart boundary itself, and setting the header by hand would lose it.
+   *
+   * Both ids travel as their own percent-encoded path segments (never a query string), mirroring
+   * every other Stack-scoped call in this file. This deliberately avoids `json()`: that helper
+   * treats only a `Blob` as raw, so a `FormData` would be JSON-stringified to `{}` and the
+   * upload would arrive empty. It uses `request` with `rawBody` for that reason.
+   *
+   * The 200 body goes through `readDocumentSourceUpdateResult`, so a partial or unexpected payload
+   * answers what can be read instead of throwing. Refusals go through `sourceUpdateErrorFrom`,
+   * the one mapper that reads both `code` and `detail` off the KG envelope (`detailErrorFrom` stays
+   * untouched for the calls that share it).
+   */
+  async updateDocumentSource(
+    stackId: string,
+    documentId: string,
+    file: File,
+  ): Promise<DocumentSourceUpdateResult> {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await this.request(
+      "PUT",
+      `/stacks/${encodeURIComponent(stackId)}/documents/${encodeURIComponent(documentId)}`,
+      undefined,
+      {
+        rawBody: form,
+        errorMapper: (failed) => this.sourceUpdateErrorFrom(failed),
+      },
+    );
+    const body: unknown = await response.json().catch(() => undefined);
+    return readDocumentSourceUpdateResult(body);
+  }
+
+  /**
    * One request.
    *
    * `rawBody` exists for uploads: a File must be sent as bytes, not JSON. It is a
@@ -966,6 +1023,103 @@ export class ApiClient {
   /** The contradiction calls' name for {@link ApiClient.detailErrorFrom}: the same mapping. */
   private async contradictionErrorFrom(response: Response): Promise<ApiError> {
     return this.detailErrorFrom(response);
+  }
+
+  /**
+   * An error from the document source update call (S5), told in the backend's own words.
+   *
+   * This one call answers the KG envelope extended additively — `{detail, code}`, plus
+   * `existingDocumentId` on a `409 hash_conflict` — so `detailErrorFrom`'s mapping is not enough:
+   * that mapper drops `code` (`code === undefined` is pinned by its own callers' tests), and the UI
+   * maps codes to its own copy. This is therefore a NEW mapper used by this call only;
+   * `detailErrorFrom` and `errorFrom` stay byte-identical for every route that already shares them.
+   *
+   * The code comes from the envelope first. When the envelope carries none, the unambiguous
+   * statuses still name their documented code (`413 payload_too_large`, `400 invalid_file`,
+   * `502 ingest_service_error`); `404`, `409` and `422` carry more than one possible code each (or
+   * none at all, for a pydantic array), so nothing is invented for them: guessing between
+   * `stack_not_found` and `document_not_found`, or labelling a malformed path UUID `invalid_file`,
+   * would report a failure that did not happen.
+   *
+   * The message is the envelope's `detail` — a string, or the FIRST entry's `msg` on FastAPI's 422
+   * array — then a `{error, message}` body's own sentence (the server's local errors and the
+   * passthrough's `502 ingest_service_error`), then the shared status-only fallback. A 401 still
+   * reports the rejected credential, exactly as `ingestErrorFrom` does. The response is cloned so
+   * the body survives every fallback.
+   */
+  private async sourceUpdateErrorFrom(response: Response): Promise<ApiError> {
+    if (response.status === 401) this.reportUnauthorized();
+
+    let envelopeCode: string | undefined;
+    let detailMessage: string | undefined;
+    let existingDocumentId: string | undefined;
+    let fallbackCode: string | undefined;
+    let fallbackMessage: string | undefined;
+
+    try {
+      const body: unknown = await response.clone().json();
+      if (typeof body === "object" && body !== null && !Array.isArray(body)) {
+        const record = body as {
+          code?: unknown;
+          detail?: unknown;
+          existingDocumentId?: unknown;
+          error?: unknown;
+          message?: unknown;
+        };
+        if (typeof record.code === "string" && record.code.trim() !== "") {
+          envelopeCode = record.code;
+        }
+        if (
+          typeof record.existingDocumentId === "string" &&
+          record.existingDocumentId.trim() !== ""
+        ) {
+          existingDocumentId = record.existingDocumentId;
+        }
+        const detail = record.detail;
+        if (typeof detail === "string" && detail.trim() !== "") {
+          detailMessage = detail;
+        } else if (Array.isArray(detail)) {
+          const first: unknown = detail[0];
+          if (typeof first === "object" && first !== null) {
+            const msg = (first as { msg?: unknown }).msg;
+            if (typeof msg === "string" && msg.trim() !== "") detailMessage = msg;
+          }
+        }
+        // The server's OWN local errors answer `{error: "<code>", message: "<sentence>"}`, and the
+        // ingest service's envelope nests the same two keys under `error`; both are read so neither
+        // sentence is lost.
+        if (typeof record.error === "string" && record.error.trim() !== "") {
+          fallbackCode = record.error;
+        } else if (typeof record.error === "object" && record.error !== null) {
+          const nested = record.error as { code?: unknown; message?: unknown };
+          if (typeof nested.code === "string" && nested.code.trim() !== "") {
+            fallbackCode = nested.code;
+          }
+          if (typeof nested.message === "string" && nested.message.trim() !== "") {
+            fallbackMessage = nested.message;
+          }
+        }
+        if (typeof record.message === "string" && record.message.trim() !== "") {
+          fallbackMessage = record.message;
+        }
+      }
+    } catch {
+      // Not JSON: the status-based fallbacks below own the answer.
+    }
+
+    const statusCode =
+      response.status === 413
+        ? "payload_too_large"
+        : response.status === 400
+          ? "invalid_file"
+          : response.status === 502
+            ? "ingest_service_error"
+            : undefined;
+
+    const code = envelopeCode ?? fallbackCode ?? statusCode;
+    const message = detailMessage ?? fallbackMessage ?? `request failed with ${response.status}`;
+
+    return new ApiError(response.status, code, message, existingDocumentId);
   }
 
   private async errorFrom(response: Response): Promise<ApiError> {

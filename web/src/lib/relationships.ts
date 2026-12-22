@@ -148,6 +148,39 @@ export interface DocumentSupersedeResult {
   readonly message?: string;
 }
 
+/**
+ * One graph edge the source update RETIRED because the new bytes no longer support it (S1.1).
+ *
+ * `polarity` and `modality` are the contract's nullable pair: S1.1 spells them `polarity|null`
+ * and `modality|null`, so `null` here is a legal value the reader keeps as `null` rather than
+ * dropping. `type` is an opaque token, read with the same rule as the listing row.
+ */
+export interface RetiredEdge {
+  readonly from: string;
+  readonly to: string;
+  readonly type: string;
+  readonly polarity: string | null;
+  readonly modality: string | null;
+}
+
+/**
+ * What `PUT /stacks/:stackId/documents/:documentId` (S1.1) answers on 200.
+ *
+ * `documentId` is the SAME document — the bytes were replaced in place — `sourceHash` is the
+ * sha256 hex of the new bytes, `chunks` is the chunk count that content produced, and
+ * `retiredEdges` is the deterministic list of edges it no longer supports: `[]` when none,
+ * including the same-hash idempotent no-op.
+ *
+ * The fields are required because S5 names them that way. The reader below still never throws:
+ * a 200 whose keys it cannot read answers the empty shape (`""`, `0`, `[]`) instead of a crash.
+ */
+export interface DocumentSourceUpdateResult {
+  readonly documentId: string;
+  readonly sourceHash: string;
+  readonly chunks: number;
+  readonly retiredEdges: RetiredEdge[];
+}
+
 // ---------------------------------------------------------------------------
 // Readers
 //
@@ -480,3 +513,48 @@ export function readDocumentSupersedeResult(value: unknown): DocumentSupersedeRe
 
   return result;
 }
+
+/** One retired edge, or `undefined` for an entry that cannot be rendered as an edge at all. */
+function readRetiredEdge(value: unknown): RetiredEdge | undefined {
+  const fields = asFields(value);
+  if (fields === undefined) return undefined;
+
+  const from = textField(fields, "from");
+  const to = textField(fields, "to");
+  // `type` is an opaque token (see the header): any non-blank string, never an allow-list.
+  const type = opaqueTextField(fields, "type");
+  if (from === undefined || to === undefined || type === undefined) return undefined;
+
+  // `polarity` and `modality` are the contract's nullable pair (S1.1: `polarity|null`,
+  // `modality|null`), so `null` is legal here and an absent or wrong-typed value reads as
+  // `null` — never as a fabricated token.
+  return {
+    from,
+    to,
+    type,
+    polarity: nullableTextField(fields, "polarity") ?? null,
+    modality: nullableTextField(fields, "modality") ?? null,
+  };
+}
+
+/**
+ * Read the S5 document source update acknowledgement from an untyped 200 body.
+ *
+ * Never throws. `retiredEdges` that is absent or not an array reads as `[]`; an entry that is not
+ * an object, or that lacks a readable `from`/`to`/`type`, is skipped. A body whose keys this
+ * build cannot read answers `{documentId: "", sourceHash: "", chunks: 0, retiredEdges: []}` —
+ * the empty result a surface renders as "nothing we could read", never a crash on a 200.
+ */
+export function readDocumentSourceUpdateResult(value: unknown): DocumentSourceUpdateResult {
+  const fields = asFields(value);
+  if (fields === undefined) {
+    return { documentId: "", sourceHash: "", chunks: 0, retiredEdges: [] };
+  }
+  return {
+    documentId: textField(fields, "documentId") ?? "",
+    sourceHash: textField(fields, "sourceHash") ?? "",
+    chunks: numberField(fields, "chunks") ?? 0,
+    retiredEdges: readEntries(fields["retiredEdges"], readRetiredEdge),
+  };
+}
+

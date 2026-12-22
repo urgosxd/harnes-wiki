@@ -1241,3 +1241,448 @@ describe("entity override actions (S6)", () => {
     await expect(api.listStackDocuments("stack-1")).resolves.toEqual([]);
   });
 });
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * `updateDocumentSource` is the one call whose body is a FILE, and the shared `json()` helper only
+ * treats a `Blob` as raw — a `FormData` would be stringified to `{}` and the upload would arrive
+ * empty. So the facts that can break silently are:
+ *
+ *  - the request is a `PUT` to `/stacks/:stackId/documents/:documentId` with BOTH ids percent-encoded
+ *    into their own path segment (never a query string);
+ *  - the body is a real `FormData` holding exactly ONE field named `file` with the sent File
+ *    (name and bytes) — no `reason`, no `actor`;
+ *  - NO `content-type` header is set by hand: the runtime must add the multipart boundary itself;
+ *  - the 200 body is read through the tolerant reader in `relationships.ts`, so an absent or
+ *    mis-typed `retiredEdges` answers `[]` and a garbage 200 answers a renderable result instead
+ *    of throwing over one unreadable row;
+ *  - every refusal (S1.2) reaches the caller with the backend's own `code`, `detail` and, when the
+ *    envelope carries it, `existingDocumentId` — the UI maps codes to copy at T4, so dropping the
+ *    code here would leave it guessing from the status alone;
+ *  - and none of that touches `detailErrorFrom`: the five contradiction calls and the entity
+ *    override calls keep their byte-identical mapping (`code === undefined`).
+ */
+describe("document source update (S5)", () => {
+  const reply = (status: number, body: unknown): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  async function caught(promise: Promise<unknown>): Promise<ApiError> {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof ApiError) return error;
+      throw error;
+    }
+    throw new Error("expected the call to reject");
+  }
+
+  /**
+   * A `File` the transport's `FormData` accepts.
+   *
+   * This jsdom environment mixes realms: the global `FormData` is Node's while the global `File`
+   * is jsdom's, and jsdom's `File` is not a Blob Node's `FormData` accepts — appending it yields
+   * the string "[object File]" and the bytes are lost. Node's own `File` is the realm the
+   * transport's FormData lives in (the relation a browser gives us natively), so the file is built
+   * by round-tripping one part through a FormData; then the stub body can be asserted for the
+   * file's name, type and bytes.
+   */
+  async function shapeFile(): Promise<File> {
+    const seed = new FormData();
+    const blank = await new Response("# informe\n\ncontenido", {
+      headers: { "content-type": "text/markdown" },
+    }).blob();
+    seed.append("file", blank, "informe.md");
+    return seed.get("file") as unknown as File;
+  }
+
+  /** One refusal for this call: the stub answers `status`/`body` and the error is returned. */
+  async function refused(status: number, body: unknown): Promise<ApiError> {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => reply(status, body));
+    const api = client(fetchMock as unknown as typeof fetch);
+    return caught(api.updateDocumentSource("stack-1", "doc-1", await shapeFile()));
+  }
+
+  it("PUTs one multipart field `file` to the encoded stack/document path and sets no content-type", async () => {
+    const seen: Array<[string, RequestInit]> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push([url, init ?? {}]);
+      return reply(200, { documentId: "doc/1 2", sourceHash: "h1", chunks: 3, retiredEdges: [] });
+    });
+    const api = client(fetchMock as unknown as typeof fetch);
+    const file = await shapeFile();
+
+    await api.updateDocumentSource("stack/with space", "doc/1 2", file);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = seen[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack%2Fwith%20space/documents/doc%2F1%202");
+    expect(url.includes("?")).toBe(false);
+    expect(init.method).toBe("PUT");
+
+    // The body is a FormData, not `{}`: the file must travel as multipart bytes.
+    const body = init.body as FormData;
+    expect(body).toBeInstanceOf(FormData);
+    // Exactly ONE field, named `file`: no `reason`, no `actor` (the act sets them server-side).
+    expect([...body.keys()]).toEqual(["file"]);
+    // The field holds the SENT File itself, not the string "[object File]": the transport does
+    // not stringify the body, it hands the FormData to fetch untouched.
+    const sent = body.get("file") as File;
+    expect(sent).toBe(file);
+    expect(sent.name).toBe("informe.md");
+    expect(sent.type).toBe("text/markdown");
+    expect(await sent.text()).toBe("# informe\n\ncontenido");
+
+    // `content-type` is left to the runtime, which adds the multipart boundary itself.
+    const headers = init.headers as Record<string, string>;
+    expect(Object.keys(headers).map((key) => key.toLowerCase())).not.toContain("content-type");
+    expect(headers["x-user-id"]).toBe("u");
+  });
+
+  it("resolves a 200 into the typed result, with `retiredEdges: []` when nothing was retired", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, { documentId: "doc-1", sourceHash: "a".repeat(64), chunks: 4, retiredEdges: [] }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.updateDocumentSource("stack-1", "doc-1", await shapeFile())).resolves.toEqual({
+      documentId: "doc-1",
+      sourceHash: "a".repeat(64),
+      chunks: 4,
+      retiredEdges: [],
+    });
+  });
+
+  it("keeps every retired edge verbatim, with null and non-null polarity/modality", async () => {
+    const edges = [
+      { from: "e1", to: "e2", type: "depends_on", polarity: "positive", modality: "asserted" },
+      { from: "e2", to: "e3", type: "mentions", polarity: null, modality: null },
+      { from: "e3", to: "e4", type: "teleports_to", polarity: "negative", modality: null },
+    ];
+    const fetchMock = vi.fn(async () =>
+      reply(200, { documentId: "doc-1", sourceHash: "h1", chunks: 2, retiredEdges: edges }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.updateDocumentSource("stack-1", "doc-1", await shapeFile())).resolves.toEqual({
+      documentId: "doc-1",
+      sourceHash: "h1",
+      chunks: 2,
+      retiredEdges: edges,
+    });
+  });
+
+  it("reads `retiredEdges` as [] when the key is absent or not an array", async () => {
+    const cases: unknown[] = [
+      { documentId: "doc-1", sourceHash: "h1", chunks: 1 },
+      { documentId: "doc-1", sourceHash: "h1", chunks: 1, retiredEdges: "nope" },
+      { documentId: "doc-1", sourceHash: "h1", chunks: 1, retiredEdges: null },
+    ];
+    for (const body of cases) {
+      const fetchMock = vi.fn(async () => reply(200, body));
+      const api = client(fetchMock as unknown as typeof fetch);
+      await expect(api.updateDocumentSource("stack-1", "doc-1", await shapeFile())).resolves.toEqual({
+        documentId: "doc-1",
+        sourceHash: "h1",
+        chunks: 1,
+        retiredEdges: [],
+      });
+    }
+  });
+
+  it("goes through the tolerant reader: extra keys dropped, unreadable edges skipped, absent polarity/modality as null", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        documentId: "doc-1",
+        sourceHash: "h1",
+        chunks: 1,
+        extraTopLevel: "ignored",
+        retiredEdges: [
+          {
+            from: "e1",
+            to: "e2",
+            type: "depends_on",
+            polarity: null,
+            modality: "asserted",
+            extraEdge: 1,
+          },
+          // No `from`: this row cannot be rendered as an edge and is skipped.
+          { to: "e3", type: "mentions", polarity: "positive", modality: "asserted" },
+          // A round trip through the wire with the nullable keys omitted entirely.
+          { from: "e3", to: "e4", type: "mentions" },
+          "not-an-object",
+        ],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.updateDocumentSource("stack-1", "doc-1", await shapeFile())).resolves.toEqual({
+      documentId: "doc-1",
+      sourceHash: "h1",
+      chunks: 1,
+      retiredEdges: [
+        { from: "e1", to: "e2", type: "depends_on", polarity: null, modality: "asserted" },
+        { from: "e3", to: "e4", type: "mentions", polarity: null, modality: null },
+      ],
+    });
+  });
+
+  it("a 200 body this build cannot read still answers a renderable result instead of throwing", async () => {
+    const fetchMock = vi.fn(async () => reply(200, { nope: 1 }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.updateDocumentSource("stack-1", "doc-1", await shapeFile())).resolves.toEqual({
+      documentId: "",
+      sourceHash: "",
+      chunks: 0,
+      retiredEdges: [],
+    });
+  });
+
+  it("401 reports the rejected credential and reads the envelope's code and detail", async () => {
+    const onUnauthorized = vi.fn();
+    const fetchMock = vi.fn(async () =>
+      reply(401, { detail: "authentication required", code: "unauthorized" }),
+    );
+    const api = new ApiClient({
+      baseUrl: "/api",
+      headers: () => ({ "x-user-id": "u" }),
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      onUnauthorized,
+    });
+
+    const error = await caught(api.updateDocumentSource("stack-1", "doc-1", await shapeFile()));
+    expect(error).toMatchObject({
+      status: 401,
+      code: "unauthorized",
+      message: "authentication required",
+    });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("404 stack_not_found surfaces the envelope's code and detail", async () => {
+    const error = await refused(404, {
+      detail: "Stack 'stack-1' not found",
+      code: "stack_not_found",
+    });
+    expect(error).toMatchObject({
+      status: 404,
+      code: "stack_not_found",
+      message: "Stack 'stack-1' not found",
+    });
+    expect(error.existingDocumentId).toBeUndefined();
+  });
+
+  it("404 document_not_found surfaces the envelope's code and detail", async () => {
+    const error = await refused(404, {
+      detail: "document 'doc-1' not found in Stack 'stack-1'",
+      code: "document_not_found",
+    });
+    expect(error).toMatchObject({
+      status: 404,
+      code: "document_not_found",
+      message: "document 'doc-1' not found in Stack 'stack-1'",
+    });
+  });
+
+  it("409 already_superseded surfaces the envelope's code and detail", async () => {
+    const error = await refused(409, {
+      detail: "document 'doc-1' is already superseded",
+      code: "already_superseded",
+    });
+    expect(error).toMatchObject({
+      status: 409,
+      code: "already_superseded",
+      message: "document 'doc-1' is already superseded",
+    });
+    expect(error.existingDocumentId).toBeUndefined();
+  });
+
+  it("409 extension_mismatch surfaces the envelope's code and detail", async () => {
+    const error = await refused(409, {
+      detail: "the file extension '.txt' does not match the document's '.md'",
+      code: "extension_mismatch",
+    });
+    expect(error).toMatchObject({
+      status: 409,
+      code: "extension_mismatch",
+      message: "the file extension '.txt' does not match the document's '.md'",
+    });
+  });
+
+  it("409 hash_conflict carries the code, the detail and existingDocumentId", async () => {
+    const error = await refused(409, {
+      detail: "these bytes already source document 'doc-2'",
+      code: "hash_conflict",
+      existingDocumentId: "doc-2",
+    });
+    expect(error).toMatchObject({
+      status: 409,
+      code: "hash_conflict",
+      message: "these bytes already source document 'doc-2'",
+    });
+    expect(error.existingDocumentId).toBe("doc-2");
+  });
+
+  it("400 invalid_file surfaces the envelope's code and detail", async () => {
+    const error = await refused(400, {
+      detail: "the multipart form body was malformed",
+      code: "invalid_file",
+    });
+    expect(error).toMatchObject({
+      status: 400,
+      code: "invalid_file",
+      message: "the multipart form body was malformed",
+    });
+  });
+
+  it("422 invalid_file surfaces the envelope's code and detail", async () => {
+    const error = await refused(422, {
+      detail: "the request carries no `file` part",
+      code: "invalid_file",
+    });
+    expect(error).toMatchObject({
+      status: 422,
+      code: "invalid_file",
+      message: "the request carries no `file` part",
+    });
+  });
+
+  it("422 pydantic array keeps the first entry's msg (malformed path UUIDs)", async () => {
+    const error = await refused(422, {
+      detail: [
+        {
+          type: "uuid_parsing",
+          loc: ["path", "documentId"],
+          msg: "Input should be a valid UUID, invalid character: found 'd'",
+          input: "doc-1",
+        },
+        {
+          type: "uuid_parsing",
+          loc: ["path", "stackId"],
+          msg: "Input should be a valid UUID",
+          input: "stack-1",
+        },
+      ],
+    });
+    expect(error).toMatchObject({
+      status: 422,
+      code: undefined,
+      message: "Input should be a valid UUID, invalid character: found 'd'",
+    });
+  });
+
+  it("422 pydantic array does not lose a code the envelope also carries", async () => {
+    const error = await refused(422, {
+      detail: [
+        {
+          type: "uuid_parsing",
+          loc: ["path", "documentId"],
+          msg: "Input should be a valid UUID",
+          input: "doc-1",
+        },
+      ],
+      code: "invalid_file",
+    });
+    expect(error).toMatchObject({
+      status: 422,
+      code: "invalid_file",
+      message: "Input should be a valid UUID",
+    });
+  });
+
+  it("413 payload_too_large surfaces the envelope's code and detail", async () => {
+    const error = await refused(413, {
+      detail: "file exceeds the 5242880-byte ceiling",
+      code: "payload_too_large",
+    });
+    expect(error).toMatchObject({
+      status: 413,
+      code: "payload_too_large",
+      message: "file exceeds the 5242880-byte ceiling",
+    });
+  });
+
+  it("502 ingest_service_error surfaces the envelope's code and detail", async () => {
+    const error = await refused(502, {
+      detail: "the ingest service answered 500",
+      code: "ingest_service_error",
+    });
+    expect(error).toMatchObject({
+      status: 502,
+      code: "ingest_service_error",
+      message: "the ingest service answered 500",
+    });
+  });
+
+  it("a `{error, message}` body (the server's own local errors) still yields its code and message", async () => {
+    const error = await refused(502, {
+      error: "ingest_service_error",
+      message: "the ingest service answered 500",
+    });
+    expect(error).toMatchObject({
+      status: 502,
+      code: "ingest_service_error",
+      message: "the ingest service answered 500",
+    });
+  });
+
+  it("reads the ingest envelope `{error: {code, message}}` too, instead of dropping its sentence", async () => {
+    const error = await refused(400, {
+      error: { code: "invalid_file", message: "the form field `file` is required" },
+    });
+    expect(error).toMatchObject({
+      status: 400,
+      code: "invalid_file",
+      message: "the form field `file` is required",
+    });
+  });
+
+  it("falls back to the status's own documented code when the envelope carries none", async () => {
+    const cases: Array<[number, unknown, string, string]> = [
+      [413, { detail: "file exceeds the configured ceiling" }, "payload_too_large", "file exceeds the configured ceiling"],
+      [400, { detail: "the multipart form was malformed" }, "invalid_file", "the multipart form was malformed"],
+      [502, { detail: "the ingest service failed" }, "ingest_service_error", "the ingest service failed"],
+    ];
+    for (const [status, body, expectedCode, expectedMessage] of cases) {
+      const error = await refused(status, body);
+      expect(error).toMatchObject({
+        status,
+        code: expectedCode,
+        message: expectedMessage,
+      });
+    }
+  });
+
+  it("keeps the status-only message when the body carries no readable detail or message", async () => {
+    const fetchMock = vi.fn(async () => new Response("not json", { status: 502 }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.updateDocumentSource("stack-1", "doc-1", await shapeFile()));
+    expect(error).toMatchObject({
+      status: 502,
+      code: "ingest_service_error",
+      message: "request failed with 502",
+    });
+  });
+
+  it("leaves detailErrorFrom byte-identical: it still drops `code` and `existingDocumentId`", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(409, {
+        detail: "relationship 'rel1' is already retired",
+        code: "already_superseded",
+        existingDocumentId: "doc-2",
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.listRelationships("stack-1"));
+    expect(error.status).toBe(409);
+    expect(error.message).toBe("relationship 'rel1' is already retired");
+    expect(error.code).toBeUndefined();
+    expect(error.existingDocumentId).toBeUndefined();
+  });
+});
