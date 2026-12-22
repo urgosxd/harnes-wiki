@@ -40,6 +40,8 @@ interface Seen {
   method: string;
   url: string;
   body: string | undefined;
+  /** The multipart body a source-update PUT sends; absent for every JSON or GET request. */
+  form?: FormData;
   contentType: string | undefined;
 }
 
@@ -55,10 +57,12 @@ function transport(answer: (request: Seen) => Response | Promise<Response>) {
   const seen: Seen[] = [];
   const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
     const headers = (init?.headers ?? {}) as Record<string, string>;
+    const form = init?.body instanceof FormData ? init.body : undefined;
     const request: Seen = {
       method: init?.method ?? "GET",
       url,
       body: typeof init?.body === "string" ? init.body : undefined,
+      ...(form === undefined ? {} : { form }),
       contentType: headers["content-type"],
     };
     seen.push(request);
@@ -1096,7 +1100,396 @@ describe("EntityOverrides: the document supersede action", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. The mount point: the ingest panel hands over the hook's own client and Stack
+// 7. The document source update action (S6/S7/S8)
+// ---------------------------------------------------------------------------
+
+/**
+ * A `File` living in `FormData`'s own realm, exactly like the browser gives us natively.
+ *
+ * Under this vitest/jsdom setup the global `FormData` is Node's while `new File(...)` is jsdom's,
+ * and `form.append("file", file)` would coerce a jsdom File to the string `"[object File]"`.
+ * Round-tripping one part through a scratch `FormData` reproduces the browser's single-realm
+ * relation, so the transport can be asserted for the file's name, type and bytes.
+ */
+async function shapeUpdateFile(
+  content = "# informe\n\ncontenido v2",
+  name = "informe-v2.md",
+  type = "text/markdown",
+): Promise<File> {
+  const seed = new FormData();
+  const blank = await new Response(content, { headers: { "content-type": type } }).blob();
+  seed.append("file", blank, name);
+  return seed.get("file") as unknown as File;
+}
+
+/** Hands the input the chosen file the way a reader's file picker does, then fires `change`. */
+function chooseFile(fileInput: HTMLInputElement, file: File): void {
+  Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+  fireEvent.change(fileInput);
+}
+
+function updateResultFields(row: HTMLElement): Array<[string | null, string | null]> {
+  return [...row.querySelectorAll('[data-testid="entity-overrides-update-result-field"]')].map(
+    (node) => [node.getAttribute("data-field"), node.textContent],
+  );
+}
+
+function retiredEdgeEntries(row: HTMLElement): Array<Array<[string | null, string | null]>> {
+  return [...row.querySelectorAll('[data-testid="entity-overrides-update-retired-edge"]')].map(
+    (edge) =>
+      [...edge.querySelectorAll('[data-testid="entity-overrides-update-retired-edge-field"]')].map(
+        (node) => [node.getAttribute("data-field"), node.textContent],
+      ),
+  );
+}
+
+/** The exact S7 literal, copied character for character from the spec and not from the key. */
+const HONEST_LITERAL =
+  "la arista retirada deja de servirse en el grafo; la prosa de la pagina se corrige por la via wiki";
+
+describe("EntityOverrides: the document source update action (S6/S7/S8)", () => {
+  it("renders the mandatory honest notice as a visible paragraph inside the document row", async () => {
+    const { client } = surface({ documents: [doc()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("entity-overrides-document-row");
+    const notice = within(row).getByTestId("entity-overrides-update-honest-notice");
+    expect(notice.tagName).toBe("P");
+    expect(notice.textContent).toBe(HONEST_LITERAL);
+    expect(notice.textContent).toBe(ingestText("entityOverridesUpdateHonestNotice"));
+    // A visible paragraph, not a tooltip: no `title` carries the sentence instead.
+    expect(notice.getAttribute("title")).toBeNull();
+  });
+
+  it("refuses a submit with no file locally and sends ZERO requests", async () => {
+    const { client, seen } = surface({
+      documents: [doc()],
+      onWrite: () => json({ detail: "no debería llegar" }, 500),
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const row = await screen.findByTestId("entity-overrides-document-row");
+    expect(seen).toHaveLength(2);
+
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+
+    await waitFor(() =>
+      expect(within(row).getByTestId("entity-overrides-update-validation").textContent).toBe(
+        ingestText("entityOverridesUpdateFileRequired"),
+      ),
+    );
+    expect(seen).toHaveLength(2);
+    expect(within(row).queryByTestId("entity-overrides-update-confirm")).toBeNull();
+    expect(within(row).queryByTestId("entity-overrides-update-pending")).toBeNull();
+  });
+
+  it("needs the confirmation step and then sends ONE multipart PUT carrying the file", async () => {
+    const { client, seen } = surface({
+      documents: [doc()],
+      onWrite: () =>
+        json({
+          documentId: DOC_ID,
+          sourceHash: "b".repeat(64),
+          chunks: 3,
+          retiredEdges: [],
+        }),
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const row = await screen.findByTestId("entity-overrides-document-row");
+    const before = seen.length;
+    expect(before).toBe(2);
+
+    const file = await shapeUpdateFile();
+    chooseFile(input(row, "entity-overrides-update-file"), file);
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+
+    // The first submit only asks: nothing has left the browser yet.
+    const prompt = await within(row).findByTestId("entity-overrides-update-confirm-prompt");
+    expect(prompt.textContent).toBe(ingestText("entityOverridesUpdateConfirmPrompt"));
+    expect(prompt.textContent).toContain("REEMPLAZA");
+    expect(prompt.textContent).toContain("mismo id");
+    expect(prompt.textContent).toContain("RETIRA");
+    expect(prompt.textContent).toContain("irreversible");
+    expect(prompt.textContent).toContain("graph_events");
+    expect(seen).toHaveLength(before);
+
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-confirm-button"));
+
+    await waitFor(() => expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(1));
+    const put = seen.find((entry) => entry.method === "PUT")!;
+    expect(put.url).toBe(`/api/stacks/${STACK_ID}/documents/${encodeURIComponent(DOC_ID)}`);
+    expect(put.body).toBeUndefined();
+    expect(put.contentType).toBeUndefined();
+    // Exactly ONE multipart field, named `file`: no `reason`, no `actor`.
+    expect([...put.form!.keys()]).toEqual(["file"]);
+    const sent = put.form!.get("file") as File;
+    expect(sent).toBe(file);
+    expect(sent.name).toBe("informe-v2.md");
+    expect(sent.type).toBe("text/markdown");
+    expect(await sent.text()).toBe("# informe\n\ncontenido v2");
+    // One PUT and nothing else: no re-listing and no second request.
+    expect(seen.filter((entry) => entry.method !== "GET")).toHaveLength(1);
+  });
+
+  it("cancels the confirmation without sending anything", async () => {
+    const { client, seen } = surface({ documents: [doc()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const row = await screen.findByTestId("entity-overrides-document-row");
+    const before = seen.length;
+
+    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+    await within(row).findByTestId("entity-overrides-update-confirm");
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-cancel"));
+
+    await waitFor(() =>
+      expect(within(row).queryByTestId("entity-overrides-update-confirm")).toBeNull(),
+    );
+    expect(seen).toHaveLength(before);
+    expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(0);
+  });
+
+  it("shows the pending state while the PUT is in flight and the outcome once it answers", async () => {
+    let release: (response: Response) => void = () => {};
+    const deferred = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const { client } = surface({ documents: [doc()], onWrite: () => deferred });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const row = await screen.findByTestId("entity-overrides-document-row");
+
+    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+
+    const pending = await within(row).findByTestId("entity-overrides-update-pending");
+    expect(pending.textContent).toBe(ingestText("entityOverridesUpdating"));
+    expect(
+      (within(row).getByTestId("entity-overrides-update-submit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(within(row).queryByTestId("entity-overrides-update-outcome")).toBeNull();
+
+    release(
+      json({ documentId: DOC_ID, sourceHash: "c".repeat(64), chunks: 2, retiredEdges: [] }),
+    );
+
+    await within(row).findByTestId("entity-overrides-update-outcome");
+    expect(within(row).queryByTestId("entity-overrides-update-pending")).toBeNull();
+    expect(
+      (within(row).getByTestId("entity-overrides-update-submit") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("renders sourceHash, chunks and every retired edge with its five wire fields", async () => {
+    const sourceHash = "a".repeat(64);
+    const { client } = surface({
+      documents: [doc()],
+      onWrite: () =>
+        json({
+          documentId: DOC_ID,
+          sourceHash,
+          chunks: 7,
+          retiredEdges: [
+            {
+              from: "ent-1",
+              to: "ent-2",
+              type: "depends_on",
+              polarity: "positive",
+              modality: "asserted",
+            },
+            { from: "ent-2", to: "ent-3", type: "mentions", polarity: null, modality: null },
+          ],
+        }),
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const row = await screen.findByTestId("entity-overrides-document-row");
+
+    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+
+    await within(row).findByTestId("entity-overrides-update-outcome");
+    expect(updateResultFields(row)).toEqual([
+      ["sourceHash", `sourceHash: ${sourceHash}`],
+      ["chunks", "chunks: 7"],
+    ]);
+    expect(retiredEdgeEntries(row)).toEqual([
+      [
+        ["from", "from: ent-1"],
+        ["to", "to: ent-2"],
+        ["type", "type: depends_on"],
+        ["polarity", "polarity: positive"],
+        ["modality", "modality: asserted"],
+      ],
+      [
+        ["from", "from: ent-2"],
+        ["to", "to: ent-3"],
+        ["type", "type: mentions"],
+        ["polarity", "polarity: sin valor"],
+        ["modality", "modality: sin valor"],
+      ],
+    ]);
+    // A null polarity/modality is drawn as the explicit empty value, never as the word `null`.
+    const outcome = within(row).getByTestId("entity-overrides-update-outcome");
+    expect(outcome.textContent).not.toContain("null");
+  });
+
+  it("renders a no-op idempotent 200 as a normal result: hash, chunks and 'sin aristas retiradas'", async () => {
+    const sourceHash = "d".repeat(64);
+    const { client } = surface({
+      documents: [doc()],
+      onWrite: () => json({ documentId: DOC_ID, sourceHash, chunks: 5, retiredEdges: [] }),
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const row = await screen.findByTestId("entity-overrides-document-row");
+
+    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+
+    await within(row).findByTestId("entity-overrides-update-outcome");
+    expect(updateResultFields(row)).toEqual([
+      ["sourceHash", `sourceHash: ${sourceHash}`],
+      ["chunks", "chunks: 5"],
+    ]);
+    expect(retiredEdgeEntries(row)).toEqual([]);
+    const none = within(row).getByTestId("entity-overrides-update-no-retired-edges");
+    expect(none.textContent).toBe("sin aristas retiradas");
+    expect(within(row).queryByTestId("entity-overrides-update-error")).toBeNull();
+  });
+
+  interface ErrorCase {
+    readonly name: string;
+    readonly status: number;
+    readonly body: unknown;
+    readonly expected: string;
+    readonly mustContain?: readonly string[];
+  }
+
+  const errorCases: readonly ErrorCase[] = [
+    {
+      name: "409 extension_mismatch",
+      status: 409,
+      body: { detail: "file extension does not match", code: "extension_mismatch" },
+      expected: ingestText("entityOverridesUpdateErrorExtensionMismatch"),
+      mustContain: ["MISMA"],
+    },
+    {
+      name: "409 hash_conflict showing existingDocumentId",
+      status: 409,
+      body: {
+        detail: "content already exists",
+        code: "hash_conflict",
+        existingDocumentId: "doc-existing-7",
+      },
+      expected: ingestText("entityOverridesUpdateErrorHashConflict")("doc-existing-7"),
+      mustContain: ["doc-existing-7"],
+    },
+    {
+      name: "413 payload_too_large",
+      status: 413,
+      body: { detail: "payload too large", code: "payload_too_large" },
+      expected: ingestText("entityOverridesUpdateErrorPayloadTooLarge"),
+      mustContain: ["tamaño"],
+    },
+    {
+      name: "404 document_not_found",
+      status: 404,
+      body: { detail: "document not found", code: "document_not_found" },
+      expected: ingestText("entityOverridesUpdateErrorDocumentNotFound"),
+      mustContain: ["document_not_found"],
+    },
+    {
+      name: "404 stack_not_found",
+      status: 404,
+      body: { detail: "stack not found", code: "stack_not_found" },
+      expected: ingestText("entityOverridesUpdateErrorStackNotFound"),
+      mustContain: ["stack_not_found"],
+    },
+    {
+      name: "409 already_superseded",
+      status: 409,
+      body: { detail: "document already superseded", code: "already_superseded" },
+      expected: ingestText("entityOverridesUpdateErrorAlreadySuperseded"),
+      mustContain: ["already_superseded"],
+    },
+    {
+      name: "400 invalid_file",
+      status: 400,
+      body: { detail: "malformed form", code: "invalid_file" },
+      expected: ingestText("entityOverridesUpdateErrorInvalidFile"),
+    },
+    {
+      name: "422 invalid_file",
+      status: 422,
+      body: { detail: "missing file", code: "invalid_file" },
+      expected: ingestText("entityOverridesUpdateErrorInvalidFile"),
+    },
+    {
+      name: "422 pydantic array",
+      status: 422,
+      body: {
+        detail: [
+          {
+            type: "uuid_parsing",
+            loc: ["path", "documentId"],
+            msg: "Input should be a valid UUID",
+            input: "not-a-uuid",
+          },
+        ],
+      },
+      expected: ingestText("entityOverridesUpdateErrorValidation")(
+        "Input should be a valid UUID",
+      ),
+    },
+    {
+      name: "502 ingest_service_error",
+      status: 502,
+      body: { error: "ingest_service_error", message: "upstream unavailable" },
+      expected: ingestText("entityOverridesUpdateErrorIngestService"),
+      mustContain: ["ingest_service_error"],
+    },
+    {
+      name: "401 auth",
+      status: 401,
+      body: { detail: "not authenticated" },
+      expected: ingestText("entityOverridesUpdateErrorUnauthorized"),
+    },
+    {
+      name: "an unknown code falls back to the server's own message",
+      status: 500,
+      body: { detail: "boom inesperado" },
+      expected: ingestText("entityOverridesUpdateErrorUnknown")("boom inesperado"),
+      mustContain: ["boom inesperado"],
+    },
+  ];
+
+  for (const errorCase of errorCases) {
+    it(`renders a clear Spanish message for ${errorCase.name}`, async () => {
+      const { client, seen } = surface({
+        documents: [doc()],
+        onWrite: () => json(errorCase.body, errorCase.status),
+      });
+      render(<EntityOverrides client={client} stackId={STACK_ID} />);
+      const row = await screen.findByTestId("entity-overrides-document-row");
+
+      chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
+      fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+      fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+
+      const error = await within(row).findByTestId("entity-overrides-update-error");
+      expect(error.textContent).toBe(errorCase.expected);
+      for (const fragment of errorCase.mustContain ?? []) {
+        expect(error.textContent).toContain(fragment);
+      }
+      expect(within(row).queryByTestId("entity-overrides-update-outcome")).toBeNull();
+      // A refusal changed nothing, so nothing is re-read: mount GETs plus the one PUT.
+      expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "PUT"]);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 8. The mount point: the ingest panel hands over the hook's own client and Stack
 // ---------------------------------------------------------------------------
 
 /** The hook's public surface, with nothing set: the panel is testable without a live client. */

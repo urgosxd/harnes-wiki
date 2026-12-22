@@ -48,13 +48,24 @@
  * `ingestText`, and the S7 notice is a visible paragraph and not a tooltip: the three effects do
  * not match what the verbs suggest, and retiring is the only one of the three that removes
  * anything from what is served.
+ *
+ * ## The source update (S6/S7): file required, confirmed, and its own honest notice
+ *
+ * Each document row also carries «Actualizar fuente»: a file input that refuses locally — with
+ * ZERO requests — when no file was chosen, and a confirmation step that states what the act
+ * does before anything travels: it REPLACES the bytes at the same id and RETIRES the edges the
+ * new content no longer supports, irreversibly (graph_events is append-only). The 200 is drawn
+ * as data (sourceHash, chunks and the retired edges, or "sin aristas retiradas"), the failure
+ * as the sentence of its own code, and the S7 source-update notice is a second visible paragraph
+ * inside the row's update section: the PUT never rewrites the wiki page's prose.
  */
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { ApiClient } from "../lib/api.ts";
+import { ApiClient, ApiError } from "../lib/api.ts";
 import {
   relationshipDisplayLabels,
   relationshipState,
+  type DocumentSourceUpdateResult,
   type RelationshipState,
   type SourceDocument,
   type StackRelationship,
@@ -101,6 +112,20 @@ type RetireRowState =
   | { kind: "error"; message: string }
   | { kind: "outcome"; message: string };
 
+/**
+ * The last submit of the source update, keyed by the document's own id.
+ *
+ * `confirm` is the step between the submit and the request: a file was chosen, the warning is on
+ * screen and NOTHING has been sent yet. `outcome` carries the parsed 200 because the row draws
+ * `sourceHash`, `chunks` and the retired edges rather than one sentence.
+ */
+type SourceUpdateRowState =
+  | { kind: "invalid" }
+  | { kind: "confirm" }
+  | { kind: "pending" }
+  | { kind: "error"; message: string }
+  | { kind: "outcome"; result: DocumentSourceUpdateResult };
+
 /** One row's form fields, as the reader has filled them so far. Nothing is prefilled. */
 interface Draft {
   readonly reason: string;
@@ -127,6 +152,24 @@ const STATE_WORDS: Readonly<Record<RelationshipState, string>> = {
 function refusalOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+/**
+ * The source update's refusal, told in the sentence of its own code.
+ *
+ * `ApiError` carries the envelope's `code` and `existingDocumentId`, so the copy is chosen by the
+ * text map and never by the component; an error that is not an `ApiError` keeps its own message.
+ */
+function sourceUpdateRefusalOf(error: unknown): string {
+  if (error instanceof ApiError) {
+    return ingestText("entityOverridesUpdateError")(
+      error.status,
+      error.code,
+      error.existingDocumentId,
+      error.message,
+    );
+  }
+  return ingestText("entityOverridesUpdateErrorUnknown")(refusalOf(error));
 }
 
 /**
@@ -159,6 +202,32 @@ function DocumentField({ field, value }: { field: string; value: string }): Reac
   );
 }
 
+/** One field of the source update's 200: `sourceHash` and `chunks` are the wire's own names. */
+function UpdateResultField({ field, value }: { field: string; value: string }): ReactElement {
+  return (
+    <span
+      className="entity-overrides__field"
+      data-testid="entity-overrides-update-result-field"
+      data-field={field}
+    >
+      {ingestText("entityOverridesFieldRow")(field, value)}
+    </span>
+  );
+}
+
+/** One field of a retired edge: `from`, `to`, `type`, `polarity` and `modality`, named as sent. */
+function RetiredEdgeField({ field, value }: { field: string; value: string }): ReactElement {
+  return (
+    <span
+      className="entity-overrides__field"
+      data-testid="entity-overrides-update-retired-edge-field"
+      data-field={field}
+    >
+      {ingestText("entityOverridesFieldRow")(field, value)}
+    </span>
+  );
+}
+
 export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
   /**
    * The `include_retired` choice: `undefined` until the reader flips the toggle.
@@ -184,6 +253,11 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
   const [documentDrafts, setDocumentDrafts] = useState<Readonly<Record<string, Draft>>>({});
   const [documentStates, setDocumentStates] = useState<
     Readonly<Record<string, SupersedeRowState>>
+  >({});
+  /** The file each document row chose for its update. Absent until the reader picks one. */
+  const [updateFiles, setUpdateFiles] = useState<Readonly<Record<string, File | null>>>({});
+  const [updateStates, setUpdateStates] = useState<
+    Readonly<Record<string, SourceUpdateRowState>>
   >({});
 
   /**
@@ -315,6 +389,22 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
     });
   };
 
+  const setUpdateFile = (documentId: string, file: File | null): void => {
+    setUpdateFiles((previous) => ({ ...previous, [documentId]: file }));
+  };
+
+  const setUpdateState = (documentId: string, state: SourceUpdateRowState): void => {
+    setUpdateStates((previous) => ({ ...previous, [documentId]: state }));
+  };
+
+  const clearUpdateState = (documentId: string): void => {
+    setUpdateStates((previous) => {
+      const next = { ...previous };
+      delete next[documentId];
+      return next;
+    });
+  };
+
   /**
    * The retire form's first step: the local non-blank check, and then the confirmation question.
    *
@@ -401,6 +491,42 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
       () => clearDocumentState(documentId),
       () => setDocumentsReload((count) => count + 1),
     );
+  };
+
+  /**
+   * The source update's first step: the required file, checked here, and then the confirmation.
+   *
+   * Nothing leaves the browser here. With no file chosen the row shows the local sentence and
+   * offers no confirmation to accept, so the transport is never reached without a file.
+   */
+  const askUpdateSource = (documentId: string): void => {
+    const file = updateFiles[documentId] ?? null;
+    if (file === null) {
+      setUpdateState(documentId, { kind: "invalid" });
+      return;
+    }
+    setUpdateState(documentId, { kind: "confirm" });
+  };
+
+  /** The confirmed source update: the only path that sends the PUT, guarded per row. */
+  const updateSource = async (documentId: string): Promise<void> => {
+    const file = updateFiles[documentId] ?? null;
+    if (file === null) {
+      setUpdateState(documentId, { kind: "invalid" });
+      return;
+    }
+    const key = `update-source:${documentId}`;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    setUpdateState(documentId, { kind: "pending" });
+    try {
+      const result = await client.updateDocumentSource(stackId, documentId, file);
+      setUpdateState(documentId, { kind: "outcome", result });
+    } catch (error: unknown) {
+      setUpdateState(documentId, { kind: "error", message: sourceUpdateRefusalOf(error) });
+    } finally {
+      inFlight.current.delete(key);
+    }
   };
 
   /** The relationship ids the supersede picker offers: the SAME listing, by `relationshipId`. */
@@ -858,6 +984,9 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
               const rowState =
                 documentId === undefined ? undefined : documentStates[documentId];
               const pending = rowState?.kind === "pending";
+              const updateState =
+                documentId === undefined ? undefined : updateStates[documentId];
+              const updatePending = updateState?.kind === "pending";
 
               return (
                 <li
@@ -996,6 +1125,184 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
                         >
                           {rowState.message}
                         </p>
+                      )}
+                    </form>
+                  )}
+
+                  {documentId !== undefined && (
+                    <form
+                      className="entity-overrides__form"
+                      data-testid="entity-overrides-update-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        askUpdateSource(documentId);
+                      }}
+                    >
+                      <h5 className="entity-overrides__heading">
+                        {ingestText("entityOverridesUpdateSource")}
+                      </h5>
+
+                      {/*
+                        THE SOURCE UPDATE'S HONEST NOTICE (S7): a visible paragraph inside the
+                        row's update section, never a tooltip. The PUT replaces the bytes and
+                        retires the edges; it does not rewrite the wiki page's prose.
+                      */}
+                      <p
+                        className="entity-overrides__notice"
+                        data-testid="entity-overrides-update-honest-notice"
+                      >
+                        {ingestText("entityOverridesUpdateHonestNotice")}
+                      </p>
+
+                      <label className="jobs-panel__field">
+                        <span className="jobs-panel__label">
+                          {ingestText("entityOverridesUpdateFileLabel")}
+                        </span>
+                        <input
+                          type="file"
+                          className="jobs-panel__input"
+                          data-testid="entity-overrides-update-file"
+                          disabled={updatePending}
+                          onChange={(event) =>
+                            setUpdateFile(documentId, event.target.files?.[0] ?? null)
+                          }
+                        />
+                      </label>
+
+                      <button
+                        type="submit"
+                        className="button button--primary"
+                        data-testid="entity-overrides-update-submit"
+                        disabled={updatePending}
+                      >
+                        {updatePending
+                          ? ingestText("entityOverridesUpdating")
+                          : ingestText("entityOverridesUpdateSource")}
+                      </button>
+
+                      {updateState?.kind === "invalid" && (
+                        <p
+                          className="entity-overrides__notice"
+                          role="status"
+                          data-testid="entity-overrides-update-validation"
+                        >
+                          {ingestText("entityOverridesUpdateFileRequired")}
+                        </p>
+                      )}
+
+                      {updateState?.kind === "confirm" && (
+                        <div
+                          className="entity-overrides__confirm"
+                          data-testid="entity-overrides-update-confirm"
+                        >
+                          <p role="status" data-testid="entity-overrides-update-confirm-prompt">
+                            {ingestText("entityOverridesUpdateConfirmPrompt")}
+                          </p>
+                          <button
+                            type="button"
+                            className="button button--primary"
+                            data-testid="entity-overrides-update-confirm-button"
+                            disabled={updatePending}
+                            onClick={() => void updateSource(documentId)}
+                          >
+                            {ingestText("entityOverridesUpdateConfirm")}
+                          </button>
+                          <button
+                            type="button"
+                            className="button"
+                            data-testid="entity-overrides-update-cancel"
+                            disabled={updatePending}
+                            onClick={() => clearUpdateState(documentId)}
+                          >
+                            {ingestText("entityOverridesUpdateCancel")}
+                          </button>
+                        </div>
+                      )}
+
+                      {updateState?.kind === "pending" && (
+                        <p
+                          className="entity-overrides__pending"
+                          role="status"
+                          data-testid="entity-overrides-update-pending"
+                        >
+                          {ingestText("entityOverridesUpdating")}
+                        </p>
+                      )}
+
+                      {updateState?.kind === "error" && (
+                        <p
+                          className="entity-overrides__notice"
+                          role="status"
+                          data-testid="entity-overrides-update-error"
+                        >
+                          {updateState.message}
+                        </p>
+                      )}
+
+                      {updateState?.kind === "outcome" && (
+                        <div
+                          className="entity-overrides__outcome"
+                          data-testid="entity-overrides-update-outcome"
+                        >
+                          <SpacedParts as="p" className="entity-overrides__fields">
+                            <UpdateResultField
+                              field={ingestText("entityOverridesUpdateSourceHashLabel")}
+                              value={updateState.result.sourceHash}
+                            />
+                            <UpdateResultField
+                              field={ingestText("entityOverridesUpdateChunksLabel")}
+                              value={String(updateState.result.chunks)}
+                            />
+                          </SpacedParts>
+
+                          {updateState.result.retiredEdges.length === 0 ? (
+                            <p data-testid="entity-overrides-update-no-retired-edges">
+                              {ingestText("entityOverridesUpdateNoRetiredEdges")}
+                            </p>
+                          ) : (
+                            <div data-testid="entity-overrides-update-retired-edges">
+                              <p>{ingestText("entityOverridesUpdateRetiredEdgesLabel")}</p>
+                              <ul className="entity-overrides__rows">
+                                {updateState.result.retiredEdges.map((edge, position) => (
+                                  <li
+                                    key={`${edge.from}-${edge.to}-${edge.type}-${position}`}
+                                    className="entity-overrides__row"
+                                    data-testid="entity-overrides-update-retired-edge"
+                                  >
+                                    <SpacedParts as="p" className="entity-overrides__fields">
+                                      <RetiredEdgeField
+                                        field={ingestText("entityOverridesFromLabel")}
+                                        value={edge.from}
+                                      />
+                                      <RetiredEdgeField
+                                        field={ingestText("entityOverridesToLabel")}
+                                        value={edge.to}
+                                      />
+                                      <RetiredEdgeField
+                                        field={ingestText("entityOverridesTypeLabel")}
+                                        value={edge.type}
+                                      />
+                                      <RetiredEdgeField
+                                        field={ingestText("entityOverridesPolarityLabel")}
+                                        value={
+                                          edge.polarity ??
+                                          ingestText("entityOverridesUpdateEmptyValue")
+                                        }
+                                      />
+                                      <RetiredEdgeField
+                                        field={ingestText("entityOverridesModalityLabel")}
+                                        value={
+                                          edge.modality ??
+                                          ingestText("entityOverridesUpdateEmptyValue")
+                                        }
+                                      />
+                                    </SpacedParts>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </form>
                   )}

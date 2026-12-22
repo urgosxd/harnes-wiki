@@ -1611,6 +1611,129 @@ export const INGEST_TEXTS = {
     entityOverridesHonestNotice:
       "Retirar una relación SACA esa relación de lo que se sirve. Superseder una relación NO la " +
       "saca: la relación sigue servida. Superseder un documento hoy solo marca el documento.",
+
+    // -----------------------------------------------------------------------
+    // THE DOCUMENT SOURCE UPDATE ACTION (S6/S7): «Actualizar fuente» por documento
+    // -----------------------------------------------------------------------
+
+    /** The per-document action's heading and its submit button. */
+    entityOverridesUpdateSource: "Actualizar fuente",
+    /** The file input's label: `file` is the multipart field's own name, so it stays quoted. */
+    entityOverridesUpdateFileLabel: "Archivo (campo file)",
+    /** While the PUT is in flight: the submit is disabled and its label says so. */
+    entityOverridesUpdating: "Actualizando la fuente…",
+    /**
+     * THE LOCAL REFUSAL, before any request leaves the browser: a source update without a file
+     * has nothing to send, and the field's own name is the multipart body's `file`.
+     */
+    entityOverridesUpdateFileRequired:
+      "Falta el archivo: hay que elegir un archivo para el campo file antes de actualizar la fuente.",
+    /**
+     * THE CONFIRMATION STEP: the act REPLACES the document's bytes at the SAME id and RETIRES the
+     * edges the new content no longer supports, and neither is undoable, so it is asked first.
+     */
+    entityOverridesUpdateConfirmPrompt:
+      "¿Confirmar la actualización de la fuente? La acción REEMPLAZA los bytes de este documento " +
+      "en el mismo id y RETIRA las aristas que el contenido nuevo ya no soporta. Es irreversible: " +
+      "graph_events es append-only.",
+    /** The confirmation step's confirming button. */
+    entityOverridesUpdateConfirm: "Confirmar la actualización",
+    /** The confirmation step's way back: no request is sent and the form stays as it was. */
+    entityOverridesUpdateCancel: "Cancelar",
+    /**
+     * THE HONEST NOTICE OF THE SOURCE UPDATE (S7), verbatim and visible: the retired edge stops
+     * being served in the graph, and the page's prose is fixed through the wiki instead — this
+     * action never rewrites the wiki page's body.
+     */
+    entityOverridesUpdateHonestNotice:
+      "la arista retirada deja de servirse en el grafo; la prosa de la pagina se corrige por la via wiki",
+    /** The `sourceHash` field's label: the wire's own key, quoted and not translated. */
+    entityOverridesUpdateSourceHashLabel: "sourceHash",
+    /** The `chunks` field's label: the wire's own key, quoted and not translated. */
+    entityOverridesUpdateChunksLabel: "chunks",
+    /** The retired edges list's heading. */
+    entityOverridesUpdateRetiredEdgesLabel: "Aristas retiradas",
+    /** The answer for `retiredEdges: []`: a measurement, and the literal S6 asks for. */
+    entityOverridesUpdateNoRetiredEdges: "sin aristas retiradas",
+    /**
+     * THE EXPLICIT EMPTY VALUE for a nullable `polarity` or `modality` (`null` on the wire): a
+     * word, never the sentence `null` and never a blank that reads as a missing field.
+     */
+    entityOverridesUpdateEmptyValue: "sin valor",
+    /**
+     * THE ERROR COPY OF THE SOURCE UPDATE, one sentence per code the contract names plus the
+     * auth, validation and unknown cases. The code tokens (`extension_mismatch`, `hash_conflict`,
+     * `payload_too_large`, `document_not_found`, `stack_not_found`, `already_superseded`,
+     * `invalid_file`, `ingest_service_error`) and `existingDocumentId` are the wire's vocabulary
+     * and stay quoted, never translated.
+     */
+    entityOverridesUpdateErrorExtensionMismatch:
+      "La extensión del archivo no sirve para este documento: el archivo debe tener la MISMA " +
+      "extensión que el documento (extension_mismatch).",
+    entityOverridesUpdateErrorHashConflict: (existingDocumentId: string) =>
+      `Ese contenido ya existe en otro documento existente (existingDocumentId: ${existingDocumentId}); no se reemplazó nada.`,
+    entityOverridesUpdateErrorPayloadTooLarge:
+      "El archivo supera el tamaño máximo permitido por el servidor (payload_too_large): no se reemplazó nada.",
+    entityOverridesUpdateErrorDocumentNotFound:
+      "El documento no existe en este Stack o fue olvidado (document_not_found).",
+    entityOverridesUpdateErrorStackNotFound:
+      "El Stack del enlace no existe (stack_not_found).",
+    entityOverridesUpdateErrorAlreadySuperseded:
+      "El documento ya fue superseded (already_superseded), así que su fuente no se puede actualizar.",
+    entityOverridesUpdateErrorInvalidFile:
+      "El cuerpo enviado no es un archivo válido: falta el campo file o sus bytes no se pudieron " +
+      "decodificar (invalid_file).",
+    /** A 422 that is FastAPI's validation array rather than an `invalid_file` code. */
+    entityOverridesUpdateErrorValidation: (said: string) =>
+      `El servidor rechazó la petición porque un dato no es válido (422): ${said}`,
+    entityOverridesUpdateErrorIngestService:
+      "El servicio de ingestión no respondió o falló (ingest_service_error): no se reemplazó nada.",
+    entityOverridesUpdateErrorUnauthorized:
+      "La sesión no está autenticada o expiró: hay que iniciar sesión de nuevo (401).",
+    /** A code this build does not map keeps the server's own sentence, never a status code. */
+    entityOverridesUpdateErrorUnknown: (said: string) =>
+      `La fuente no se pudo actualizar. El servidor dijo: ${said}`,
+    /**
+     * WHICH SENTENCE A FAILED SOURCE UPDATE SHOWS, dispatched HERE so no component decides a
+     * wording. The code decides first; the unambiguous statuses are the fallback; anything else
+     * keeps the server's own message through `entityOverridesUpdateErrorUnknown`.
+     */
+    entityOverridesUpdateError: (
+      status: number,
+      code: string | undefined,
+      existingDocumentId: string | undefined,
+      said: string,
+    ): string => {
+      if (code === "extension_mismatch") {
+        return ingestText("entityOverridesUpdateErrorExtensionMismatch");
+      }
+      if (code === "hash_conflict") {
+        return existingDocumentId === undefined
+          ? ingestText("entityOverridesUpdateErrorUnknown")(said)
+          : ingestText("entityOverridesUpdateErrorHashConflict")(existingDocumentId);
+      }
+      if (code === "payload_too_large" || status === 413) {
+        return ingestText("entityOverridesUpdateErrorPayloadTooLarge");
+      }
+      if (code === "document_not_found") {
+        return ingestText("entityOverridesUpdateErrorDocumentNotFound");
+      }
+      if (code === "stack_not_found") {
+        return ingestText("entityOverridesUpdateErrorStackNotFound");
+      }
+      if (code === "already_superseded") {
+        return ingestText("entityOverridesUpdateErrorAlreadySuperseded");
+      }
+      if (code === "invalid_file") {
+        return ingestText("entityOverridesUpdateErrorInvalidFile");
+      }
+      if (code === "ingest_service_error" || status === 502) {
+        return ingestText("entityOverridesUpdateErrorIngestService");
+      }
+      if (status === 401) return ingestText("entityOverridesUpdateErrorUnauthorized");
+      if (status === 422) return ingestText("entityOverridesUpdateErrorValidation")(said);
+      return ingestText("entityOverridesUpdateErrorUnknown")(said);
+    },
   },
 } as const;
 
