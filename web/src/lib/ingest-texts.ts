@@ -1494,6 +1494,123 @@ export const INGEST_TEXTS = {
     /** A refused R5 answer, in the server's own words (404 block_not_found, 409 already_resolved, 409 unanswerable). */
     lintContradictionsActionsBlockError: (said: string) =>
       `La respuesta no se pudo completar. El servidor dijo: ${said}`,
+
+    // -----------------------------------------------------------------------
+    // THE ENTITY OVERRIDE ACTIONS: the relationship and document listings (S6)
+
+    /** The section's own heading, and the accessible name of the region it draws. */
+    entityOverridesTitle: "Acciones sobre relaciones y documentos",
+    /** The relationship listing's own heading, and its accessible name. */
+    entityOverridesRelationshipsTitle: "Relaciones de este Stack",
+    /** The document listing's own heading, and its accessible name. */
+    entityOverridesDocumentsTitle: "Documentos de este Stack",
+    /** The relationship listing is on its way. Nothing is drawn as a row until it answers. */
+    entityOverridesRelationshipsLoading: "Cargando las relaciones de este Stack…",
+    /** The document listing is on its way. */
+    entityOverridesDocumentsLoading: "Cargando los documentos de este Stack…",
+    /** The relationship listing answered with an empty list: that is an ANSWER, not a failure. */
+    entityOverridesRelationshipsEmpty: "Este Stack no informa relaciones.",
+    /** The document listing answered with an empty list: that is an ANSWER, not a failure. */
+    entityOverridesDocumentsEmpty: "Este Stack no informa documentos.",
+    /** The relationship listing could not be read; `said` is the server's sentence, verbatim. */
+    entityOverridesRelationshipsLoadError: (said: string) =>
+      `No se pudieron cargar las relaciones. El servidor dijo: ${said}`,
+    /** The document listing could not be read; `said` is the server's sentence, verbatim. */
+    entityOverridesDocumentsLoadError: (said: string) =>
+      `No se pudieron cargar los documentos. El servidor dijo: ${said}`,
+    /**
+     * ONE FIELD OF A ROW, named the way the payload names it.
+     *
+     * `relationshipId`, `type`, `polarity`, `modality`, `filename` and `id` are the wire's field
+     * names and stay exactly as written; `value` is the wire's value, verbatim — including a
+     * token this build does not know, which is drawn as it arrived instead of being swallowed.
+     */
+    entityOverridesFieldRow: (field: string, value: string) => `${field}: ${value}`,
+    /** The `type` column label: the wire's own key, quoted and not translated. */
+    entityOverridesTypeLabel: "type",
+    /** The `polarity` column label: the wire's own key, quoted and not translated. */
+    entityOverridesPolarityLabel: "polarity",
+    /** The `modality` column label: the wire's own key, quoted and not translated. */
+    entityOverridesModalityLabel: "modality",
+    /** The derived state's own label. It names no wire key: the state is derived, not read. */
+    entityOverridesStateLabel: "estado",
+    /** Neither `retiredAt` nor `supersededBy`: the relationship is served as it stands. */
+    entityOverridesStateActive: "active",
+    /** `retiredAt` on the row: retiring REMOVED it from what is served. */
+    entityOverridesStateRetired: "retired",
+    /** `supersededBy` on the row: superseded, and still served. */
+    entityOverridesStateSuperseded: "superseded",
+    /** The `from` side's label: the retire acknowledgement's own key. */
+    entityOverridesFromLabel: "from",
+    /** The `to` side's label: the retire acknowledgement's own key. */
+    entityOverridesToLabel: "to",
+    /** The `relationshipId` field's label: the wire's own key, the identity an action travels by. */
+    entityOverridesRelationshipIdLabel: "relationshipId",
+    /** The `filename` field's label: the wire's own key. */
+    entityOverridesFilenameLabel: "filename",
+    /** The `id` field's label: the wire's own key. */
+    entityOverridesDocumentIdLabel: "id",
+    /** The retire action: the form's heading and its submit button. */
+    entityOverridesRetireRelationship: "Retirar la relación",
+    /** The relationship supersede action: the form's heading and its submit button. */
+    entityOverridesSupersedeRelationship: "Superseder la relación",
+    /** The document supersede action: the form's heading and its submit button. */
+    entityOverridesSupersedeDocument: "Superseder el documento",
+    /** The `reason` field's label: the body's own key, quoted and not translated. */
+    entityOverridesReasonLabel: "reason",
+    /** The `actor` field's label: the body's own key, quoted and not translated. */
+    entityOverridesActorLabel: "actor",
+    /** The `supersededBy` field's label: the body's own key, quoted and not translated. */
+    entityOverridesSupersededByLabel: "supersededBy",
+    /** The picker's empty option: nothing is chosen on the reader's behalf. */
+    entityOverridesChooseSupersededBy: "elegir…",
+    /**
+     * THE LOCAL REFUSAL OF THE RETIRE FORM, before any request leaves the browser: both fields
+     * are required and must be non-blank after trimming, and the names are the body's own keys.
+     */
+    entityOverridesRetireValidation:
+      "Faltan datos: reason y actor son obligatorios y no pueden quedar en blanco.",
+    /**
+     * THE LOCAL REFUSAL OF THE TWO SUPERSEDE FORMS: all three fields are required and must be
+     * non-blank after trimming — an unchosen `supersededBy` is a field nobody filled.
+     */
+    entityOverridesSupersedeValidation:
+      "Faltan datos: supersededBy, reason y actor son obligatorios y no pueden quedar en blanco.",
+    /**
+     * THE CONFIRMATION STEP before a retire is sent: retiring is the act that REMOVES the
+     * relationship from what is served, and the reader is asked once before it happens.
+     */
+    entityOverridesRetireConfirmPrompt:
+      "¿Confirmar la retirada de esta relación? Al retirar, la relación se quita de lo que se sirve.",
+    /** The confirmation step's confirming button. */
+    entityOverridesRetireConfirm: "Confirmar la retirada",
+    /** The confirmation step's way back: no request is sent and the form stays as it was. */
+    entityOverridesRetireCancel: "Cancelar",
+    /** While one request of the row is out: its controls are disabled and this says why. */
+    entityOverridesPending: "Acción en curso…",
+    /** The retire submit's working label while its request is out. */
+    entityOverridesRetiring: "Retirando la relación…",
+    /** The supersede submit's working label while its request is out. */
+    entityOverridesSuperseding: "Enviando la acción…",
+    /**
+     * The `include_retired` toggle: the query parameter's own name stays English, because that
+     * is the only name the request and the server's log know it by.
+     */
+    entityOverridesIncludeRetiredLabel: "Incluir las relaciones retiradas (include_retired)",
+    /**
+     * A failed action, in the server's own words: a 409 or a 404 arrives as `{detail: "<msg>"}`,
+     * and `said` is that sentence verbatim.
+     */
+    entityOverridesActionError: (said: string) =>
+      `La acción no se pudo completar. El servidor dijo: ${said}`,
+    /**
+     * THE HONEST NOTICE (S7), visible and not a tooltip: the three effects do NOT match what the
+     * verbs suggest. Retiring a relationship REMOVES it from what is served; superseding a
+     * relationship does NOT remove it; superseding a document today only marks the document.
+     */
+    entityOverridesHonestNotice:
+      "Retirar una relación SACA esa relación de lo que se sirve. Superseder una relación NO la " +
+      "saca: la relación sigue servida. Superseder un documento hoy solo marca el documento.",
   },
 } as const;
 

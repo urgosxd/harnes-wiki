@@ -678,6 +678,14 @@ describe("CorpusLintPanel: a dead session signs out like the rest of the app", (
         method: "GET",
         url: "/api/stacks/0f8b1e42-1111-2222-3333-444455556666/contradictions",
       },
+      {
+        method: "GET",
+        url: "/api/stacks/0f8b1e42-1111-2222-3333-444455556666/relationships",
+      },
+      {
+        method: "GET",
+        url: "/api/stacks/0f8b1e42-1111-2222-3333-444455556666/documents",
+      },
       { method: "POST", url: "/api/lint/corpus" },
     ]);
     expect(signedOut).toHaveBeenCalledTimes(1);

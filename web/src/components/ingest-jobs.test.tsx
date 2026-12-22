@@ -2170,7 +2170,7 @@ describe("IngestJobsPanel: the ingested mark and the two states that are not it"
     expect(rowOf("no-ingestado.pdf")?.querySelector("[data-ingest-state]")).toBeNull();
 
     // The mark costs no request: the panel still reads the listing ONCE.
-    expect(seen.filter((wire) => wire.method === "GET" && wire.url.endsWith("/documents"))).toHaveLength(1);
+    expect(seen.filter((wire) => wire.method === "GET" && wire.url === "/api/documents")).toHaveLength(1);
     // And nothing on the wire carries a legacy identity header.
     for (const wire of seen) {
       expect(wire.headers["x-user-id"]).toBeUndefined();
@@ -2301,7 +2301,7 @@ describe("IngestJobsPanel: Remove from wiki consumes the retraction endpoint (S7
     );
     // Accepted means the row's state just changed: one read on mount, one after the accept.
     await waitFor(() =>
-      expect(seen.filter((wire) => wire.method === "GET" && wire.url.endsWith("/documents"))).toHaveLength(2),
+      expect(seen.filter((wire) => wire.method === "GET" && wire.url === "/api/documents")).toHaveLength(2),
     );
   });
 

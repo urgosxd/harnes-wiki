@@ -994,6 +994,18 @@ describe("ContradictionActions: mounted beside the panels of the ingest surface"
           body: undefined,
           contentType: undefined,
         },
+        {
+          method: "GET",
+          url: `/api/stacks/${STACK_ID}/relationships`,
+          body: undefined,
+          contentType: undefined,
+        },
+        {
+          method: "GET",
+          url: `/api/stacks/${STACK_ID}/documents`,
+          body: undefined,
+          contentType: undefined,
+        },
       ]),
     );
     expect(screen.getByTestId("contradiction-actions")).toBeDefined();

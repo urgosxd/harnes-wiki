@@ -10,6 +10,7 @@ import {
 } from "../lib/use-ingest.ts";
 import { ContradictionActions } from "./contradiction-actions.tsx";
 import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
+import { EntityOverrides } from "./entity-overrides.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 
 /**
@@ -619,6 +620,21 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
       */}
       {ingest.stackId !== null && (
         <ContradictionActions client={ingest.client} stackId={ingest.stackId} />
+      )}
+
+      {/*
+        THE ENTITY OVERRIDE ACTIONS, a sibling of the contradiction actions and NOT a part of any
+        job's view.
+
+        Retiring or superseding a relationship, and superseding a document, are Stack-scoped acts:
+        this receives the same `client` the rest of this surface uses — which carries
+        `onUnauthorized` — and the link's own `stackId`, exactly like the panels above it.
+
+        UNMOUNTED while the link names no Stack: with no path segment to list or act on, a request
+        invented for a Stack nobody named is the one thing this product does not do.
+      */}
+      {ingest.stackId !== null && (
+        <EntityOverrides client={ingest.client} stackId={ingest.stackId} />
       )}
     </main>
   );

@@ -18,8 +18,9 @@ import {
  * `relationships.ts` is the only gate between the wire and the entity-override screen. The
  * readers are tolerant on SHAPE (legacy rows, extra keys, malformed entries) and strict on
  * MEANING: a field the payload published with a readable value is kept verbatim, `null` is
- * kept only when the wire sent `null`, a token this build does not name is left ABSENT rather
- * than coerced, and nothing throws on a shape it did not expect.
+ * kept only when the wire sent `null`, an opaque token this build does not name — `type`,
+ * `polarity`, `modality` — is kept VERBATIM rather than coerced, dropped or allow-listed, and
+ * nothing throws on a shape it did not expect.
  */
 const FULL_RELATIONSHIP = {
   relationshipId: "rel1",
