@@ -700,4 +700,35 @@ describe("the document source update proxy (CONTRATO 1)", () => {
     assert.equal(res.status, 400);
     assert.equal(host.seen[before]?.contentType, null);
   });
+
+  test("unicode and space ids stay one encoded segment and multi-byte body bytes survive", async () => {
+    // Two real-world edges in one call: an id carrying `?` must never be mistaken for a query
+    // delimiter upstream (that is what `rawSearch === ""` proves), and the raw bytes of a
+    // UTF-8 payload must reach the service intact — a proxy that re-encoded the form through a
+    // string with the wrong charset would corrupt them.
+    host.next = {
+      status: 200,
+      text: '{"documentId":"d?1","sourceHash":"h","chunks":1,"retiredEdges":[]}',
+    };
+    const form = multipartWithFile("a.md", "# probe\nñandú bytes\n");
+    const stackId = "s one/x";
+    const documentId = "d?1";
+    const before = host.seen.length;
+    const res = await putSource({
+      path: `/stacks/${encodeURIComponent(stackId)}/documents/${encodeURIComponent(documentId)}`,
+      headers: { ...headers, "content-type": form.contentType },
+      body: form.body,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(host.seen.length - before, 1, "exactly one upstream request");
+    const seen = host.seen[before];
+    assert.equal(
+      seen?.path,
+      `/stacks/${encodeURIComponent(stackId)}/documents/${encodeURIComponent(documentId)}`,
+      "each id stays ONE percent-encoded segment, `?` included",
+    );
+    assert.equal(seen?.rawSearch, "", "a `?` inside a document id never becomes a query string");
+    assert.ok(seen?.rawBody.equals(form.body), "the multi-byte body reaches the service untouched");
+    assert.ok(seen?.body.includes("ñandú bytes"), "the UTF-8 payload survives the proxy");
+  });
 });
