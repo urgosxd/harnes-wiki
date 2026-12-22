@@ -46,6 +46,7 @@ interface Route {
 export interface Router {
   get(path: string, handler: Handler): void;
   post(path: string, handler: Handler): void;
+  put(path: string, handler: Handler): void;
   patch(path: string, handler: Handler): void;
   delete(path: string, handler: Handler): void;
   handle(req: IncomingMessage, res: ServerResponse, userId: string): Promise<void>;
@@ -81,6 +82,7 @@ export function createRouter(options: {
   return {
     get: (path, handler) => add("GET", path, handler),
     post: (path, handler) => add("POST", path, handler),
+    put: (path, handler) => add("PUT", path, handler),
     patch: (path, handler) => add("PATCH", path, handler),
     delete: (path, handler) => add("DELETE", path, handler),
 

@@ -3,7 +3,8 @@
  * @description Server-side BFF proxy for the external compilation backend's eight
  * contradiction acts (R1-R8): findings, contradiction blocks, relationship supersede/retire
  * and document supersede — plus the two read-only entity-override listings (S6): the Stack's
- * relationships and its documents.
+ * relationships and its documents, and the CONTRATO 1 source replacement
+ * (`PUT /stacks/:stackId/documents/:documentId`).
  *
  * ## Why this is a proxy at all
  *
@@ -33,6 +34,17 @@
  * service owns. Admitted values travel RAW — never trimmed — and every path segment travels
  * percent-encoded. Query keys outside the contract are never forwarded.
  *
+ * ## The source replacement delegates EVERYTHING but size — and forwards bytes untouched
+ *
+ * `PUT /stacks/:stackId/documents/:documentId` is a multipart upload with ONE `file` field and
+ * no `reason` nor `actor`. It is forwarded TRANSPARENTLY: the raw body bytes and the caller's
+ * `content-type` header (boundary included) reach the backend verbatim, with no multipart
+ * parser and no re-encoding anywhere in this server. The contract assigns the `400`/`422
+ * `invalid_file` answers — and the extension, UUID and field-count refusals — to the backend,
+ * so a form rebuilt here would change who answers them. The ONE local decision is the ceiling:
+ * `MAX_UPLOAD_BYTES`, answered as `413` in the KG envelope `{detail, code:"payload_too_large"}`
+ * (never the router's `{error, message}`) with zero upstream requests.
+ *
  * ## Status mapping (mirrors `api/ingest-routes.ts`)
  *
  * `deps.ingest` absent -> `503 ingest_not_configured`. `IngestServiceUnreachable` -> `502
@@ -52,7 +64,9 @@ import type {
   RetireRelationshipInput,
   SupersedeDocumentInput,
   SupersedeRelationshipInput,
+  UpdateDocumentSourceInput,
 } from "../ingest/client.ts";
+import { MAX_UPLOAD_BYTES } from "./document-routes.ts";
 
 /**
  * The ten backend calls these routes need, and nothing else.
@@ -110,6 +124,15 @@ export interface ContradictionClient {
     stackId: string,
     documentId: string,
     input: SupersedeDocumentInput,
+  ): Promise<UpstreamResponse>;
+  /**
+   * CONTRATO 1: `PUT /stacks/:stackId/documents/:documentId` — the transparent multipart
+   * forward of a source replacement (raw bytes plus the caller's own `content-type`).
+   */
+  updateDocumentSource(
+    stackId: string,
+    documentId: string,
+    input: UpdateDocumentSourceInput,
   ): Promise<UpstreamResponse>;
 }
 
@@ -382,5 +405,60 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
       actor: requireRawString(body.actor, "invalid_actor", "actor"),
     };
     await forward(ctx.res, (c) => c.supersedeDocument(stackId, documentId, input));
+  });
+
+  // ---------------------------------------------------------------------------
+  // CONTRATO 1 — replace a document's source bytes in place
+  // ---------------------------------------------------------------------------
+
+  router.put("/stacks/:stackId/documents/:documentId", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    const documentId = ctx.params.documentId ?? "";
+
+    // The local ceiling answers in the KG envelope `{detail, code}`, NOT in the router's
+    // `{error, message}`: a client of this act reads `code` like it does for every other
+    // answer of the contract, and a `414`-shaped local rendering would be a second shape.
+    const refuseTooLarge = (): void => {
+      sendJson(ctx.res, 413, {
+        detail: `a document may be at most ${MAX_UPLOAD_BYTES} bytes`,
+        code: "payload_too_large",
+      });
+    };
+
+    // Refuse a DECLARED size above the ceiling before buffering anything, the way
+    // `api/document-routes.ts` does. A missing length is not a refusal: a chunked body is
+    // legal, and the bounded read below still enforces the same limit on the real bytes.
+    const declared = ctx.req.headers["content-length"];
+    const length = typeof declared === "string" ? Number(declared) : Number.NaN;
+    if (Number.isFinite(length) && length > MAX_UPLOAD_BYTES) {
+      refuseTooLarge();
+      return;
+    }
+
+    // The router's global limit is sized for JSON, so the upload reads its OWN bytes under
+    // the upload ceiling — the same seam document uploads already use.
+    let content: Buffer;
+    try {
+      content = await ctx.bodyBytes(MAX_UPLOAD_BYTES);
+    } catch (error) {
+      // `bodyBytes` refuses a body that grew past the ceiling while being buffered. That is
+      // the same local refusal as above and must answer the same envelope.
+      if (error instanceof HttpError && error.status === 413) {
+        refuseTooLarge();
+        return;
+      }
+      throw error;
+    }
+
+    // The body is NEVER parsed or re-encoded here: the contract assigns the `400`/`422
+    // `invalid_file` answers to the backend, so the raw bytes and the caller's own
+    // `content-type` (boundary included) are what travels. Extension, UUID and field count
+    // are the service's calls too, and its answer passes through via `forward`.
+    const contentType = ctx.req.headers["content-type"];
+    const input: UpdateDocumentSourceInput = {
+      bytes: content,
+      contentType: typeof contentType === "string" ? contentType : undefined,
+    };
+    await forward(ctx.res, (c) => c.updateDocumentSource(stackId, documentId, input));
   });
 }

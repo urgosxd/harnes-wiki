@@ -246,6 +246,24 @@ export interface SupersedeDocumentResult {
   message: string;
 }
 
+/**
+ * CONTRATO 1: the raw multipart body of a source replacement, exactly as the browser sent it.
+ *
+ * No parser and no re-encoder: the bytes and the caller's own `content-type` (boundary
+ * included) travel upstream verbatim. The contract assigns the `400`/`422 invalid_file`
+ * answers to the backend, so a form rebuilt here would change who answers them.
+ */
+export interface UpdateDocumentSourceInput {
+  /** The raw request bytes, forwarded untouched. */
+  bytes: Uint8Array;
+  /**
+   * The incoming request's `content-type` header verbatim, boundary included. `undefined`
+   * when the caller sent none: no header is invented, and the service's own refusal is the
+   * answer.
+   */
+  contentType: string | undefined;
+}
+
 export class IngestClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
@@ -562,19 +580,62 @@ export class IngestClient {
     );
   }
 
-  private async request(method: string, path: string, body?: unknown): Promise<UpstreamResponse> {
+  /**
+   * CONTRATO 1: `PUT /stacks/:stackId/documents/:documentId`, multipart with ONE `file` field.
+   *
+   * NO `reason` and NO `actor` here: the act itself fixes `source_replaced` / `documents-api`,
+   * and a caller-supplied pair would be a second authority for a field the service owns.
+   *
+   * The body travels as the RAW multipart bytes together with the caller's `content-type`
+   * header verbatim (boundary included): this adapter neither parses nor re-encodes the form,
+   * so the backend's `400`/`422 invalid_file` answers keep their authority. Both ids are one
+   * percent-encoded path segment each — never `?stackId=` — and no query string is sent.
+   * Extension, UUID and field count are NOT validated here: those answers are the service's,
+   * and the response travels unreshaped like every other act.
+   */
+  async updateDocumentSource(
+    stackId: string,
+    documentId: string,
+    input: UpdateDocumentSourceInput,
+  ): Promise<UpstreamResponse> {
+    return this.request(
+      "PUT",
+      `/stacks/${encodeURIComponent(stackId)}/documents/${encodeURIComponent(documentId)}`,
+      undefined,
+      { bytes: input.bytes, contentType: input.contentType },
+    );
+  }
+
+  private async request(
+    method: string,
+    path: string,
+    body?: unknown,
+    raw?: { bytes: Uint8Array; contentType: string | undefined },
+  ): Promise<UpstreamResponse> {
     // The URL is the ONLY source of the Host header. Nothing from the incoming
     // browser request is consulted here: no Host, no Origin, no cookies.
     const url = `${this.baseUrl}${path}`;
     const headers: Record<string, string> = { accept: "application/json" };
-    if (body !== undefined) headers["content-type"] = "application/json";
+    let payload: string | Uint8Array | undefined;
+    if (raw) {
+      // A transparent forward: the caller's `content-type` goes upstream as received, boundary
+      // included, and the bytes are NOT re-encoded. A missing header sends none rather than an
+      // invented boundary the service would then have to interpret.
+      if (raw.contentType !== undefined && raw.contentType !== "") {
+        headers["content-type"] = raw.contentType;
+      }
+      payload = raw.bytes;
+    } else if (body !== undefined) {
+      headers["content-type"] = "application/json";
+      payload = JSON.stringify(body);
+    }
 
     let response: Response;
     try {
       response = await this.doFetch(url, {
         method,
         headers,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(payload === undefined ? {} : { body: payload }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
