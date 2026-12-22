@@ -705,10 +705,12 @@ export class ApiClient {
    * List one Stack's relationships (S1).
    *
    * `include_retired` is sent ONLY when the caller named it: the backend's own default decides
-   * when the argument is absent, and the query carries the lowercase literal `true`/`false` the
-   * route validates. The Stack id travels as ONE percent-encoded path segment, and the body is
-   * read through `readStackRelationships`, so a partial payload answers the rows it can read
-   * instead of throwing over one.
+   * when the argument is absent, and this client only ever sends the lowercase literal
+   * `true`/`false` or omits the parameter; the backend decides validity, and an invalid answer
+   * comes back as a 422 whose `detail[]` body surfaces through `detailErrorFrom`. The Stack id
+   * travels as ONE percent-encoded path segment, and the body is read through
+   * `readStackRelationships`, so a partial payload answers the rows it can read instead of
+   * throwing over one.
    */
   async listRelationships(
     stackId: string,

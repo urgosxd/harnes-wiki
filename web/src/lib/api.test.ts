@@ -1158,6 +1158,32 @@ describe("entity override actions (S6)", () => {
     expect(error.code).toBeUndefined();
   });
 
+  it("surfaces the first 422 detail entry's msg when listRelationships is refused", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(422, {
+        detail: [
+          {
+            type: "bool_parsing",
+            loc: ["query", "include_retired"],
+            msg: "Input should be a valid boolean, unable to interpret input",
+            input: "maybe",
+          },
+        ],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.listRelationships("stack-1", true));
+    expect(error.status).toBe(422);
+    expect(error.message).toBe("Input should be a valid boolean, unable to interpret input");
+    expect(error.code).toBeUndefined();
+    // The request the refusal answers is still the contract's: one GET, no body.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack-1/relationships?include_retired=true");
+    expect(init.method).toBe("GET");
+  });
+
   it("surfaces the first 422 detail entry's msg on supersedeRelationship", async () => {
     const fetchMock = vi.fn(async () =>
       reply(422, {

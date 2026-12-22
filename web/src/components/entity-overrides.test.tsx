@@ -282,6 +282,50 @@ describe("EntityOverrides: the listings on mount", () => {
     expect(documentRows()).toHaveLength(1);
   });
 
+  it("shows the backend's 422 detail[0].msg verbatim when the relationship listing is refused", async () => {
+    const said = "Input should be a valid boolean, unable to interpret input";
+    let release: ((response: Response) => void) | undefined;
+    const deferred = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const { client } = surface({
+      onRelationshipList: () => deferred,
+      documents: [doc()],
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+
+    // Still loading: the service has not answered yet.
+    await screen.findByTestId("entity-overrides-relationships-loading");
+
+    release?.(
+      json(
+        {
+          detail: [
+            {
+              type: "bool_parsing",
+              loc: ["query", "include_retired"],
+              msg: said,
+              input: "maybe",
+            },
+          ],
+        },
+        422,
+      ),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("entity-overrides-relationships-load-error").textContent).toBe(
+        ingestText("entityOverridesRelationshipsLoadError")(said),
+      ),
+    );
+    expect(screen.getByTestId("entity-overrides-relationships-load-error").textContent).toContain(
+      said,
+    );
+    expect(relationshipRows()).toHaveLength(0);
+    // The document listing beside it still answers for itself.
+    expect(documentRows()).toHaveLength(1);
+  });
+
   it("shows the server's sentence verbatim when the document listing fails", async () => {
     const said = `Stack '${STACK_ID}' not found`;
     const { client } = surface({

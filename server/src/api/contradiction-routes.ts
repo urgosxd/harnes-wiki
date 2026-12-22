@@ -17,15 +17,21 @@
  * it is stripped before a request reaches this process, so the router's own paths are the
  * ones registered here — exactly as `router.ts` states for its public allowlist.
  *
- * ## Local validation BEFORE any upstream call
+ * ## Local validation BEFORE any upstream call — for the ACTS; delegated for the listings
  *
- * Every enum and every required string is refused here with a `400` and a snake_case code,
- * before a single upstream request is made: a caller mistake must never travel as if it were
- * a valid instruction, and the backend's `422` envelope is not the shape this product's
- * clients read. Only the keys the contract names are forwarded; unknown body keys are dropped
- * rather than rejected, because the contract does not forbid them and refusing would invent a
- * rule the service owns. Admitted values travel RAW — never trimmed — and every path segment
- * travels percent-encoded.
+ * Every enum and every required string of the eight acts is refused here with a `400` and a
+ * snake_case code, before a single upstream request is made: a caller mistake must never travel
+ * as if it were a valid instruction, and for those writes the backend's `422` envelope is not
+ * the shape this product's clients read. The two read-only listings (S6) deliberately delegate
+ * that decision to the service: `GET /stacks/:stackId/relationships` forwards every occurrence
+ * of `include_retired` RAW and lets the service's own answer (`422 bool_parsing`, body verbatim,
+ * `404` with its own `detail` text) reach the client, because the parameter's accepted tokens
+ * and its default belong to the service's contract and not to this proxy.
+ *
+ * Only the keys the contract names are forwarded; unknown body keys are dropped rather than
+ * rejected, because the contract does not forbid them and refusing would invent a rule the
+ * service owns. Admitted values travel RAW — never trimmed — and every path segment travels
+ * percent-encoded. Query keys outside the contract are never forwarded.
  *
  * ## Status mapping (mirrors `api/ingest-routes.ts`)
  *
@@ -56,8 +62,17 @@ import type {
  * listings, and a narrow seam lets a test count "zero upstream calls" without a network.
  */
 export interface ContradictionClient {
-  /** S6: `GET /stacks/:stackId/relationships[?include_retired=...]`. */
-  listStackRelationships(stackId: string, includeRetired?: string): Promise<UpstreamResponse>;
+  /**
+   * S6: `GET /stacks/:stackId/relationships[?include_retired=...]`.
+   *
+   * The second argument carries EVERY occurrence the caller sent, in order and verbatim: the
+   * adapter emits one upstream pair per entry and holds no opinion about which values are
+   * valid — that decision belongs to the service.
+   */
+  listStackRelationships(
+    stackId: string,
+    includeRetired?: readonly string[],
+  ): Promise<UpstreamResponse>;
   /** S6: `GET /stacks/:stackId/documents` (the existing Stack documents read). */
   listStackDocuments(stackId: string): Promise<UpstreamResponse>;
   /** R1: `GET /stacks/:stackId/contradictions`. */
@@ -122,9 +137,6 @@ const BLOCK_STATUSES = ["open", "justified", "rejected"] as const;
 
 /** R5's resolution literals. */
 const BLOCK_RESOLUTIONS = ["justified", "rejected"] as const;
-
-/** S6's `include_retired` literals: exactly these two strings, case-sensitive and untrimmed. */
-const INCLUDE_RETIRED_VALUES = ["true", "false"] as const;
 
 /**
  * Refuse an enum value here, before any upstream call, quoting the accepted literals.
@@ -224,30 +236,12 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
 
   router.get("/stacks/:stackId/relationships", async (ctx) => {
     const stackId = ctx.params.stackId ?? "";
-    // EVERY occurrence of the parameter is read, not just the first, for the same reason
-    // `?status=` below does: a repeated parameter can carry an invalid value in second
-    // position, and reading only the first would silently ignore what the caller stated.
-    const values = ctx.url.searchParams.getAll("include_retired");
-    // Absent, or a single blank value, stays absent: an empty parameter would ask the
-    // service whether a Stack named "" includes retired rows.
-    let includeRetired: string | undefined;
-    if (values.length === 0 || (values.length === 1 && (values[0] as string).trim() === "")) {
-      includeRetired = undefined;
-    } else if (values.length === 1) {
-      includeRetired = requireEnumField(
-        values[0],
-        "invalid_include_retired",
-        "include_retired",
-        INCLUDE_RETIRED_VALUES,
-      );
-    } else {
-      throw new HttpError(
-        400,
-        "invalid_include_retired",
-        'include_retired must be exactly "true" or "false" (case-sensitive, untrimmed); ' +
-          `the request sent ${values.length} values: ${describe(values)}`,
-      );
-    }
+    // EVERY occurrence is forwarded RAW, one upstream pair per occurrence and in the order the
+    // caller wrote them: no trim, no lowercasing, no enum check, no blank special case. This
+    // listing deliberately delegates the query contract to the service — validating
+    // `include_retired` here would invent a token list and a default the service owns, and it
+    // would hide the service's own `422 bool_parsing` answer from the client.
+    const includeRetired = ctx.url.searchParams.getAll("include_retired");
     await forward(ctx.res, (c) => c.listStackRelationships(stackId, includeRetired));
   });
 

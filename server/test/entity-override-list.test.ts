@@ -20,11 +20,15 @@ import { createAuthenticator } from "../src/http/auth.ts";
  * The failure modes this file exists for:
  *
  *   1. A DROPPED OR ALTERED REQUEST. The stub records method, path and the raw search string,
- *      so a passing test proves what the proxy SENT: the `include_retired` query travels
- *      exactly as admitted, and a blank parameter is OMITTED rather than sent as an empty one.
- *   2. AN INVALID FILTER THAT REACHES THE SERVICE. `include_retired` is validated locally with
- *      ZERO upstream requests: anything outside the two literals (case-sensitive, untrimmed)
- *      or a repeated parameter answers `400 invalid_include_retired`.
+ *      so a passing test proves what the proxy SENT: EVERY occurrence of `include_retired`
+ *      travels upstream raw, one pair per occurrence and in order — a blank value arrives as
+ *      `include_retired=`, a repeated key as two pairs, never trimmed and never interpreted —
+ *      while a foreign query key (`stackId`) is dropped.
+ *   2. A PARAMETER DECIDED LOCALLY. It is NOT: this listing deliberately delegates the query
+ *      contract to the service, so a value outside the admitted tokens is reforwarded and the
+ *      service's own answer (`422 bool_parsing`, body byte-for-byte) reaches the client. There
+ *      is no local `400 invalid_include_retired` any more, and such a call costs exactly one
+ *      upstream request.
  *   3. A LISTING BODY THE PROXY INVENTED OR WRAPPED. A `200` travels verbatim and bare.
  *   4. A REFUSAL FOLDED INTO 502. Every status below 500 (and 503) passes through with the
  *      upstream body; only a 5xx other than 503 becomes `502 ingest_service_error`; an
@@ -228,67 +232,153 @@ describe("the entity override listings proxy", () => {
     assert.equal(seen?.search.get("include_retired"), "false");
   });
 
-  test("a blank include_retired is OMITTED upstream rather than sent as an empty parameter", async () => {
+  test("a blank include_retired is REFORWARDED raw as an empty parameter, never omitted", async () => {
     host.next = { status: 200, text: RELATIONSHIPS_200 };
 
     const before = host.seen.length;
     const res = await call({ path: "/stacks/s1/relationships?include_retired=" });
 
     assert.equal(res.status, 200);
-    assert.equal(host.seen.length - before, 1);
+    assert.equal(res.text, RELATIONSHIPS_200);
+    assert.equal(host.seen.length - before, 1, "exactly one upstream request");
     const seen = host.seen[before];
     assert.equal(seen?.path, "/stacks/s1/relationships");
-    assert.equal(seen?.rawSearch, "", "no empty parameter reaches the service");
+    assert.equal(
+      seen?.rawSearch,
+      "?include_retired=",
+      "the empty value reaches the service as an empty parameter",
+    );
+    assert.deepEqual(seen?.search.getAll("include_retired"), [""]);
   });
 
-  test("a whitespace-only include_retired is omitted upstream too", async () => {
+  test("a whitespace-only include_retired is reforwarded verbatim, never trimmed away", async () => {
     host.next = { status: 200, text: RELATIONSHIPS_200 };
 
     const before = host.seen.length;
     const res = await call({ path: "/stacks/s1/relationships?include_retired=%20%20" });
 
     assert.equal(res.status, 200);
-    assert.equal(host.seen.length - before, 1);
-    assert.equal(host.seen[before]?.rawSearch, "");
+    assert.equal(res.text, RELATIONSHIPS_200);
+    assert.equal(host.seen.length - before, 1, "exactly one upstream request");
+    const seen = host.seen[before];
+    assert.equal(seen?.path, "/stacks/s1/relationships");
+    assert.equal(seen?.rawSearch, "?include_retired=%20%20");
+    assert.deepEqual(seen?.search.getAll("include_retired"), ["  "]);
   });
 
   // ---------------------------------------------------------------------------
-  // GET /stacks/:stackId/relationships — local validation, zero upstream calls
+  // GET /stacks/:stackId/relationships — no local validation, the service decides
   // ---------------------------------------------------------------------------
 
-  test("an include_retired outside the literals answers 400 invalid_include_retired with zero upstream requests", async () => {
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ["a word that is not a literal", "yes"],
-      ["uppercase is refused, not folded", "TRUE"],
-      ["mixed case is refused", "True"],
-      ["the numeric spelling is refused", "1"],
-      ["padded whitespace is refused, not trimmed", "%20true%20"],
+  test("an include_retired outside the literals is reforwarded raw with NO local refusal", async () => {
+    host.next = { status: 200, text: RELATIONSHIPS_200 };
+
+    const before = host.seen.length;
+    const res = await call({ path: "/stacks/s1/relationships?include_retired=maybe" });
+
+    assert.equal(res.status, 200, "the BFF no longer refuses include_retired locally");
+    assert.equal(res.text, RELATIONSHIPS_200);
+    assert.equal(host.seen.length - before, 1, "exactly one upstream request");
+    const seen = host.seen[before];
+    assert.equal(seen?.method, "GET");
+    assert.equal(seen?.path, "/stacks/s1/relationships");
+    assert.equal(seen?.rawSearch, "?include_retired=maybe");
+    assert.deepEqual(seen?.search.getAll("include_retired"), ["maybe"]);
+  });
+
+  test("every other literal zone is reforwarded raw too: case, digits and padding are not folded", async () => {
+    const cases: ReadonlyArray<readonly [string, string, string]> = [
+      ["uppercase is not folded", "TRUE", "?include_retired=TRUE"],
+      ["mixed case is not folded", "True", "?include_retired=True"],
+      ["the numeric spelling is not interpreted", "1", "?include_retired=1"],
+      ["padded whitespace is not trimmed", "%20true%20", "?include_retired=%20true%20"],
     ];
-    for (const [label, raw] of cases) {
+    for (const [label, raw, expected] of cases) {
+      host.next = { status: 200, text: RELATIONSHIPS_200 };
       const before = host.seen.length;
       const res = await call({ path: `/stacks/s1/relationships?include_retired=${raw}` });
-      assert.equal(res.status, 400, label);
-      assert.equal((res.body as { error?: string }).error, "invalid_include_retired", label);
-      const message = (res.body as { message?: string }).message ?? "";
-      assert.match(message, /include_retired/, label);
-      assert.match(message, /"true".*"false"/, label);
-      assert.equal(host.seen.length, before, `${label}: zero upstream requests`);
+      assert.equal(res.status, 200, label);
+      assert.equal(host.seen.length - before, 1, `${label}: exactly one upstream request`);
+      assert.equal(host.seen[before]?.rawSearch, expected, label);
     }
   });
 
-  test("a repeated include_retired answers 400 invalid_include_retired with zero upstream requests", async () => {
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ["the same value twice", "?include_retired=true&include_retired=true"],
-      ["two different values", "?include_retired=true&include_retired=false"],
-      ["one valid and one invalid", "?include_retired=true&include_retired=yes"],
+  test("a repeated include_retired is reforwarded as ONE upstream pair per occurrence, in order", async () => {
+    const cases: ReadonlyArray<readonly [string, string, readonly string[]]> = [
+      [
+        "two different values",
+        "?include_retired=true&include_retired=false",
+        ["true", "false"],
+      ],
+      [
+        "the same value twice",
+        "?include_retired=true&include_retired=true",
+        ["true", "true"],
+      ],
+      [
+        "one valid and one invalid",
+        "?include_retired=true&include_retired=yes",
+        ["true", "yes"],
+      ],
     ];
-    for (const [label, query] of cases) {
+    for (const [label, query, expected] of cases) {
+      host.next = { status: 200, text: RELATIONSHIPS_200 };
       const before = host.seen.length;
       const res = await call({ path: `/stacks/s1/relationships${query}` });
-      assert.equal(res.status, 400, label);
-      assert.equal((res.body as { error?: string }).error, "invalid_include_retired", label);
-      assert.equal(host.seen.length, before, `${label}: zero upstream requests`);
+      assert.equal(res.status, 200, label);
+      assert.equal(res.text, RELATIONSHIPS_200, label);
+      assert.equal(host.seen.length - before, 1, `${label}: exactly one upstream request`);
+      const seen = host.seen[before];
+      assert.equal(seen?.path, "/stacks/s1/relationships", label);
+      assert.equal(seen?.rawSearch, query, label);
+      assert.deepEqual(seen?.search.getAll("include_retired"), expected, label);
     }
+  });
+
+  test("a 422 bool_parsing answer passes through with its detail[] body byte-for-byte", async () => {
+    const body =
+      '{"detail":[{"type":"bool_parsing","loc":["query","include_retired"],' +
+      '"msg":"Input should be a valid boolean, unable to interpret input","input":"maybe"}]}';
+    host.next = { status: 422, text: body };
+
+    const before = host.seen.length;
+    const res = await call({ path: "/stacks/s1/relationships?include_retired=maybe" });
+
+    assert.equal(res.status, 422, "the upstream 422 is forwarded, not turned into a 400 or 502");
+    assert.equal(res.text, body, "the upstream body reaches the client byte-for-byte");
+    assert.equal(host.seen.length - before, 1, "exactly one upstream request");
+    assert.equal(
+      host.seen[before]?.rawSearch,
+      "?include_retired=maybe",
+      "the value that caused the 422 was forwarded raw",
+    );
+  });
+
+  test("a malformed-stackId 422 naming loc path/stackId passes through byte-for-byte too", async () => {
+    const body =
+      '{"detail":[{"type":"uuid_parsing","loc":["path","stackId"],' +
+      '"msg":"Input should be a valid UUID, invalid character","input":"not-a-uuid"}]}';
+    host.next = { status: 422, text: body };
+
+    const before = host.seen.length;
+    const res = await call({ path: "/stacks/not-a-uuid/relationships" });
+
+    assert.equal(res.status, 422);
+    assert.equal(res.text, body, "the upstream body reaches the client byte-for-byte");
+    assert.equal(host.seen.length - before, 1, "the BFF does not pre-validate the Stack id");
+    assert.equal(host.seen[before]?.path, "/stacks/not-a-uuid/relationships");
+  });
+
+  test("a 404 answer carries the backend's own detail text, never a stack_not_found literal", async () => {
+    const body = `{"detail":"Stack 's1' not found"}`;
+    host.next = { status: 404, text: body };
+
+    const before = host.seen.length;
+    const res = await call({ path: "/stacks/s1/relationships?include_retired=true" });
+
+    assert.equal(res.status, 404);
+    assert.equal(res.text, body, "the detail the service wrote arrives byte-for-byte");
+    assert.equal(host.seen.length - before, 1, "exactly one upstream request");
   });
 
   // ---------------------------------------------------------------------------
@@ -393,7 +483,7 @@ describe("the entity override listings proxy", () => {
     for (const route of routes) {
       for (const next of [
         { status: 200, text: route.includes("relationships") ? RELATIONSHIPS_200 : DOCUMENTS_200 },
-        { status: 404, text: '{"detail":"stack_not_found"}' },
+        { status: 404, text: `{"detail":"Stack 's1' not found"}` },
         { status: 400, text: '{"detail":"bad stack id"}' },
         { status: 409, text: '{"detail":"already_retired"}' },
         { status: 503, text: '{"detail":"unavailable"}' },
@@ -471,27 +561,36 @@ describe("the entity override listings proxy", () => {
   // The client seam: one method for the new read, the existing one for documents
   // ---------------------------------------------------------------------------
 
-  test("IngestClient.listStackRelationships omits a blank filter and encodes the id as one segment", async () => {
+  test("IngestClient.listStackRelationships sends one pair per occurrence, nothing when empty, and one encoded segment", async () => {
     host.next = { status: 200, text: RELATIONSHIPS_200 };
     const client = new IngestClient({ baseUrl: host.baseUrl, timeoutMs: 2000 });
 
-    const cases: ReadonlyArray<readonly [string | undefined, string]> = [
-      [undefined, ""],
-      ["", ""],
-      ["   ", ""],
-      ["true", "?include_retired=true"],
-      ["false", "?include_retired=false"],
+    const cases: ReadonlyArray<readonly [readonly string[] | undefined, string, readonly string[]]> = [
+      [undefined, "", []],
+      [[], "", []],
+      [["true"], "?include_retired=true", ["true"]],
+      [["false"], "?include_retired=false", ["false"]],
+      [[""], "?include_retired=", [""]],
+      [["   "], "?include_retired=%20%20%20", ["   "]],
+      [["maybe"], "?include_retired=maybe", ["maybe"]],
+      [
+        ["true", "false"],
+        "?include_retired=true&include_retired=false",
+        ["true", "false"],
+      ],
     ];
-    for (const [value, expected] of cases) {
+    for (const [values, expected, expectedValues] of cases) {
+      const label = JSON.stringify(values);
       const before = host.seen.length;
-      const response = await client.listStackRelationships("s1", value);
-      assert.equal(response.status, 200, JSON.stringify(value));
-      assert.equal(host.seen.length - before, 1, JSON.stringify(value));
-      assert.equal(host.seen[before]?.rawSearch, expected, JSON.stringify(value));
+      const response = await client.listStackRelationships("s1", values);
+      assert.equal(response.status, 200, label);
+      assert.equal(host.seen.length - before, 1, label);
+      assert.equal(host.seen[before]?.rawSearch, expected, label);
+      assert.deepEqual(host.seen[before]?.search.getAll("include_retired"), expectedValues, label);
     }
 
     const before = host.seen.length;
-    await client.listStackRelationships("stack one/slash", "true");
+    await client.listStackRelationships("stack one/slash", ["true"]);
     assert.equal(host.seen[before]?.path, "/stacks/stack%20one%2Fslash/relationships");
     assert.equal(host.seen[before]?.rawSearch, "?include_retired=true");
   });

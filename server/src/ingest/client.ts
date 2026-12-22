@@ -498,16 +498,22 @@ export class IngestClient {
    * S6: `GET /stacks/:stackId/relationships[?include_retired=...]`, the Stack's relationships
    * unreshaped.
    *
-   * Absent or blank omits the parameter (the service's own default decides); a non-blank
-   * value travels RAW, encoded, never trimmed — the route layer already refused anything
-   * outside the admitted literals. The Stack id is one percent-encoded path segment, like
-   * every other `/stacks/*` read here: this is the service's Stack RESOURCE, not the
-   * `?stackId=` family.
+   * Every entry of `includeRetired` becomes its OWN `include_retired=` query pair, encoded and
+   * in order; an absent or empty list sends no query at all, so the service's default decides.
+   * Nothing is trimmed, lowercased, dropped or folded — a blank value travels as
+   * `include_retired=`, a repeated key as repeated pairs — because validity is the service's
+   * call, not this adapter's. The Stack id is one percent-encoded path segment, like every
+   * other `/stacks/*` read here: this is the service's Stack RESOURCE, not the `?stackId=`
+   * family.
    */
-  async listStackRelationships(stackId: string, includeRetired?: string): Promise<UpstreamResponse> {
-    const raw = includeRetired;
-    const query =
-      raw !== undefined && raw.trim() !== "" ? `?include_retired=${encodeURIComponent(raw)}` : "";
+  async listStackRelationships(
+    stackId: string,
+    includeRetired?: readonly string[],
+  ): Promise<UpstreamResponse> {
+    const pairs = (includeRetired ?? []).map(
+      (value) => `include_retired=${encodeURIComponent(value)}`,
+    );
+    const query = pairs.length === 0 ? "" : `?${pairs.join("&")}`;
     return this.request("GET", `/stacks/${encodeURIComponent(stackId)}/relationships${query}`);
   }
 
