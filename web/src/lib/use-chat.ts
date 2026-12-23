@@ -8,14 +8,25 @@ import {
 } from "./api.ts";
 import { chatReducer, initialChatState } from "./chat-reducer.ts";
 
+/** One tool result the server published to the browser (`tool_result`). */
+export interface ToolResult {
+  /** The tool identifier exactly as the server reported it. */
+  tool: string;
+  /** The tool's text output, verbatim. */
+  text: string;
+  /** True when the tool reported a failure. */
+  isError: boolean;
+}
+
 export interface UseChatOptions {
   client: ApiClient;
   /**
-   * Called when a tool result the caller cares about arrives mid-turn.
+   * Called for every tool result that arrives mid-turn.
    *
-   * A callback rather than state in this hook: the chat renders activity, not data.
-   * Handing the payload out keeps the two concerns separate and lets the caller
-   * decide whether it wants it at all.
+   * Kept for a caller that wants to be told about each one as it lands. The results are
+   * ALSO kept in `toolResults` (see below), because some of them are content a person
+   * has to read — the `ingest_markdown` preview is the whole point of that tool — and a
+   * callback nobody wires renders nothing.
    */
   onToolResult?: (tool: string, text: string, isError: boolean) => void;
 }
@@ -34,6 +45,14 @@ export function useChat({ client, onToolResult }: UseChatOptions) {
   const [listError, setListError] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingThread, setLoadingThread] = useState(false);
+
+  // The tool results the server chose to publish, in arrival order. They live beside the
+  // transcript rather than inside `ChatState` so the reducer keeps its shape, and they
+  // outlive the reload that ends a turn for the same reason the Stack notices do: a
+  // preview that vanished the instant the answer arrived is no more readable than one
+  // that was never rendered. Another conversation is the boundary — that is where they
+  // are dropped.
+  const [toolResults, setToolResults] = useState<ToolResult[]>([]);
 
   const abortRef = useRef<AbortController | null>(null);
   const idempotencyRef = useRef<string | null>(null);
@@ -60,6 +79,7 @@ export function useChat({ client, onToolResult }: UseChatOptions) {
       abortRef.current?.abort();
       setActiveId(id);
       setLoadingThread(true);
+      setToolResults([]);
       dispatch({ type: "reset" });
       try {
         const detail = await client.getConversation(id);
@@ -76,6 +96,7 @@ export function useChat({ client, onToolResult }: UseChatOptions) {
   const newConversation = useCallback(() => {
     abortRef.current?.abort();
     setActiveId(null);
+    setToolResults([]);
     dispatch({ type: "reset" });
   }, []);
 
@@ -170,8 +191,12 @@ export function useChat({ client, onToolResult }: UseChatOptions) {
               });
               break;
             case "tool_result":
-              // The payload is handed out, not rendered: this hook owns the
-              // conversation's activity, not the data a tool happened to return.
+              // Both: kept in the state a component renders from, and handed to the
+              // callback for any other consumer that asked for it.
+              setToolResults((current) => [
+                ...current,
+                { tool: frame.tool, text: frame.text, isError: frame.isError },
+              ]);
               onToolResult?.(frame.tool, frame.text, frame.isError);
               break;
             case "run_finished":
@@ -242,6 +267,7 @@ export function useChat({ client, onToolResult }: UseChatOptions) {
     state,
     conversations,
     activeId,
+    toolResults,
     listError,
     loadingList,
     loadingThread,

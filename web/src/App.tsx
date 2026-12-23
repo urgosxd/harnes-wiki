@@ -7,6 +7,7 @@ import { useIngest } from "./lib/use-ingest.ts";
 import { LoginScreen } from "./components/login-screen.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { ChatWindow } from "./components/ChatWindow.tsx";
+import { ToolResultNotice } from "./components/ToolResultNotice.tsx";
 import { IngestJobsPanel } from "./components/IngestJobsPanel.tsx";
 
 /**
@@ -244,6 +245,44 @@ function Session({
           onStop={chat.stop}
           onOpenSidebar={() => setSidebarOpen(true)}
         />
+
+        {/*
+          The tool results the server published for this conversation.
+
+          Beside the chat window rather than inside it because the window itself is not
+          this change's to restructure, and a panel of its own is honest about what these
+          are: data a tool returned, not another message in the thread. Only shown while
+          there is something to show, so a conversation with no observable tool result
+          looks exactly as it did. Nothing here approves anything — the preview is read,
+          and the approval happens in the conversation (S17).
+        */}
+        {chat.toolResults.length > 0 && (
+          <aside
+            className="tool-results"
+            aria-label="Tool results"
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              flex: "0 0 360px",
+              maxWidth: "50%",
+              minHeight: 0,
+              overflowY: "auto",
+              padding: 12,
+              borderLeft: "1px solid var(--border)",
+              background: "var(--bg-elevated)",
+            }}
+          >
+            {chat.toolResults.map((result, position) => (
+              <ToolResultNotice
+                key={`${position}-${result.tool}`}
+                tool={result.tool}
+                text={result.text}
+                isError={result.isError}
+              />
+            ))}
+          </aside>
+        )}
       </div>
     </>
   );
