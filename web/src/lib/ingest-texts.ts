@@ -1436,9 +1436,10 @@ export const INGEST_TEXTS = {
     /**
      * ONE FIELD OF A FINDING, named the way the payload names it.
      *
-     * `findingId`, `subject`, `threat` and `status` are the wire's field names and stay exactly as
-     * written; `value` is the wire's value, verbatim. A field the payload did not publish has no
-     * row at all — absence is drawn as absence, never as an invented word.
+     * `findingId`, `subject`, `threat`, `status` and the PROVISIONAL evidence keys `documentId`,
+     * `affectedRelationshipIds` and `refutedRelationshipIds` are the wire's field names and stay
+     * exactly as written; `value` is the wire's value, verbatim. A field the payload did not
+     * publish has no row at all — absence is drawn as absence, never as an invented word.
      */
     lintContradictionsActionsFieldRow: (field: string, value: string) => `${field}: ${value}`,
     /** The R3 trigger. `finding` is vocabulary and stays English. */
@@ -1454,6 +1455,14 @@ export const INGEST_TEXTS = {
 
     // -----------------------------------------------------------------------
     // THE REFUTED ACTION: the PROVISIONAL seventh status and its own form (S1/S2/S6)
+
+    /**
+     * THE REFUTED BADGE of a listing row, drawn ONLY when the payload's `status` is `refuted`.
+     *
+     * One word, lowercase, no punctuation: it is the marking `status: refuted` earns on a listing
+     * row, and a finding with any other or no status wears nothing.
+     */
+    lintContradictionsActionsRefutedBadge: "refutada",
 
     /**
      * THE REFUTED TRIGGER, and the ONE R2 status button that is NOT labelled with its wire token.

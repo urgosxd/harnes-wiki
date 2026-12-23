@@ -1643,6 +1643,20 @@ body {
   overflow-wrap: anywhere;
 }
 
+/*
+ * THE REFUTED BADGE of a listing row: a static word earned by `status: refuted`, and nothing else.
+ * No `data-threat` hook and no tier tone: the badge marks a lifecycle state, not a severity.
+ */
+.contradiction-actions__badge {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
 .contradiction-actions__fields {
   display: flex;
   flex-wrap: wrap;

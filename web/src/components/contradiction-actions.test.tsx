@@ -1431,3 +1431,97 @@ describe("ContradictionActions: the refuted action", () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// 8. S7/S8: the refuted listing badge and its evidence
+// ---------------------------------------------------------------------------
+
+/** The refuted badge a row carries, or `null` when the row carries none. */
+function badgeOf(row: HTMLElement): string | null {
+  return (
+    row.querySelector('[data-testid="contradiction-actions-refuted-badge"]')?.textContent ?? null
+  );
+}
+
+const BASE_FIELDS: ReadonlyArray<[string, string]> = [
+  ["findingId", `findingId: ${FINDING_ID}`],
+  ["subject", "subject: install"],
+  ["threat", "threat: MEDIUM"],
+  ["status", "status: reported"],
+];
+
+describe("ContradictionActions: the refuted listing badge and evidence", () => {
+  it("renders the refutada badge and every published evidence row on a refuted finding", async () => {
+    const { client } = transport(() =>
+      json([
+        mediumFinding({
+          status: "refuted",
+          documentId: "doc:handbook",
+          affectedRelationshipIds: ["rel:a", "rel:b"],
+          refutedRelationshipIds: ["rel:a", "rel:b"],
+        }),
+      ]),
+    );
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    expect(badgeOf(row)).toBe("refutada");
+    expect(badgeOf(row)).toBe(ingestText("lintContradictionsActionsRefutedBadge"));
+    expect(fieldEntries(row)).toEqual([
+      ["findingId", `findingId: ${FINDING_ID}`],
+      ["subject", "subject: install"],
+      ["threat", "threat: MEDIUM"],
+      ["status", "status: refuted"],
+      ["documentId", "documentId: doc:handbook"],
+      ["affectedRelationshipIds", "affectedRelationshipIds: rel:a, rel:b"],
+      ["refutedRelationshipIds", "refutedRelationshipIds: rel:a, rel:b"],
+    ]);
+  });
+
+  it("renders no refutada badge and no evidence row on a finding that is not refuted", async () => {
+    const { client } = transport(() => json([mediumFinding(), { message: "sin status" }]));
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    await screen.findAllByTestId("contradiction-actions-row");
+    const rows = screen.getAllByTestId("contradiction-actions-row");
+    for (const row of rows) expect(badgeOf(row)).toBeNull();
+    expect(screen.queryByTestId("contradiction-actions-refuted-badge")).toBeNull();
+    expect(fieldEntries(rows[0]!)).toEqual(BASE_FIELDS);
+    expect(fieldEntries(rows[1]!)).toEqual([]);
+  });
+
+  it("renders the refutada badge with no invented evidence rows when the payload omits the new fields", async () => {
+    const { client } = transport(() => json([mediumFinding({ status: "refuted" })]));
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    expect(badgeOf(row)).toBe("refutada");
+    expect(fieldEntries(row)).toEqual([
+      ["findingId", `findingId: ${FINDING_ID}`],
+      ["subject", "subject: install"],
+      ["threat", "threat: MEDIUM"],
+      ["status", "status: refuted"],
+    ]);
+  });
+
+  it("draws an empty published list as an empty value and an absent one as no row at all", async () => {
+    const { client } = transport(() =>
+      json([
+        mediumFinding({
+          status: "refuted",
+          affectedRelationshipIds: [],
+          refutedRelationshipIds: [],
+        }),
+      ]),
+    );
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    const entries = fieldEntries(row);
+    // The payload DID publish both lists, and each one is empty: drawn as the empty value it is.
+    expect(entries).toContainEqual(["affectedRelationshipIds", "affectedRelationshipIds: "]);
+    expect(entries).toContainEqual(["refutedRelationshipIds", "refutedRelationshipIds: "]);
+    // `documentId` was not published, so it has no row — never an empty string beside the others.
+    expect(entries.some(([field]) => field === "documentId")).toBe(false);
+  });
+});

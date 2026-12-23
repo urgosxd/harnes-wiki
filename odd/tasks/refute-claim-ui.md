@@ -177,3 +177,47 @@ the no-retired-line case). GREEN after implementation: same command, 1 file pass
 Gates: `cd web && npm test` 33 files / 1121 passed / 0 failed (baseline 1109 + 12 new tests);
 `cd web && npm run typecheck` clean; `cd server && npm run typecheck` clean. Commit: pending
 close-out.
+
+L5 (T4 evidence, bound decision D1 and the new texts). T4 landed the refuted badge and the three
+provisional evidence field rows in the STACK FINDING LISTING of
+`web/src/components/contradiction-actions.tsx`, one new `ingest-texts.ts` key and one new
+`styles.css` class, plus the S7 test block. Slice boundary: T4 only — the whole-unit verification
+(T5) and close-out (T6) are untouched and still pending. The T4 row keeps `pending close-out` in
+its Commit cell because this document's task table has no status column; the done verdict for T4
+is this entry and the observed evidence below.
+
+D1 (S7 resolution, as bound by the Lead): the badge and the evidence render in the STACK FINDING
+LISTING rows of `ContradictionActions`, the only surface fed by `GET /stacks/:stackId/contradictions`
+where S3 puts the new fields and the place where every new field name is already read only through
+`web/src/lib/contradictions.ts` per S1. `DimensionContradictions` in `web/src/components/IngestJobView.tsx`
+stays INERT and UNTOUCHED (`ingest-lint-view.test.tsx` forbids any control inside it, and
+`readDimensionContradictions` carries no status/documentId/arrays, so extending it would duplicate
+the field names outside the S1 isolation point). `IngestJobView.tsx` and `web/src/lib/ingest.ts`
+were not edited.
+
+Convention: the badge is a static `<span className="contradiction-actions__badge"
+data-testid="contradiction-actions-refuted-badge">` rendered ONLY when `finding.status === "refuted"`
+(any other or absent status wears nothing); the CSS class carries no `data-threat` hook and no tier
+tone. The three evidence rows reuse the existing field-row helper
+`lintContradictionsActionsFieldRow(field, value)` (`${field}: ${value}`) with the same
+`data-testid="contradiction-actions-field"` and `data-field` attribute as the older rows, appended
+after `status` in this order: `documentId: <value>` when the key is present;
+`affectedRelationshipIds: <ids joined ", ">` when the key is present;
+`refutedRelationshipIds: <ids joined ", ">` when the key is present. An ABSENT reader key renders
+NO row (never an invented list or placeholder); a published EMPTY array renders the row with the
+empty value (`affectedRelationshipIds: `). The four pre-existing field rows and the message line are
+byte-identical for findings without the new fields.
+
+New `INGEST_TEXTS.es` key, exact text (neutral Spanish, wire vocabulary kept as spelled):
+
+- `lintContradictionsActionsRefutedBadge`: "refutada"
+
+Observed evidence. RED (`cd web && npx vitest run src/components/contradiction-actions.test.tsx`,
+tests written first): 1 file failed, 2 failed | 47 passed (49) — the refuted-with-evidence listing
+and the refuted-without-new-fields listing both failed on `expected null to be 'refutada'`. GREEN
+after implementation: same command, 1 file passed, 49 passed; a fourth boundary test was then added
+for the published-empty-array versus absent-key case (a case the RED-covered rule named; it cannot
+pass without the new rows, which no earlier code rendered), same command 50 passed. Gates:
+`cd web && npm test` 33 files / 1125 passed / 0 failed (baseline 1121 + 4 new tests);
+`cd web && npm run typecheck` clean; `cd server && npm run typecheck` clean. Commit: pending
+close-out.

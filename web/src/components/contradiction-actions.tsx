@@ -44,6 +44,15 @@
  * if one exists, stays pending until it is answered — refuting retires edges, it does not close a
  * quarantine.
  *
+ * ## The listing row wears the refuted badge and its evidence (PROVISIONAL, S1/S3/S7)
+ *
+ * A finding whose wire `status` is `refuted` wears the badge the listing's own key names, and a
+ * finding with any other or no status wears nothing. The three provisional evidence fields —
+ * `documentId`, `affectedRelationshipIds` and `refutedRelationshipIds` — are drawn as field rows
+ * in the row's own field block, and ONLY when the reader published the key: an empty published
+ * array is drawn as the empty list it is, while an ABSENT key has no row at all. Nothing here
+ * derives an id list from the payload: the wire's value is the value on screen.
+ *
  * ## The HIGH half is a QUARANTINE, and it is only requested when one exists
  *
  * A HIGH finding is not resolved by picking an action: the compile QUARANTINES it, and the block
@@ -538,6 +547,17 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
                 className="contradiction-actions__row"
                 data-testid="contradiction-actions-row"
               >
+                {/* The refuted badge: the ONE status mark this listing draws, and it is a static
+                    word, not a control. Any other or absent status wears nothing. */}
+                {finding.status === "refuted" && (
+                  <span
+                    className="contradiction-actions__badge"
+                    data-testid="contradiction-actions-refuted-badge"
+                  >
+                    {ingestText("lintContradictionsActionsRefutedBadge")}
+                  </span>
+                )}
+
                 {/* The claim pair, exactly as the producer wrote it: carried, never parsed. */}
                 {finding.message !== undefined && (
                   <p className="contradiction-actions__message" data-testid="contradiction-actions-message">
@@ -580,6 +600,48 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
                       data-field="status"
                     >
                       {ingestText("lintContradictionsActionsFieldRow")("status", finding.status)}
+                    </span>
+                  )}
+                  {/*
+                    The PROVISIONAL evidence (S1/S3/S7), each row present ONLY when the reader
+                    published its key: an absent key invents no list and no placeholder, while a
+                    published EMPTY array is drawn as the empty list the payload actually said.
+                    The list is joined with ", " and the field name stays the wire's own.
+                  */}
+                  {finding.documentId !== undefined && (
+                    <span
+                      className="contradiction-actions__field"
+                      data-testid="contradiction-actions-field"
+                      data-field="documentId"
+                    >
+                      {ingestText("lintContradictionsActionsFieldRow")(
+                        "documentId",
+                        finding.documentId,
+                      )}
+                    </span>
+                  )}
+                  {finding.affectedRelationshipIds !== undefined && (
+                    <span
+                      className="contradiction-actions__field"
+                      data-testid="contradiction-actions-field"
+                      data-field="affectedRelationshipIds"
+                    >
+                      {ingestText("lintContradictionsActionsFieldRow")(
+                        "affectedRelationshipIds",
+                        finding.affectedRelationshipIds.join(", "),
+                      )}
+                    </span>
+                  )}
+                  {finding.refutedRelationshipIds !== undefined && (
+                    <span
+                      className="contradiction-actions__field"
+                      data-testid="contradiction-actions-field"
+                      data-field="refutedRelationshipIds"
+                    >
+                      {ingestText("lintContradictionsActionsFieldRow")(
+                        "refutedRelationshipIds",
+                        finding.refutedRelationshipIds.join(", "),
+                      )}
                     </span>
                   )}
                 </SpacedParts>
