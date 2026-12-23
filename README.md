@@ -62,6 +62,7 @@ deployment that deliberately has no accounts. The web client does not support th
 | `GET` | `/ingest/jobs` | Retained jobs, newest first |
 | `GET` | `/ingest/jobs/:id` | One job snapshot; the poller's only read |
 | `GET` | `/stacks` | The Stack ids the service lists, so a client can offer a choice. Read-only |
+| `POST` | `/stacks/:stackId/compile` | Regenerate the wiki prose for the Stack synchronously from the content already stored: upstream `POST /api/compile?stackId=<stackId>` with no body and no API key; `200 {...CompileResult, dimensions}`, `409 busy` and other 4xx/503 verbatim, any other 5xx → `502 ingest_service_error` |
 
 `POST /conversations/:id/turns` **requires** an `Idempotency-Key` header. Responses:
 

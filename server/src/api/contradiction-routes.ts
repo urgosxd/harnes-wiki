@@ -3,8 +3,9 @@
  * @description Server-side BFF proxy for the external compilation backend's eight
  * contradiction acts (R1-R8): findings, contradiction blocks, relationship supersede/retire
  * and document supersede — plus the two read-only entity-override listings (S6): the Stack's
- * relationships and its documents, and the CONTRATO 1 source replacement
- * (`PUT /stacks/:stackId/documents/:documentId`).
+ * relationships and its documents, the CONTRATO 1 source replacement
+ * (`PUT /stacks/:stackId/documents/:documentId`), and the HOST stack compile
+ * (`POST /stacks/:stackId/compile`).
  *
  * ## Why this is a proxy at all
  *
@@ -70,7 +71,7 @@ import { MAX_UPLOAD_BYTES } from "./document-routes.ts";
 import { logUpstream502 } from "./upstream-502-log.ts";
 
 /**
- * The ten backend calls these routes need, and nothing else.
+ * The twelve backend calls these routes need, and nothing else.
  *
  * Narrower than `IngestClient` on purpose, the way `RetractionClient` is in
  * `api/document-retraction.ts`: these routes acquire no opinion about ingest jobs or Stack
@@ -135,6 +136,11 @@ export interface ContradictionClient {
     documentId: string,
     input: UpdateDocumentSourceInput,
   ): Promise<UpstreamResponse>;
+  /**
+   * HOST stack compile: `POST /api/compile?stackId=<stackId>` — regenerates the wiki prose
+   * synchronously from the stored sources, no body and no API key.
+   */
+  compileStack(stackId: string): Promise<UpstreamResponse>;
 }
 
 export interface ContradictionRouteDeps {
@@ -276,6 +282,18 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
     // Stack comes from the path alone, and `listStackDocuments` addresses the existing
     // Stack documents resource unreshaped.
     await forward(ctx.res, (c) => c.listStackDocuments(stackId));
+  });
+
+  // ---------------------------------------------------------------------------
+  // HOST stack compile — regenerate the wiki prose, synchronously
+  // ---------------------------------------------------------------------------
+
+  router.post("/stacks/:stackId/compile", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    // The body is deliberately NOT read: the stack compile takes none (only `?stackId=`),
+    // and a client body is ignored rather than forwarded. The upstream path is the host's
+    // `/api/compile?stackId=`, NOT the KG per-document route, which never compiles prose.
+    await forward(ctx.res, (c) => c.compileStack(stackId));
   });
 
   // ---------------------------------------------------------------------------

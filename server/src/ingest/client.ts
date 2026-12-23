@@ -94,6 +94,9 @@ export interface IngestClientOptions {
 }
 
 /**
+ * The stack compile call (`compileStack`) speaks the host's `/api/compile?stackId=` route,
+ * not a `/stacks/*` resource, and takes no body.
+ *
  * The eight contradiction acts (R1-R8) this adapter speaks on the `/stacks/*` resource family.
  *
  * Types quote the backend contract field for field and invent none: a field the contract
@@ -404,6 +407,24 @@ export class IngestClient {
    */
   async lintCorpus(stackId?: string): Promise<UpstreamResponse> {
     return this.request("POST", `/api/lint${stackQuery(stackId)}`);
+  }
+
+  /**
+   * Regenerate the wiki prose for one Stack from the content already stored, SYNCHRONOUSLY.
+   *
+   * `POST /api/compile?stackId=<stackId>` is the HOST's stack compile: it reads
+   * `wiki.source_documents` (already updated by a source replacement), compiles the whole
+   * Stack and answers `{...CompileResult, dimensions}`. It does NOT re-read the source, and
+   * it is NOT the KG per-document route `/stacks/:stackId/documents/:docId/compile`, which
+   * reads stored chunks and writes KG without compiling prose.
+   *
+   * No request body, no `content-type` and no API key: the host's origin policy admits a
+   * server-to-server call with no `Origin` header when the `Host` matches its bound address
+   * and `Sec-Fetch-Site` is not `cross-site` — which is exactly what `request()` sends, since
+   * it never forwards a browser header and never injects one.
+   */
+  async compileStack(stackId: string): Promise<UpstreamResponse> {
+    return this.request("POST", `/api/compile${stackQuery(stackId)}`);
   }
 
   /** Read one job snapshot. 404 (unknown id) and 503 (no tracking) are distinct. */
