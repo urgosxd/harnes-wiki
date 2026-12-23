@@ -1626,6 +1626,43 @@ export const INGEST_TEXTS = {
      */
     entityOverridesIncludeRetiredLabel: "Incluir las relaciones retiradas (include_retired)",
     /**
+     * THE RELATIONSHIPS COUNTER (S14): how many loaded rows are active and how many retired,
+     * derived from the listing through `relationshipState` — the superseded rows count as neither.
+     */
+    entityOverridesRelationshipsCounter: (active: string, retired: string) =>
+      `activas: ${active} · retiradas: ${retired}`,
+    /** The text search field's label (S14). */
+    entityOverridesRelationshipsSearchLabel: "Buscar",
+    /**
+     * The text search field's placeholder (S14): the four fields it matches, named with the
+     * wire's own keys, so a reader knows what the box looks at.
+     */
+    entityOverridesRelationshipsSearchPlaceholder:
+      "Buscar por fromLabel, toLabel, type o relationshipId",
+    /** The type filter's label (S14): `type` is the wire's own key, quoted and not translated. */
+    entityOverridesRelationshipsTypeFilterLabel: "Filtrar por type",
+    /** The state filter's label (S14): the state is derived, not a wire key. */
+    entityOverridesRelationshipsStateFilterLabel: "Filtrar por estado",
+    /**
+     * THE "ALL" OPTION of both filters (S14): the literal the spec names, and the option that
+     * applies no restriction of its own.
+     */
+    entityOverridesRelationshipsFilterAll: "todos",
+    /**
+     * THE EMPTY-FILTER ANSWER (S14): the listing returned rows and none of them matches the
+     * active filters. Distinct from `entityOverridesRelationshipsEmpty`, which is the listing's
+     * own answer when the Stack reports no relationship at all.
+     */
+    entityOverridesRelationshipsNoMatches: "Ninguna relación coincide con los filtros.",
+    /** The show-more button of the relationships pagination (S13). */
+    entityOverridesRelationshipsShowMore: "Mostrar más",
+    /**
+     * THE SHOWN/TOTAL COUNTER of the pagination (S13/S29): how many filtered rows are on screen
+     * and how many the filters kept in total, written `shown/total`.
+     */
+    entityOverridesRelationshipsShownCount: (shown: string, total: string) =>
+      `${shown}/${total}`,
+    /**
      * A failed action, in the server's own words: a 409 or a 404 arrives as `{detail: "<msg>"}`,
      * and `said` is that sentence verbatim.
      */

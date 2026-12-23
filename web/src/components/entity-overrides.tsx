@@ -71,11 +71,24 @@
  * act that REMOVES the relationship from what is served, so it also has a confirmation step: the
  * first click only asks, and only the confirmation sends the request.
  *
- * ## `include_retired`: the first listing lets the backend decide, the toggle speaks for itself
+ * ## `include_retired` starts at `false` and always travels explicitly (S12)
  *
- * The first listing of a mount sends NO `include_retired` query, so the backend's own default
- * applies. Once the reader flips the toggle the choice is explicit, and every later listing states
- * it: `include_retired=true` when it is on and `include_retired=false` when it is off.
+ * The upstream default is `true`, so the listing of a mount names its choice instead of leaning on
+ * the backend's default: `include_retired=false`. The checkbox starts UNCHECKED, and every flip
+ * states the new value — `include_retired=true` when it is on and `include_retired=false` when it
+ * is off. Nothing else about that request changes: same path, same method.
+ *
+ * ## The list controls are derived from the loaded rows (S13/S14/S29)
+ *
+ * The counter counts the active and retired rows through `relationshipState`, the type filter
+ * offers "todos" plus the distinct `type` tokens the rows actually carry (never
+ * `KNOWN_RELATIONSHIP_TYPES`), and the state filter offers "todos" plus the three derived states.
+ * The text search matches case-insensitive substrings over `fromLabel`, `toLabel`, `type` and
+ * `relationshipId` ONLY — a null or absent field matches nothing and is never replaced by an
+ * entity id — and the three filters compose with AND. The list renders 25 filtered rows at a time
+ * with a shown/total counter beside the «Mostrar más» button; the button is not rendered once
+ * every filtered row is on screen, and any change of the search, a filter, `include_retired` or a
+ * re-listing resets the page to 25. None of these controls issues a request of its own.
  *
  * ## Nothing is invented, and every explanation is text on screen
  *
@@ -198,6 +211,22 @@ const STATE_WORDS: Readonly<Record<RelationshipState, string>> = {
   superseded: ingestText("entityOverridesStateSuperseded"),
 };
 
+/** The three derived states, in the order the state filter offers them (S14). */
+const RELATIONSHIP_STATES: readonly RelationshipState[] = ["active", "retired", "superseded"];
+
+/** How many filtered relationship rows one page renders (S13); «Mostrar más» appends this many. */
+const RELATIONSHIP_PAGE_SIZE = 25;
+
+/**
+ * One searchable field of a row, or nothing at all.
+ *
+ * A null or absent field is not a match and is never replaced by another field: the search reads
+ * exactly `fromLabel`, `toLabel`, `type` and `relationshipId` (S14).
+ */
+function searchable(value: string | null | undefined): readonly string[] {
+  return typeof value === "string" && value !== "" ? [value] : [];
+}
+
 /** The server's own sentence, because it is the part a person can act on. */
 function refusalOf(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -317,12 +346,17 @@ function RetiredEdgeField({ field, value }: { field: string; value: string }): R
 
 export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
   /**
-   * The `include_retired` choice: `undefined` until the reader flips the toggle.
+   * The `include_retired` choice (S12): `false` at mount, because the upstream default is `true`.
    *
-   * `undefined` is NOT `false` here: it means nobody has chosen yet, so the first listing omits the
-   * query and the backend's own default decides. Once the reader flips it, `true`/`false` is sent.
+   * The choice is stated on every listing — `include_retired=false` at mount and after a flip
+   * back off, `include_retired=true` after a flip on — and never left to the backend's default.
    */
-  const [includeRetired, setIncludeRetired] = useState<boolean | undefined>(undefined);
+  const [includeRetired, setIncludeRetired] = useState<boolean>(false);
+  /** The list controls (S13/S14): what the reader typed or chose, and how many rows are shown. */
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [stateFilter, setStateFilter] = useState<"" | RelationshipState>("");
+  const [visibleCount, setVisibleCount] = useState(RELATIONSHIP_PAGE_SIZE);
   /** «Acciones avanzadas»: CLOSED by default, and its content is not in the DOM while closed. */
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [relationships, setRelationships] = useState<ListPhase<StackRelationship>>({
@@ -354,13 +388,16 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
   /*
    * The relationship listing: on mount, on every toggle flip and after every successful act.
    * It mounts WITH the panel, not with the disclosure, so opening «Acciones avanzadas» emits no
-   * request of its own.
+   * request of its own. Every answer restarts the page at its first 25 rows (S13/S29).
    */
   useEffect(() => {
     let cancelled = false;
     client.listRelationships(stackId, includeRetired).then(
       (rows) => {
-        if (!cancelled) setRelationships({ kind: "ready", rows });
+        if (!cancelled) {
+          setVisibleCount(RELATIONSHIP_PAGE_SIZE);
+          setRelationships({ kind: "ready", rows });
+        }
       },
       (error: unknown) => {
         if (!cancelled) setRelationships({ kind: "error", message: refusalOf(error) });
@@ -541,6 +578,62 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
   const retirePending = retireState?.kind === "pending";
   /** The shared update form's pending flag: while the PUT is out, its controls are disabled. */
   const updatePending = updateState?.kind === "pending";
+
+  /**
+   * Every list control resets the page (S13/S29): a changed view starts again at the first 25 rows.
+   * None of these handlers issues a request, except the include_retired flip which re-lists.
+   */
+  const changeSearch = (value: string): void => {
+    setSearch(value);
+    setVisibleCount(RELATIONSHIP_PAGE_SIZE);
+  };
+  const changeTypeFilter = (value: string): void => {
+    setTypeFilter(value);
+    setVisibleCount(RELATIONSHIP_PAGE_SIZE);
+  };
+  const changeStateFilter = (value: "" | RelationshipState): void => {
+    setStateFilter(value);
+    setVisibleCount(RELATIONSHIP_PAGE_SIZE);
+  };
+  const changeIncludeRetired = (checked: boolean): void => {
+    setIncludeRetired(checked);
+    setVisibleCount(RELATIONSHIP_PAGE_SIZE);
+  };
+
+  /** The rows the relationship listing returned; nothing else feeds the counter, filters or pages. */
+  const loadedRelationships: readonly StackRelationship[] =
+    relationships.kind === "ready" ? relationships.rows : [];
+  /** The derived state of each loaded row, read once per render through the tolerant helper. */
+  const loadedStates: readonly RelationshipState[] = loadedRelationships.map((row) =>
+    relationshipState(row),
+  );
+  /** The counter (S14): active and retired rows; a superseded row counts as neither. */
+  const activeCount = loadedStates.filter((state) => state === "active").length;
+  const retiredCount = loadedStates.filter((state) => state === "retired").length;
+  /**
+   * The type filter's options (S14): the distinct `type` tokens the loaded rows carry, sorted.
+   * `KNOWN_RELATIONSHIP_TYPES` is a styling hint and is never consulted here.
+   */
+  const typeOptions = [
+    ...new Set(loadedRelationships.flatMap((row) => searchable(row.type))),
+  ].sort();
+  /** The search needle: trimmed and lowercased once, so every field is compared case-insensitively. */
+  const needle = search.trim().toLowerCase();
+  /** The filters, composed with AND over the loaded rows (S14). */
+  const filteredRelationships = loadedRelationships.filter((row, index) => {
+    if (stateFilter !== "" && loadedStates[index] !== stateFilter) return false;
+    if (typeFilter !== "" && row.type !== typeFilter) return false;
+    if (needle === "") return true;
+    return [
+      ...searchable(row.fromLabel),
+      ...searchable(row.toLabel),
+      ...searchable(row.type),
+      ...searchable(row.relationshipId),
+    ].some((value) => value.toLowerCase().includes(needle));
+  });
+  /** The page (S13/S29): at most `visibleCount` filtered rows, and whether more remain. */
+  const shownRelationships = filteredRelationships.slice(0, visibleCount);
+  const hasMoreRelationships = filteredRelationships.length > visibleCount;
 
   return (
     <section
@@ -902,11 +995,91 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
               <input
                 type="checkbox"
                 data-testid="entity-overrides-include-retired"
-                checked={includeRetired === true}
-                onChange={(event) => setIncludeRetired(event.target.checked)}
+                checked={includeRetired}
+                onChange={(event) => changeIncludeRetired(event.target.checked)}
               />
               <span>{ingestText("entityOverridesIncludeRetiredLabel")}</span>
             </label>
+
+            {/*
+              THE COUNTER (S14): the active and retired rows of the loaded listing, derived through
+              `relationshipState`. A superseded row is neither.
+            */}
+            {relationships.kind === "ready" && (
+              <p className="jobs-panel__hint" data-testid="entity-overrides-relationships-counter">
+                {ingestText("entityOverridesRelationshipsCounter")(
+                  String(activeCount),
+                  String(retiredCount),
+                )}
+              </p>
+            )}
+
+            {/*
+              THE LIST CONTROLS (S14): a text search over fromLabel/toLabel/type/relationshipId,
+              a type filter whose options come from the LOADED rows, and a state filter over the
+              derived states. They compose with AND and none of them asks the server for anything.
+            */}
+            {relationships.kind === "ready" && relationships.rows.length > 0 && (
+              <div className="entity-overrides__filters">
+                <label className="jobs-panel__field">
+                  <span className="jobs-panel__label">
+                    {ingestText("entityOverridesRelationshipsSearchLabel")}
+                  </span>
+                  <input
+                    type="search"
+                    className="jobs-panel__input"
+                    data-testid="entity-overrides-relationships-search"
+                    placeholder={ingestText("entityOverridesRelationshipsSearchPlaceholder")}
+                    value={search}
+                    onChange={(event) => changeSearch(event.target.value)}
+                  />
+                </label>
+
+                <label className="jobs-panel__field">
+                  <span className="jobs-panel__label">
+                    {ingestText("entityOverridesRelationshipsTypeFilterLabel")}
+                  </span>
+                  <select
+                    className="jobs-panel__input"
+                    data-testid="entity-overrides-relationships-type-filter"
+                    value={typeFilter}
+                    onChange={(event) => changeTypeFilter(event.target.value)}
+                  >
+                    <option value="">
+                      {ingestText("entityOverridesRelationshipsFilterAll")}
+                    </option>
+                    {typeOptions.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="jobs-panel__field">
+                  <span className="jobs-panel__label">
+                    {ingestText("entityOverridesRelationshipsStateFilterLabel")}
+                  </span>
+                  <select
+                    className="jobs-panel__input"
+                    data-testid="entity-overrides-relationships-state-filter"
+                    value={stateFilter}
+                    onChange={(event) =>
+                      changeStateFilter(event.target.value as "" | RelationshipState)
+                    }
+                  >
+                    <option value="">
+                      {ingestText("entityOverridesRelationshipsFilterAll")}
+                    </option>
+                    {RELATIONSHIP_STATES.map((state) => (
+                      <option key={state} value={state}>
+                        {STATE_WORDS[state]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
 
             {relationships.kind === "loading" && (
               <p className="jobs-panel__hint" data-testid="entity-overrides-relationships-loading">
@@ -930,9 +1103,20 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
               </p>
             )}
 
-            {relationships.kind === "ready" && relationships.rows.length > 0 && (
+            {relationships.kind === "ready" &&
+              relationships.rows.length > 0 &&
+              filteredRelationships.length === 0 && (
+                <p
+                  className="jobs-panel__hint"
+                  data-testid="entity-overrides-relationships-no-matches"
+                >
+                  {ingestText("entityOverridesRelationshipsNoMatches")}
+                </p>
+              )}
+
+            {relationships.kind === "ready" && filteredRelationships.length > 0 && (
               <ul className="entity-overrides__rows">
-                {relationships.rows.map((row, position) => {
+                {shownRelationships.map((row, position) => {
                   const relationshipId = row.relationshipId;
                   const state = relationshipState(row);
                   const labels = relationshipDisplayLabels(row);
@@ -998,6 +1182,35 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
                   );
                 })}
               </ul>
+            )}
+
+            {/*
+              THE PAGINATION (S13/S29): at most 25 filtered rows per page. The shown/total counter
+              sits beside the «Mostrar más» button, and the button is NOT rendered once every
+              filtered row is on screen.
+            */}
+            {relationships.kind === "ready" && filteredRelationships.length > 0 && (
+              <div className="entity-overrides__pagination">
+                <p
+                  className="jobs-panel__hint"
+                  data-testid="entity-overrides-relationships-shown-count"
+                >
+                  {ingestText("entityOverridesRelationshipsShownCount")(
+                    String(shownRelationships.length),
+                    String(filteredRelationships.length),
+                  )}
+                </p>
+                {hasMoreRelationships && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-testid="entity-overrides-relationships-show-more"
+                    onClick={() => setVisibleCount((count) => count + RELATIONSHIP_PAGE_SIZE)}
+                  >
+                    {ingestText("entityOverridesRelationshipsShowMore")}
+                  </button>
+                )}
+              </div>
             )}
 
             {/*

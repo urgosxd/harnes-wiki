@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { EntityOverrides } from "./entity-overrides.tsx";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
 import { ApiClient } from "../lib/api.ts";
-import type { SourceDocument, StackRelationship } from "../lib/relationships.ts";
+import { KNOWN_RELATIONSHIP_TYPES, type SourceDocument, type StackRelationship } from "../lib/relationships.ts";
 import { INGEST_TEXTS, entityOverridesUpdateWikiStateMessage, ingestText } from "../lib/ingest-texts.ts";
 import type { UseIngestResult } from "../lib/use-ingest.ts";
 
@@ -13,8 +13,10 @@ import type { UseIngestResult } from "../lib/use-ingest.ts";
  * The entity-override surface (S6/S7) is a set of WIRE EXACT statements, and every assertion here
  * fails if it stops being one:
  *
- *  - a listing that is not the contract's GET path, or that asks for `include_retired` before the
- *    toggle says so;
+ *  - a listing that is not the contract's GET path, or that does not name `include_retired`
+ *    explicitly (`false` at mount, then whatever the checkbox states);
+ *  - a counter, filter option list or pagination that reads a fixed list instead of the rows the
+ *    listing returned, or a filter that fires a request of its own;
  *  - a body carrying a key the contract never asked for, or missing one it requires;
  *  - a blank field that still leaves the browser: the local validation must send NOTHING;
  *  - a retire that fires without its confirmation step;
@@ -150,6 +152,15 @@ function relationshipRows(): HTMLElement[] {
   return screen.queryAllByTestId("entity-overrides-relationship-row");
 }
 
+/** The relationshipId of every row on screen, in DOM order: the monospace `<code>` holds only the id. */
+function visibleRelationshipIds(): Array<string | null> {
+  return relationshipRows().map((row) => row.querySelector("code")?.textContent ?? null);
+}
+
+async function waitForRelationshipRows(count: number): Promise<void> {
+  await waitFor(() => expect(relationshipRows()).toHaveLength(count));
+}
+
 function documentRows(): HTMLElement[] {
   return screen.queryAllByTestId("entity-overrides-document-row");
 }
@@ -185,7 +196,7 @@ function openUpdateForm(row: HTMLElement): HTMLElement {
 // ---------------------------------------------------------------------------
 
 describe("EntityOverrides: the listings on mount", () => {
-  it("lists relationships and documents on mount with the contract's GET paths and no query", async () => {
+  it("lists relationships and documents on mount with the contract's GET paths and include_retired=false (S12)", async () => {
     const { client, seen } = surface({ relationships: [rel()], documents: [doc()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
 
@@ -196,7 +207,7 @@ describe("EntityOverrides: the listings on mount", () => {
     expect(seen).toEqual([
       {
         method: "GET",
-        url: `/api/stacks/${STACK_ID}/relationships`,
+        url: `/api/stacks/${STACK_ID}/relationships?include_retired=false`,
         body: undefined,
         contentType: undefined,
       },
@@ -397,36 +408,445 @@ describe("EntityOverrides: the listings on mount", () => {
 // 2. The include_retired toggle drives the exact query
 // ---------------------------------------------------------------------------
 
-describe("EntityOverrides: the include_retired toggle", () => {
-  it("sends include_retired=true when switched on and include_retired=false when switched back off", async () => {
+describe("EntityOverrides: the include_retired toggle (S12)", () => {
+  it("asks include_retired=false at mount, starts unchecked, and sends true/false from the checkbox", async () => {
     const { client, seen } = surface({ relationships: [rel()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+
+    const relationshipGets = (): Seen[] =>
+      seen.filter((entry) => entry.method === "GET" && entry.url.includes("/relationships"));
+
+    // The listing fires at mount, while «Acciones avanzadas» is still closed, and it names the
+    // explicit value: the upstream default is true, so the parameter has to travel.
+    await waitFor(() =>
+      expect(relationshipGets()).toEqual([
+        {
+          method: "GET",
+          url: `/api/stacks/${STACK_ID}/relationships?include_retired=false`,
+          body: undefined,
+          contentType: undefined,
+        },
+      ]),
+    );
+    expect(screen.queryByTestId("entity-overrides-include-retired")).toBeNull();
+
+    // Opening the disclosure shows the listing that was already loaded and asks for nothing new.
+    const afterMount = seen.length;
     toggleAdvanced();
-
     await screen.findByTestId("entity-overrides-relationship-row");
-    const relationshipUrls = (): string[] =>
-      seen.filter((entry) => entry.url.includes("/relationships")).map((entry) => entry.url);
-    expect(relationshipUrls()).toEqual([`/api/stacks/${STACK_ID}/relationships`]);
+    expect(seen).toHaveLength(afterMount);
 
+    const relationshipUrls = (): string[] => relationshipGets().map((entry) => entry.url);
     const toggle = screen.getByTestId("entity-overrides-include-retired") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
-    fireEvent.click(toggle);
 
+    fireEvent.click(toggle);
     await waitFor(() =>
       expect(relationshipUrls()).toEqual([
-        `/api/stacks/${STACK_ID}/relationships`,
+        `/api/stacks/${STACK_ID}/relationships?include_retired=false`,
         `/api/stacks/${STACK_ID}/relationships?include_retired=true`,
       ]),
     );
+    expect(toggle.checked).toBe(true);
 
     fireEvent.click(toggle);
     await waitFor(() =>
       expect(relationshipUrls()).toEqual([
-        `/api/stacks/${STACK_ID}/relationships`,
+        `/api/stacks/${STACK_ID}/relationships?include_retired=false`,
         `/api/stacks/${STACK_ID}/relationships?include_retired=true`,
         `/api/stacks/${STACK_ID}/relationships?include_retired=false`,
       ]),
     );
+    expect(toggle.checked).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2b. The counter, the filters and the pagination of the relationships list (S13/S14/S29)
+// ---------------------------------------------------------------------------
+
+describe("EntityOverrides: the relationships counter (S14)", () => {
+  it("counts the active and retired rows of the loaded listing", async () => {
+    const { client } = surface({
+      relationships: [
+        rel({ relationshipId: "rel-active" }),
+        rel({ relationshipId: "rel-retired-1", retiredAt: "2026-12-20T10:00:00.000Z" }),
+        rel({ relationshipId: "rel-retired-2", retiredAt: "2026-12-21T10:00:00.000Z" }),
+        rel({ relationshipId: "rel-superseded", supersededBy: "rel-active" }),
+      ],
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await waitForRelationshipRows(4);
+
+    const counter = screen.getByTestId("entity-overrides-relationships-counter");
+    // The superseded row is neither active nor retired, so it inflates neither count.
+    expect(counter.textContent).toBe("activas: 1 · retiradas: 2");
+    expect(counter.textContent).toBe(
+      ingestText("entityOverridesRelationshipsCounter")("1", "2"),
+    );
+  });
+
+  it("counts zero of each when the listing is empty", async () => {
+    const { client } = surface({ relationships: [] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await screen.findByTestId("entity-overrides-relationships-empty");
+
+    expect(screen.getByTestId("entity-overrides-relationships-counter").textContent).toBe(
+      "activas: 0 · retiradas: 0",
+    );
+  });
+});
+
+/** Four rows, one per searchable field plus one with both labels null. */
+const SEARCH_ROWS: readonly StackRelationship[] = [
+  rel({
+    relationshipId: "rel-alpha",
+    fromLabel: "Entidad Alfa",
+    toLabel: "Destino Uno",
+    type: "depends_on",
+  }),
+  rel({
+    relationshipId: "rel-beta",
+    fromLabel: "Origen Dos",
+    toLabel: "Mercado Beta",
+    type: "mentions",
+  }),
+  rel({
+    relationshipId: "rel-gamma",
+    fromLabel: "Nodo Tres",
+    toLabel: "Salida Tres",
+    type: "teleports_to",
+  }),
+  rel({
+    relationshipId: "rel-null",
+    fromLabel: null,
+    toLabel: null,
+    type: "routes_to",
+  }),
+];
+
+describe("EntityOverrides: the relationship text search (S14)", () => {
+  it("matches fromLabel, toLabel, type and relationshipId case-insensitively, and null labels match nothing", async () => {
+    const { client, seen } = surface({ relationships: SEARCH_ROWS });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await waitForRelationshipRows(4);
+    const before = seen.length;
+    expect(before).toBe(2);
+
+    const search = input(
+      screen.getByTestId("entity-overrides-relationships"),
+      "entity-overrides-relationships-search",
+    );
+
+    const cases: ReadonlyArray<readonly [string, readonly string[]]> = [
+      ["ALFA", ["rel-alpha"]],
+      ["mercado", ["rel-beta"]],
+      ["Teleports", ["rel-gamma"]],
+      ["REL-BETA", ["rel-beta"]],
+      ["", ["rel-alpha", "rel-beta", "rel-gamma", "rel-null"]],
+    ];
+    for (const [query, expected] of cases) {
+      fireEvent.change(search, { target: { value: query } });
+      await waitFor(() => expect(visibleRelationshipIds()).toEqual(expected));
+    }
+
+    // A null label is not a match and is never replaced by the entity id: `ent-1` is nobody's
+    // searchable field here.
+    fireEvent.change(search, { target: { value: "ent-1" } });
+    await waitFor(() => expect(visibleRelationshipIds()).toEqual([]));
+
+    // Typing in the search box asks the server for nothing.
+    expect(seen).toHaveLength(before);
+  });
+
+  it("shows the empty-filter message, not the empty-listing one, with ZERO new requests", async () => {
+    const { client, seen } = surface({ relationships: SEARCH_ROWS });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await waitForRelationshipRows(4);
+    const before = seen.length;
+
+    fireEvent.change(
+      input(screen.getByTestId("entity-overrides-relationships"), "entity-overrides-relationships-search"),
+      { target: { value: "no-existe-esta-relacion" } },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("entity-overrides-relationships-no-matches").textContent).toBe(
+        ingestText("entityOverridesRelationshipsNoMatches"),
+      ),
+    );
+    expect(screen.queryByTestId("entity-overrides-relationships-empty")).toBeNull();
+    expect(relationshipRows()).toHaveLength(0);
+    expect(seen).toHaveLength(before);
+  });
+});
+
+describe("EntityOverrides: the relationship type filter (S14)", () => {
+  it("derives its options from the loaded rows and filters by exact type", async () => {
+    const { client, seen } = surface({
+      relationships: [
+        rel({ relationshipId: "rel-1", type: "mentions" }),
+        rel({ relationshipId: "rel-2", type: "depends_on" }),
+        rel({ relationshipId: "rel-3", type: "mentions" }),
+        rel({ relationshipId: "rel-4", type: "routes_to" }),
+      ],
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await waitForRelationshipRows(4);
+    const before = seen.length;
+
+    const select = screen.getByTestId(
+      "entity-overrides-relationships-type-filter",
+    ) as HTMLSelectElement;
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "todos",
+      "depends_on",
+      "mentions",
+      "routes_to",
+    ]);
+    expect([...select.options].map((option) => option.textContent)).toContain(
+      ingestText("entityOverridesRelationshipsFilterAll"),
+    );
+
+    fireEvent.change(select, { target: { value: "mentions" } });
+    await waitFor(() => expect(visibleRelationshipIds()).toEqual(["rel-1", "rel-3"]));
+
+    fireEvent.change(select, { target: { value: "" } });
+    await waitFor(() =>
+      expect(visibleRelationshipIds()).toEqual(["rel-1", "rel-2", "rel-3", "rel-4"]),
+    );
+    // Choosing a filter is local: no request leaves the browser.
+    expect(seen).toHaveLength(before);
+  });
+
+  it("offers no option for a KNOWN type the loaded rows do not carry", async () => {
+    const { client } = surface({ relationships: [rel({ type: "routes_to" })] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await screen.findByTestId("entity-overrides-relationship-row");
+
+    const select = screen.getByTestId(
+      "entity-overrides-relationships-type-filter",
+    ) as HTMLSelectElement;
+    const labels = [...select.options].map((option) => option.textContent);
+    expect(labels).toEqual(["todos", "routes_to"]);
+    // KNOWN_RELATIONSHIP_TYPES is a styling hint, never the source of the filter's options.
+    expect(KNOWN_RELATIONSHIP_TYPES).toContain("depends_on");
+    expect(labels).not.toContain("depends_on");
+  });
+});
+
+describe("EntityOverrides: the relationship state filter (S14)", () => {
+  it("filters active/retired/superseded/todos on the derived state, with retired rows arriving only under include_retired=true", async () => {
+    const rows: readonly StackRelationship[] = [
+      rel({ relationshipId: "rel-active" }),
+      rel({ relationshipId: "rel-retired", retiredAt: "2026-12-20T10:00:00.000Z" }),
+      rel({ relationshipId: "rel-superseded", supersededBy: "rel-active" }),
+    ];
+    const { client, seen } = surface({
+      onRelationshipList: (request) =>
+        json({
+          relationships: request.url.includes("include_retired=true")
+            ? rows
+            : rows.filter((row) => row.retiredAt === null),
+        }),
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await waitForRelationshipRows(2);
+
+    const stateFilter = screen.getByTestId(
+      "entity-overrides-relationships-state-filter",
+    ) as HTMLSelectElement;
+    expect([...stateFilter.options].map((option) => option.textContent)).toEqual([
+      "todos",
+      "active",
+      "retired",
+      "superseded",
+    ]);
+
+    // include_retired=false: no retired row was loaded, so `retired` matches nothing.
+    fireEvent.change(stateFilter, { target: { value: "retired" } });
+    await waitFor(() =>
+      expect(screen.getByTestId("entity-overrides-relationships-no-matches")).toBeDefined(),
+    );
+    expect(relationshipRows()).toHaveLength(0);
+
+    // Include retired: the listing is re-read and the retired row arrives under the same filter.
+    fireEvent.click(screen.getByTestId("entity-overrides-include-retired"));
+    await waitFor(() => expect(visibleRelationshipIds()).toEqual(["rel-retired"]));
+    expect(
+      seen
+        .filter((entry) => entry.method === "GET" && entry.url.includes("/relationships"))
+        .map((entry) => entry.url),
+    ).toEqual([
+      `/api/stacks/${STACK_ID}/relationships?include_retired=false`,
+      `/api/stacks/${STACK_ID}/relationships?include_retired=true`,
+    ]);
+
+    fireEvent.change(stateFilter, { target: { value: "active" } });
+    await waitFor(() => expect(visibleRelationshipIds()).toEqual(["rel-active"]));
+
+    fireEvent.change(stateFilter, { target: { value: "superseded" } });
+    await waitFor(() => expect(visibleRelationshipIds()).toEqual(["rel-superseded"]));
+
+    fireEvent.change(stateFilter, { target: { value: "" } });
+    await waitFor(() =>
+      expect(visibleRelationshipIds()).toEqual(["rel-active", "rel-retired", "rel-superseded"]),
+    );
+  });
+
+  it("composes search AND type AND state filters", async () => {
+    const { client } = surface({
+      relationships: [
+        rel({
+          relationshipId: "rel-match",
+          fromLabel: "Alfa Uno",
+          toLabel: "Beta",
+          type: "mentions",
+        }),
+        rel({
+          relationshipId: "rel-other-type",
+          fromLabel: "Alfa Dos",
+          toLabel: "Beta",
+          type: "depends_on",
+        }),
+        rel({
+          relationshipId: "rel-retired",
+          fromLabel: "Alfa Tres",
+          toLabel: "Beta",
+          type: "mentions",
+          retiredAt: "2026-12-20T10:00:00.000Z",
+        }),
+        rel({
+          relationshipId: "rel-other-text",
+          fromLabel: "Gamma",
+          toLabel: "Delta",
+          type: "mentions",
+        }),
+      ],
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await waitForRelationshipRows(4);
+
+    fireEvent.change(
+      input(screen.getByTestId("entity-overrides-relationships"), "entity-overrides-relationships-search"),
+      { target: { value: "alfa" } },
+    );
+    await waitFor(() =>
+      expect(visibleRelationshipIds()).toEqual(["rel-match", "rel-other-type", "rel-retired"]),
+    );
+
+    fireEvent.change(screen.getByTestId("entity-overrides-relationships-type-filter"), {
+      target: { value: "mentions" },
+    });
+    await waitFor(() => expect(visibleRelationshipIds()).toEqual(["rel-match", "rel-retired"]));
+
+    fireEvent.change(screen.getByTestId("entity-overrides-relationships-state-filter"), {
+      target: { value: "active" },
+    });
+    await waitFor(() => expect(visibleRelationshipIds()).toEqual(["rel-match"]));
+  });
+});
+
+describe("EntityOverrides: the relationships pagination (S13/S29)", () => {
+  const PAGE_SIZE = 25;
+  const THIRTY_ROWS: readonly StackRelationship[] = Array.from({ length: 30 }, (_, index) => {
+    const n = String(index + 1).padStart(2, "0");
+    return rel({
+      relationshipId: `rel-${n}`,
+      fromLabel: `Entidad ${n}`,
+      toLabel: "Destino",
+      type: "depends_on",
+    });
+  });
+
+  it("renders 25 rows at a time, counts shown/total, appends the rest and then drops the button", async () => {
+    const { client } = surface({ relationships: THIRTY_ROWS });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await waitForRelationshipRows(PAGE_SIZE);
+
+    const shownCount = (): string | null =>
+      screen.getByTestId("entity-overrides-relationships-shown-count").textContent;
+    expect(shownCount()).toBe("25/30");
+    expect(shownCount()).toBe(
+      ingestText("entityOverridesRelationshipsShownCount")(String(PAGE_SIZE), "30"),
+    );
+    expect(visibleRelationshipIds()[0]).toBe("rel-01");
+    expect(visibleRelationshipIds()[PAGE_SIZE - 1]).toBe("rel-25");
+    expect(visibleRelationshipIds()).not.toContain("rel-26");
+
+    const showMore = screen.getByTestId("entity-overrides-relationships-show-more");
+    expect(showMore.tagName).toBe("BUTTON");
+    expect(showMore.textContent).toBe("Mostrar más");
+    expect(showMore.textContent).toBe(ingestText("entityOverridesRelationshipsShowMore"));
+
+    fireEvent.click(showMore);
+    await waitForRelationshipRows(30);
+    expect(visibleRelationshipIds()[PAGE_SIZE]).toBe("rel-26");
+    expect(visibleRelationshipIds()[29]).toBe("rel-30");
+    expect(shownCount()).toBe("30/30");
+    // Every filtered row is on screen: the button is gone, not disabled.
+    expect(screen.queryByTestId("entity-overrides-relationships-show-more")).toBeNull();
+  });
+
+  it("resets the visible count to 25 on a search, a type filter, a state filter or an include_retired change", async () => {
+    const { client, seen } = surface({ relationships: THIRTY_ROWS });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await waitForRelationshipRows(PAGE_SIZE);
+
+    const shownCount = (): string | null =>
+      screen.getByTestId("entity-overrides-relationships-shown-count").textContent;
+    const expandAll = async (): Promise<void> => {
+      fireEvent.click(screen.getByTestId("entity-overrides-relationships-show-more"));
+      await waitForRelationshipRows(30);
+      expect(screen.queryByTestId("entity-overrides-relationships-show-more")).toBeNull();
+    };
+
+    // A search that keeps all 30 rows still resets the page to the first 25.
+    await expandAll();
+    fireEvent.change(
+      input(screen.getByTestId("entity-overrides-relationships"), "entity-overrides-relationships-search"),
+      { target: { value: "Entidad" } },
+    );
+    await waitForRelationshipRows(PAGE_SIZE);
+    expect(shownCount()).toBe("25/30");
+    expect(screen.getByTestId("entity-overrides-relationships-show-more")).toBeDefined();
+
+    // A type filter that keeps all 30 rows resets it too.
+    await expandAll();
+    fireEvent.change(screen.getByTestId("entity-overrides-relationships-type-filter"), {
+      target: { value: "depends_on" },
+    });
+    await waitForRelationshipRows(PAGE_SIZE);
+    expect(shownCount()).toBe("25/30");
+
+    // And a state filter that keeps all 30 rows.
+    await expandAll();
+    fireEvent.change(screen.getByTestId("entity-overrides-relationships-state-filter"), {
+      target: { value: "active" },
+    });
+    await waitForRelationshipRows(PAGE_SIZE);
+    expect(shownCount()).toBe("25/30");
+
+    // And the re-listing an include_retired change triggers.
+    await expandAll();
+    const before = seen.length;
+    fireEvent.click(screen.getByTestId("entity-overrides-include-retired"));
+    await waitFor(() =>
+      expect(seen.length).toBeGreaterThan(before),
+    );
+    await waitForRelationshipRows(PAGE_SIZE);
+    expect(shownCount()).toBe("25/30");
+    expect(screen.getByTestId("entity-overrides-relationships-show-more")).toBeDefined();
   });
 });
 
@@ -748,7 +1168,7 @@ describe("EntityOverrides: the retire action", () => {
         seen.filter(
           (entry) =>
             entry.method === "GET" &&
-            entry.url === `/api/stacks/${STACK_ID}/relationships`,
+            entry.url === `/api/stacks/${STACK_ID}/relationships?include_retired=false`,
         ),
       ).toHaveLength(2),
     );
@@ -842,6 +1262,10 @@ describe("EntityOverrides: the default panel and the «Acciones avanzadas» disc
     await screen.findByTestId("entity-overrides-document-row");
     const before = seen.length;
     expect(before).toBe(2);
+    // The relationship GET already fired at mount, while the disclosure was closed.
+    expect(
+      seen.filter((entry) => entry.url.includes("/relationships")).map((entry) => entry.url),
+    ).toEqual([`/api/stacks/${STACK_ID}/relationships?include_retired=false`]);
 
     toggleAdvanced();
 
@@ -1846,7 +2270,7 @@ describe("EntityOverrides: mounted beside the panels of the ingest surface", () 
       seen.filter((entry) => entry.method === "GET" && entry.url.includes("/relationships")).map(
         (entry) => entry.url,
       ),
-    ).toEqual([`/api/stacks/${LINKED_STACK}/relationships`]);
+    ).toEqual([`/api/stacks/${LINKED_STACK}/relationships?include_retired=false`]);
     expect(
       seen
         .filter((entry) => entry.method === "GET" && entry.url.includes("/documents"))

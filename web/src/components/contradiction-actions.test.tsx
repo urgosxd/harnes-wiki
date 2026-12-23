@@ -996,7 +996,7 @@ describe("ContradictionActions: mounted beside the panels of the ingest surface"
         },
         {
           method: "GET",
-          url: `/api/stacks/${STACK_ID}/relationships`,
+          url: `/api/stacks/${STACK_ID}/relationships?include_retired=false`,
           body: undefined,
           contentType: undefined,
         },
