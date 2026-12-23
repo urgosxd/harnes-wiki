@@ -192,7 +192,7 @@ export interface ContradictionResolveInput {
 export interface ContradictionResolveResult {
   readonly outcome?: ContradictionResolveOutcome;
   readonly findingId?: string;
-  readonly status?: string;
+  readonly status?: string | null;
   readonly reason?: string;
   readonly resolvedAt?: string | null;
   readonly message?: string;
@@ -449,7 +449,7 @@ export function readContradictionResolveResult(value: unknown): ContradictionRes
   if (outcome !== undefined) result.outcome = outcome;
   const findingId = textField(fields, "findingId");
   if (findingId !== undefined) result.findingId = findingId;
-  const status = textField(fields, "status");
+  const status = nullableTextField(fields, "status");
   if (status !== undefined) result.status = status;
   const reason = textField(fields, "reason");
   if (reason !== undefined) result.reason = reason;

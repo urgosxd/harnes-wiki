@@ -7,7 +7,7 @@ for the new provisional backend fields. The backend contract is PROVISIONAL (bra
 feat/refute-claim, base 3dca1bd3): names may change, so the reading of the new fields is
 isolated in web/src/lib/contradictions.ts (tolerant readers) as the single adjustment point.
 
-Status: done
+Status: in progress
 Branch: feat/refute-claim-ui
 Created: 2026-12-23
 Requester: manager
@@ -38,6 +38,8 @@ S11 (cerco, verbatim). "Sin push, sin amend, checkout primario intacto, nada en 
 
 S12 (reporte, verbatim). "Reporta: commits 40-char, diff stat, RED/GREEN crudo, counts, FAILED/SKIPPED/UNPROVEN, y los textos exactos nuevos."
 
+S13 (contrato final del backend, verbatim). "VERIFICACION Y AJUSTE FINAL de la UI de refutar contra el CONTRATO FINAL del backend (feat/refute-claim, rama 3f17eeb2). Base de tu worktree: 85b37488b98ebaafd08d2f801134c653e6d43f07 (tip de feat/refute-claim-ui, que se integra por fast-forward a main 84ca01af). Sin push, sin amend, checkout primario intacto, nada en llm-wiki-compiler ni core/par/evidence. CONTRATO FINAL (NO hay renames vs el provisional): literales refuted, reason, actor, refutedBy, documentId, affectedRelationshipIds, refutedRelationshipIds. 1) Body del resolve: { status, reason?, actor?, refutedBy? } con status enum de 7 (los 6 + "refuted"). reason/actor obligatorios non-blank SOLO si status === "refuted" (en los otros 6 opcionales/ignorados: verificar que la UI NO los manda en los otros 6). refutedBy: string[] opcional, deduplicado, subset exacto de las afectadas; omitido con 1 arista (el backend usa esa); con 2+ obligatorio; [] tras dedup -> refusal. 2) Errores que la UI debe mostrar con su detail: 422 validacion body {detail:[...]}; 422 de dominio not_an_affected_relationship (id ajeno o no-uuid) y refuted_by_required (2+ aristas sin refutedBy o vacio tras dedup) — el mensaje de dominio contiene el codigo verbatim y el body HTTP es {detail: message}; 409 no_refutable_claim (finding sin aristas de relacion afectadas); 404 stack_not_found / finding_not_found; 409 already_resolved (incluye finding ya refuted); 200 ok. 3) RESPUESTA DEL RESOLVE (TODAS las respuestas, mismas claves en este orden): { outcome: "resolved"|"refused", findingId, status: string|null, reason, resolvedAt: string|null, message, refutedRelationshipIds: string[] } — refutedRelationshipIds ULTIMO, [] sin fila. VERIFICAR que el reader de la respuesta del resolve (el que usan los 7 estados) coincide con ese shape; adaptarlo si hace falta y pinearlo con test (incluido el caso refused con status null y resolvedAt null, y refutedRelationshipIds [] para los otros 6 estados). 4) DTO de GET /stacks/:stackId/contradictions: claves existentes intactas + al final documentId (string|null, NUNCA ""), affectedRelationshipIds (todas), refutedRelationshipIds (subset retirado); [] si no hay. Verificar que el reader tolera documentId null (no lo renderiza como "null" ni como vacio raro). 5) Efecto: refutar deja status "refuted" + retira aristas + ResolutionRecorded; el HIGH block abierto QUEDA abierto y la UI ya lo recuerda (verificar que el recordatorio sigue presente). TAREA: revisar los 3 puntos de lectura/escritura de la UI (body builder, reader de respuesta, reader del DTO) contra el contrato final y DEMOSTRARLO con tests; si algo difiere, ajustar SOLO lo necesario (web/src/lib/contradictions.ts y, si aplica, los literales de display de contradiction-actions.tsx) y agregar el test que lo pinea. RED antes / GREEN despues cuando toques codigo. GATES: cd web && npm test x2 (baseline 34 files / 1133 pass / 0 fail) + npm run typecheck; cd server && npm run typecheck + focales; feature-doc (los 4 fallos preexistentes). Si falta node_modules, copia scratch con los del clon primario y declaralo. ODD: registrar la verificacion en odd/tasks/refute-claim-ui.md con una entrada de Log NUEVA (append-only) y, si tocas codigo, el S correspondiente. Censo sin cambios."
+
 ## Tasks
 
 | ID | Task | Spec | Route | Commit |
@@ -48,6 +50,7 @@ S12 (reporte, verbatim). "Reporta: commits 40-char, diff stat, RED/GREEN crudo, 
 | T4 | Refuted badge and evidence (documentId, affected and refuted relationships) in the finding listing | S7, S8, S9 | gentle-ai-worker | 09ee73702c67b54f3d41467f4ae83a7e0d65f283 |
 | T5 | Verification of the whole unit | S9, S11, S12 | gentle-ai-verify | verification-only: verdict S1-S12 MET (S4 out of scope, backend) at 09ee73702c67b54f3d41467f4ae83a7e0d65f283; probe commit 875da7cd068fdfe9f2316e992c0c86b24c8cc0d0 |
 | T6 | Close-out: fill real commit SHAs and record the verifier verdict | S10 | gentle-ai-worker | this close-out commit |
+| T7 | Verify the three UI read/write points against the FINAL backend contract, pin them with tests and adjust only the resolve-result status nullability | S13 | gentle-ai-worker | pending close-out |
 
 ## Log
 
@@ -297,3 +300,90 @@ the resolve-result key `refutedRelationshipIds` are isolated in `web/src/lib/con
 point for the READING side. The DISPLAY literals — the field names rendered as the evidence
 row labels in `web/src/components/contradiction-actions.tsx` — are not read through that
 module and would need the same rename by hand. Commit: this close-out commit.
+
+L8 (T7 evidence: final-contract verification against feat/refute-claim 3f17eeb2 at base
+85b37488b98ebaafd08d2f801134c653e6d43f07). T7 re-checked the three UI read/write points against
+the FINAL backend contract (S13) and pinned the findings with tests; no rename was needed or made.
+This entry closes T7 only; T1-T6 are untouched and no other T# row was rewritten. The document
+header moved `Status: done` -> `Status: in progress` because T7 is now pending, and S13 was
+appended after S12 verbatim; S1-S12, T1-T6 and L1-L7 are unchanged. `server/test/feature-doc.test.ts`
+(the census) was not edited.
+
+Recon verdict per point (read-only recon before any write):
+- (A) Body builder MATCHES the final contract: `resolveContradiction` in `web/src/lib/api.ts`
+  builds `{status, reason?, actor?, refutedBy?}` with conditional spreads, and the component sends
+  `refutedBy` only when the selector was offered (>=2 affected edges) and >=1 box was ticked. The
+  six non-refuted statuses already have a body pin: `web/src/components/contradiction-actions.test.tsx:265`
+  "sends POST resolve with a body of exactly {status} for every R2 status" loops
+  `EXISTING_RESOLVE_STATUSES` (the six, declared at line 47) and asserts `Object.keys(body)` equals
+  `["status"]` at line 298; both refuted bodies are pinned by the tests at lines 1171 and 1217.
+  No new pin was therefore added for point 3c.
+- (B) Response reader DIFFERS only on a published `status: null` being dropped:
+  `ContradictionResolveResult.status` was typed `string` and read with `textField`, so a refused
+  payload's `status: null` was lost while `resolvedAt: null` was preserved via `nullableTextField`.
+  This was the ONE production change (below).
+- (C) DTO reader MATCHES: `finding.documentId` is read with `textField` (a published `null` is
+  dropped -> key absent -> no row), and `affectedRelationshipIds` / `refutedRelationshipIds` are
+  read with `stringListField` (an empty `[]` stays `[]`, an absent/mistyped value stays absent).
+- (D) Error surfacing MATCHES every code: a 422 `{detail:"<string>"}` returns verbatim from
+  `contradictionErrorFrom`, a 422 `{detail:[{msg}]}` first `msg` and a 409/404 `{detail:"<string>"}`
+  come through `detailErrorFrom`, and the component renders the refusal through
+  `ingestText("lintContradictionsActionsError")`.
+- (E) HIGH reminder PRESENT: a successful refuted resolve always renders
+  `ingestText("lintContradictionsActionsRefuteHighReminder")`.
+
+Production change (the only one): in `web/src/lib/contradictions.ts`, `ContradictionResolveResult`
+now types `readonly status?: string | null` and `readContradictionResolveResult` reads `status`
+with `nullableTextField(fields, "status")`, so a published `null` is preserved as `null` exactly
+like `resolvedAt`. No rename, no other production edit.
+
+Convention: the resolve-result `status` null is now read with `nullableTextField` and preserved,
+mirroring `resolvedAt`.
+
+New pins (tests written before the production change where a RED was meaningful):
+- `web/src/lib/contradictions.test.ts`, describe "final backend contract: resolve-result reader
+  (S13)": RED pin of a refused payload `{outcome:"refused", findingId:"f", status:null,
+  reason:"already refuted", resolvedAt:null, message:"already resolved", refutedRelationshipIds:[]}`
+  reading back `toEqual` the payload (status null, resolvedAt null, refutedRelationshipIds []
+  preserved); GREEN-on-arrival pin that for each of the six non-refuted statuses a 200 resolved
+  payload carrying `refutedRelationshipIds: []` reads back `[]` as a PRESENT key; GREEN-on-arrival
+  pin that a string status still reads unchanged.
+- `web/src/components/contradiction-actions.test.tsx`, describe "the FINAL backend contract (S13)":
+  GREEN-on-arrival pin that a DTO publishing `documentId: null` renders NO `data-field="documentId"`
+  row and no field row value is a literal `null`/`undefined`; and a seven-case table-driven pin
+  (one per stub) that domain refusals on the refuted resolve path display the exact server detail
+  verbatim (422 `not_an_affected_relationship: ...`, 422 `refuted_by_required: ...`, 409
+  `no_refutable_claim: ...`, 409 `already_resolved: ...`, 404 `stack_not_found`, 404
+  `finding_not_found`, 422 `{detail:[{msg:"reason should not be empty"}]}`), with the exact POST
+  path/method/body and with no retired line, HIGH reminder or success notice rendered.
+
+Accepted non-defects:
+(i) the `refutedBy` subset derived as `affected.filter(id => selected.includes(id))` can repeat an
+id only if the backend's `affectedRelationshipIds` itself repeats one, and the backend dedups and
+refuses an empty result;
+(ii) the HIGH reminder renders only when the retired list is non-empty, and a successful refuted
+resolve always retires at least one edge.
+
+Ignored node_modules seed (declared per S13): `web/node_modules` and `server/node_modules` were
+missing in this worktree; after sha256 confirmed `web/package.json`, `web/package-lock.json`,
+`server/package.json` and `server/package-lock.json` byte-identical to the primary clone
+(`/home/urgosxd/Desktop/ofk/AgentDocumentor`, hashes e59f7078526f50f4bd2355d74ba37c4435b611c41fe40df65c42585e208ae4ff,
+5cb6a776b1dc6361ef5a1479eaf196c59a4c06c490fd64759a84bab60ecc9efb,
+713d7538b2e59e57c870378909d0367f1098d048df87c48132cd72fcd48b087b,
+458c483075d26da4bd27b31c7aa9de715d1af0e8b1f874b53848889abe8155dc), both ignored directories
+were seeded by `cp -a` from that clone.
+
+Observed evidence. RED (`cd web && npx vitest run src/lib/contradictions.test.ts`): 1 file failed,
+1 failed | 31 passed (32) — "keeps a published status: null, resolvedAt: null and empty
+refutedRelationshipIds on a refused answer" failed with `status: null` absent from the read. GREEN
+after the production change (`cd web && npx vitest run src/lib/contradictions.test.ts
+src/components/contradiction-actions.test.tsx`): 2 files passed, 90 passed (32 + 58; the 11 new
+tests are 3 reader pins + 8 component pins, all observed passing). Gates: `cd web && npm test` x2
+-> 34 files / 1144 passed / 0 failed both times (baseline 34 / 1133 / 0 plus 11 new tests);
+`cd web && npm run typecheck` exit 0; `cd server && npm run typecheck` exit 0; feature-doc
+(`cd server && node --experimental-strip-types --test test/feature-doc.test.ts`) 76 tests / 72
+passed / 4 failed (the 4 pre-existing failures only); focused server tests (`cd server && node
+--experimental-strip-types --test test/contradiction-actions.test.ts
+test/ingest-dimensions-passthrough.test.ts`) 37/37. Slice boundary: T7 only — the one production
+reader widening, its pins and this S13/L8/T7 record; no other T# touched, no commit made.
+Commit: pending close-out.

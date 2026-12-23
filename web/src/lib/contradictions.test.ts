@@ -233,6 +233,80 @@ describe("provisional refuted contract: new fields (S3/S5)", () => {
   });
 });
 
+/**
+ * The FINAL backend contract (S13) types the resolve answer's `status` as `string|null`: a refused
+ * answer publishes `status: null` and `resolvedAt: null` alongside an empty
+ * `refutedRelationshipIds`. The reader keeps every key the payload published, `null` included,
+ * exactly as it already does for `resolvedAt` (nullableTextField).
+ */
+describe("final backend contract: resolve-result reader (S13)", () => {
+  it("keeps a published status: null, resolvedAt: null and empty refutedRelationshipIds on a refused answer", () => {
+    const refused = {
+      outcome: "refused",
+      findingId: "f",
+      status: null,
+      reason: "already refuted",
+      resolvedAt: null,
+      message: "already resolved",
+      refutedRelationshipIds: [],
+    };
+
+    const read = readContradictionResolveResult(refused);
+
+    expect(read).toEqual(refused);
+    expect(read.status).toBeNull();
+    expect(read.resolvedAt).toBeNull();
+    expect(read.refutedRelationshipIds).toEqual([]);
+    expect("status" in read).toBe(true);
+  });
+
+  it("keeps a published empty refutedRelationshipIds on every non-refuted status", () => {
+    const six = [
+      "keep_both",
+      "mark_disputed",
+      "supersede",
+      "reject_claim",
+      "request_more_evidence",
+      "human_review",
+    ] as const;
+
+    for (const status of six) {
+      const said = {
+        outcome: "resolved",
+        findingId: "f-1",
+        status,
+        reason: "chosen",
+        resolvedAt: null,
+        message: `finding f-1 resolved as ${status}`,
+        refutedRelationshipIds: [],
+      };
+
+      const read = readContradictionResolveResult(said);
+
+      expect(read).toEqual(said);
+      expect(read.refutedRelationshipIds).toEqual([]);
+      expect("refutedRelationshipIds" in read).toBe(true);
+    }
+  });
+
+  it("keeps a string status unchanged", () => {
+    const said = {
+      outcome: "resolved",
+      findingId: "f-1",
+      status: "mark_disputed",
+      reason: "chosen",
+      resolvedAt: "2026-01-02T00:00:00.000Z",
+      message: "finding f-1 marked disputed",
+      refutedRelationshipIds: [],
+    };
+
+    const read = readContradictionResolveResult(said);
+
+    expect(read).toEqual(said);
+    expect(read.status).toBe("mark_disputed");
+  });
+});
+
 const FULL_BLOCK = {
   stackId: "stack-1",
   token: "tok-1",

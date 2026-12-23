@@ -1525,3 +1525,101 @@ describe("ContradictionActions: the refuted listing badge and evidence", () => {
     expect(entries.some(([field]) => field === "documentId")).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 9. S13: the FINAL backend contract — tolerant DTO null and verbatim domain refusals
+// ---------------------------------------------------------------------------
+
+describe("ContradictionActions: the FINAL backend contract (S13)", () => {
+  it("renders no documentId row when the DTO publishes documentId as null, and no literal null anywhere", async () => {
+    const { client } = transport(() =>
+      json([{ ...mediumFinding(), status: "refuted", documentId: null }]),
+    );
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    const entries = fieldEntries(row);
+    expect(entries.some(([field]) => field === "documentId")).toBe(false);
+    expect(entries).toEqual([
+      ["findingId", `findingId: ${FINDING_ID}`],
+      ["subject", "subject: install"],
+      ["threat", "threat: MEDIUM"],
+      ["status", "status: refuted"],
+    ]);
+    for (const [field, value] of entries) {
+      expect(value).not.toBe("null");
+      expect(value).not.toBe("undefined");
+      expect(value).not.toBe(`${field}: null`);
+      expect(value).not.toBe(`${field}: undefined`);
+    }
+  });
+
+  const finalContractRefusals: ReadonlyArray<{ status: number; body: unknown; said: string }> = [
+    {
+      status: 422,
+      body: {
+        detail: "not_an_affected_relationship: relationship 'r-9' is not affected by finding 'f-1'",
+      },
+      said: "not_an_affected_relationship: relationship 'r-9' is not affected by finding 'f-1'",
+    },
+    {
+      status: 422,
+      body: { detail: "refuted_by_required: two or more affected relationships need refutedBy" },
+      said: "refuted_by_required: two or more affected relationships need refutedBy",
+    },
+    {
+      status: 409,
+      body: { detail: "no_refutable_claim: finding 'f-1' has no affected relationship to retire" },
+      said: "no_refutable_claim: finding 'f-1' has no affected relationship to retire",
+    },
+    {
+      status: 409,
+      body: { detail: "already_resolved: finding 'f-1' was already refuted" },
+      said: "already_resolved: finding 'f-1' was already refuted",
+    },
+    { status: 404, body: { detail: "stack_not_found" }, said: "stack_not_found" },
+    { status: 404, body: { detail: "finding_not_found" }, said: "finding_not_found" },
+    {
+      status: 422,
+      body: { detail: [{ msg: "reason should not be empty" }] },
+      said: "reason should not be empty",
+    },
+  ];
+
+  for (const { status, body, said } of finalContractRefusals) {
+    it(`shows the ${status} detail '${said}' verbatim as the refuted refusal`, async () => {
+      const { client, seen } = surface({
+        findings: [mediumFinding({ affectedRelationshipIds: ["rel:only"] })],
+        onWrite: () => json(body, status),
+      });
+      render(<ContradictionActions client={client} stackId={STACK_ID} />);
+      fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+      const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+      fillRefute(form, { reason: "la fuente manda", actor: "ana" });
+      fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+      await waitFor(() =>
+        expect(within(form).getByTestId("contradiction-actions-refute-error").textContent).toBe(
+          ingestText("lintContradictionsActionsError")(said),
+        ),
+      );
+      expect(within(form).getByTestId("contradiction-actions-refute-error").textContent).toContain(
+        said,
+      );
+      expect(screen.queryByTestId("contradiction-actions-refute-retired")).toBeNull();
+      expect(screen.queryByTestId("contradiction-actions-refute-high-reminder")).toBeNull();
+      expect(screen.queryByTestId("contradiction-actions-refute-outcome")).toBeNull();
+      const posts = seen.filter((entry) => entry.method === "POST");
+      expect(posts).toEqual([
+        {
+          method: "POST",
+          url: REFUTE_URL,
+          body: JSON.stringify({ status: "refuted", reason: "la fuente manda", actor: "ana" }),
+          contentType: "application/json",
+        },
+      ]);
+      expect(seen.map((entry) => entry.method)).toEqual(["GET", "POST"]);
+    });
+  }
+});
