@@ -221,3 +221,25 @@ pass without the new rows, which no earlier code rendered), same command 50 pass
 `cd web && npm test` 33 files / 1125 passed / 0 failed (baseline 1121 + 4 new tests);
 `cd web && npm run typecheck` clean; `cd server && npm run typecheck` clean. Commit: pending
 close-out.
+
+L6 (durable verifier probe landed for T5). This follow-up adds the independent verifier's probe test
+to the suite: `web/src/components/contradiction-actions-refute-probe.test.tsx`, produced by an
+independent `gentle-ai-verify` run at head `09ee73702c67b54f3d41467f4ae83a7e0d65f283`, copied
+byte-identical from the verifier's scratch delivery (it carried no header or comment calling itself
+a scratch probe, so nothing was adjusted and every assertion is unchanged). Its 8 probes cover S5
+(tolerant readers: empty-string documentId kept, empty arrays kept, mistyped values dropped, absent
+stays absent, `refuted` appended last with enum length 7), S2 (exact resolve path/method/body,
+`refutedBy` absent for one edge and present for two, values trimmed), S6 (form, local non-blank
+refusal with zero requests, empty-selection refusal, retired line plus HIGH reminder, 409/422
+detail verbatim), S7 (refuted badge and the three evidence rows, nothing on a non-refuted finding,
+published empty arrays drawn empty, absent `documentId` with no row), S8 (the wire-exact component
+assertions over the stubbed transport) and S12 (the exact new Spanish texts, including
+`lintContradictionsActionsRefutedBadge` = "refutada"). No RED phase applies: these are verifier
+probes that already pass on the committed code, so they were observed GREEN on arrival rather than
+written test-first. Observed: `cd web && npx vitest run
+src/components/contradiction-actions-refute-probe.test.tsx` 1 file / 8 passed; `cd web && npm test`
+34 files / 1133 passed / 0 failed; `cd web && npm run typecheck` clean; `cd server && npm run
+typecheck` clean. Scope: no production code changed, and no T# row was touched (T5 is
+verification-only and carries no row edit here). Slice boundary: this follow-up belongs to the T5
+verification work unit and closes no new task; the T6 close-out (real SHAs and the verifier verdict)
+remains pending. Commit: pending close-out.
