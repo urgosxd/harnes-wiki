@@ -339,6 +339,7 @@ if (inCheckout) {
         "multitenant-stackId.md",
         "ontology-contract-strict-r2.md",
         "prod-hardening.md",
+        "refute-claim-ui.md",
         "role-by-volume.md",
         "s6-entity-override-actions.md",
         "s6-panel-ux.md",
