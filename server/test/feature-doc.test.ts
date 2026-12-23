@@ -335,6 +335,7 @@ if (inCheckout) {
         "ingest-dimensions-array.md",
         "ingest-dimensions-union.md",
         "ingest-follow-resilience.md",
+        "ingest-markdown-local-tool.md",
         "ingest-operator-controls.md",
         "mcp-list-pages.md",
         "mcp-request-timeout.md",
