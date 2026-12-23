@@ -593,12 +593,25 @@ test("two concurrent turns never observe each other's user identity (S1)", async
   } finally {
     server.close();
   }
-  assert.deepEqual(seen, [
+  // Each turn must observe ONLY its own pair at both read points; the global
+  // interleaving across concurrent requests is scheduling-dependent (S1).
+  const byUser = new Map<string, Array<{ stackId: string | undefined; userId: string | undefined }>>();
+  for (const entry of seen) {
+    const list = byUser.get(entry.userId ?? "") ?? [];
+    list.push(entry);
+    byUser.set(entry.userId ?? "", list);
+  }
+  assert.deepEqual(byUser.get("alice"), [
     { stackId: "stack-a", userId: "alice" },
+    { stackId: "stack-a", userId: "alice" },
+  ]);
+  assert.deepEqual(byUser.get("bob"), [
     { stackId: "stack-b", userId: "bob" },
+    { stackId: "stack-b", userId: "bob" },
+  ]);
+  assert.deepEqual(byUser.get("carol"), [
     { stackId: undefined, userId: "carol" },
-    { stackId: "stack-a", userId: "alice" },
-    { stackId: "stack-b", userId: "bob" },
     { stackId: undefined, userId: "carol" },
   ]);
+  assert.equal(seen.length, 6);
 });
