@@ -6,7 +6,7 @@ sanitized, redacted view of the upstream body. The client-visible 502 and the pa
 do not change. Scope: one new api helper, the four throw sites that share the rule, server tests,
 this document and the census line.
 
-Status: in progress
+Status: complete
 Branch: feat/log-upstream-502
 Created: 2026-12-23
 Requester: the Manager (project assignment)
@@ -147,10 +147,10 @@ paths.
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Helper module `server/src/api/upstream-502-log.ts`: entry type, pure formatter, safe `logUpstream502` sink | S2-S5 | gentle-ai-worker | pending close-out |
-| T2 | Wire the four 502 throw sites (contradiction-routes, two in ingest-routes, lint-routes) without changing response or passthrough | S6 | gentle-ai-worker | pending close-out |
-| T3 | Route-level and pure tests in `server/test/upstream-502-log.test.ts` (RED before, GREEN after) | S7 | gentle-ai-worker | pending close-out |
-| T4 | Feature document, census line in `server/test/feature-doc.test.ts`, and the appended `ingest-operator-controls.md` log entry | S8-S9 | gentle-ai-worker | pending close-out |
+| T1 | Helper module `server/src/api/upstream-502-log.ts`: entry type, pure formatter, safe `logUpstream502` sink | S2-S5 | gentle-ai-worker | 885f4cf7adfbb21e93628d69c70b3a32c121a42d |
+| T2 | Wire the four 502 throw sites (contradiction-routes, two in ingest-routes, lint-routes) without changing response or passthrough | S6 | gentle-ai-worker | 885f4cf7adfbb21e93628d69c70b3a32c121a42d |
+| T3 | Route-level and pure tests in `server/test/upstream-502-log.test.ts` (RED before, GREEN after) | S7 | gentle-ai-worker | 885f4cf7adfbb21e93628d69c70b3a32c121a42d |
+| T4 | Feature document, census line in `server/test/feature-doc.test.ts`, and the appended `ingest-operator-controls.md` log entry | S8-S9 | gentle-ai-worker | 885f4cf7adfbb21e93628d69c70b3a32c121a42d |
 
 ## Log
 
@@ -200,7 +200,7 @@ in a `finally`).
 Proof record: `server/test/upstream-502-log.test.ts` was observed RED before the helper existed
 (module resolution failure for `src/api/upstream-502-log.ts`) and GREEN after (16/16), and
 `cd server && npm run typecheck` exits 0. This work unit closes T1, T2, T3 and T4 with
-`Commit: pending close-out` until the parent records the real SHA; no commit is created here.
+the close-out commit recorded in L6; no commit was created in that round.
 
 L4 (fix round: independent verifier BLOCKER on credentials; redaction before truncation and
 substring key matching).
@@ -236,7 +236,7 @@ failing: the JSON/escaped credential shapes, the 2048 boundary partial-secret ca
 Bearer prose false positive) and GREEN after the fix (20/20 in
 `server/test/upstream-502-log.test.ts`), `cd server && npm run typecheck` exits 0, and the full
 server suite has the same seven pre-existing failures with zero new ones. This work unit still
-closes T1-T4 with `Commit: pending close-out`; no commit is created here.
+closes T1-T4 in the work-unit commit recorded in L6; no commit was created in that round.
 
 L5 (second fix round: independent verifier BLOCKER on the credential surface; closed R1-R5 rules).
 
@@ -260,8 +260,8 @@ Re-run evidence: the six new tests were observed RED on the previous implementat
 26, # pass 20, # fail 6`: escaped-newline Authorization leaks, array/value and multi-word
 password leaks, bare JWT, URL userinfo, and cookie/session/Bearer/query-token shapes) and GREEN
 after the fix (`server/test/upstream-502-log.test.ts` 26/26, `cd server && npm run typecheck` exit
-0). `the Bearer of bad news` remains byte-identical. This work unit still closes T1-T4 with
-`Commit: pending close-out`; no commit is created here.
+0). `the Bearer of bad news` remains byte-identical. This work unit still closes T1-T4 in the
+work-unit commit recorded in L6; no commit was created in that round.
 
 Round-3 verification returned PASS (no blocker) and supplied one durable regression test for the
 closed R1-R5 surface and clean-prose byte-identity, now added to
@@ -279,4 +279,37 @@ environment-dependent (fails in this worktree with AGENTS.md present; passes in 
 copy). Measured in this worktree with deps present: `# tests 711, # pass 633, # fail 7, # skipped
 71`; independent verifiers measured a clean 432a3322 copy at `# tests 682, # pass 585, # fail 6,
 # skipped 91` with the same six stable names. This supersedes the earlier `682/604/7/71`
-baseline wording; T1-T4 remain `pending close-out` and no commit is created here.
+baseline wording; T1-T4 were still open at that point and no commit was created in that round.
+
+L6 (close-out: work unit committed as `885f4cf7adfbb21e93628d69c70b3a32c121a42d`).
+
+All four tasks (T1-T4) were delivered in the single work-unit commit
+`885f4cf7adfbb21e93628d69c70b3a32c121a42d`: the helper module and never-throwing sink (T1), the
+four wired 502 throw sites (T2), the route-level and pure tests (T3), and the feature document,
+census line and `odd/tasks/ingest-operator-controls.md` log entry (T4).
+
+Verifier verdicts in sequence: round 1 BLOCKER on risk item 2 with four credential leak shapes
+(JSON `access_token` key, JSON `authorization`/`x-api-key` header values, a partial secret cut
+at the 2048 truncation boundary, and JSON-escaped quotes inside the adapter's
+`invalid_upstream_body` wrapper) plus the `the Bearer of bad news` false positive; round 2
+BLOCKER on the same risk item with the escaped-newline `\nAuthorization` leak, array/object
+values of credential keys logged verbatim, and a multi-word unquoted password tail leak; round 3
+PASS (no blocker) with no leak inside the declared closed R1-R5 credential surface.
+
+Gate results observed at close-out: `cd server && npm run typecheck` exit 0;
+`node --experimental-strip-types --test test/upstream-502-log.test.ts` 27 tests / 27 pass /
+0 fail; `node --experimental-strip-types --test test/*.test.ts` 711 tests / 633 pass / 7 fail /
+71 skipped with the same seven pre-existing failing names (feature-doc-citations "every citation
+in the feature document resolves to a real, non-empty line"; feature-doc
+"chat-mermaid-codeblocks.md: the rows and the header agree about what is pending"; feature-doc
+"every task-shaped table is evaluated, so a new shape cannot slip in unread"; feature-doc
+"every feature document satisfies the structural rules it is subject to"; feature-doc "the
+declared legacy exemption is exactly the corpus, in both directions"; `no-dev-surface` "no
+AGENTS.md content reaches the system prompt" is environment-dependent and passed in the
+verifiers' environment, where the counts were 682/585/6/91 with the same six other names;
+turn-error-reporting "a turn whose model step throws reports the real message");
+`cd web && npm run typecheck` exit 0; `git status --short` was clean after the commit (this
+close-out edit is the only working-tree change).
+
+The FAILED/PENDING items are exactly those pre-existing suite failures and nothing from this
+work unit; all four tasks are complete at the commit above.
