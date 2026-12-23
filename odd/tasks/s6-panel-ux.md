@@ -2,7 +2,7 @@
 
 Reordenar, compactar y simplificar el panel de entity-overrides: documentos primero con «Actualizar fuente» visible, y el resto (relaciones del stack, superseder documento, retirar/superseder relación) detrás de «Acciones avanzadas» cerrado por defecto.
 
-Status: in progress
+Status: done
 Branch: feat/s6-panel-ux
 Created: 2026-12-23
 Requester: Manager
@@ -86,10 +86,10 @@ S29 (Lead decision). Contador de mostradas/total con data-testid entity-override
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Feature document odd/tasks/s6-panel-ux.md + census line in server/test/feature-doc.test.ts | S1-S22 | gentle-ai-worker | pending close-out |
-| T2 | UI restructure: documents first with visible «Actualizar fuente», compact one-line rows, single shared form per list, «Acciones avanzadas» closed-by-default disclosure with aria, micro-explanations, no supersede UI, layout asserts + new tests | S2, S4, S5, S6, S7, S15, S16, S17, S18, S19, S20, S21, S22, S23, S24, S25, S26, S27, S28 | gentle-ai-worker | pending close-out |
-| T3 | Relationships list: default include_retired=false, active/retired counter, text/type/state filters, «Mostrar mas» pagination, tests | S3, S7, S12, S13, S14, S21, S29 | gentle-ai-worker | pending close-out |
-| T4 | Close-out: real commit SHAs, gate evidence, verifier verdict in Log | S8, S9 | gentle-ai-worker | pending close-out |
+| T1 | Feature document odd/tasks/s6-panel-ux.md + census line in server/test/feature-doc.test.ts | S1-S22 | gentle-ai-worker | 8be1a01c10670b0ccb91e8e2502c853e56cda24a |
+| T2 | UI restructure: documents first with visible «Actualizar fuente», compact one-line rows, single shared form per list, «Acciones avanzadas» closed-by-default disclosure with aria, micro-explanations, no supersede UI, layout asserts + new tests | S2, S4, S5, S6, S7, S15, S16, S17, S18, S19, S20, S21, S22, S23, S24, S25, S26, S27, S28 | gentle-ai-worker | 3728df047eccfdd9371a0b14f468329c09755258 (evidence: web suite 33 files / 1088 pass / 0 fail; server focales 92/92) |
+| T3 | Relationships list: default include_retired=false, active/retired counter, text/type/state filters, «Mostrar mas» pagination, tests | S3, S7, S12, S13, S14, S21, S29 | gentle-ai-worker | 91fbdacd476c8f0b1b9b0c697899517274d98cbd (evidence: web suite 33 files / 1098 pass / 0 fail; server focales 73/73) |
+| T4 | Close-out: real commit SHAs, gate evidence, verifier verdict in Log | S8, S9 | gentle-ai-worker | this commit |
 
 ## Supersedes
 
@@ -203,3 +203,25 @@ No other assert changed: every retire and source-update path/method/body assert,
 Exact include_retired request URLs observed: mount (disclosure closed or open): `GET /api/stacks/<stackId>/relationships?include_retired=false`; checkbox checked: `GET /api/stacks/<stackId>/relationships?include_retired=true`; checkbox unchecked again: `GET /api/stacks/<stackId>/relationships?include_retired=false`; re-listing after a successful retire reuses the current choice (`?include_retired=false` while the checkbox is off). Concrete observed forms: `/api/stacks/stack-a/relationships?include_retired=false`, `/api/stacks/stack-a/relationships?include_retired=true`, `/api/stacks/stack-from-link/relationships?include_retired=false`, `/api/stacks/0f8b1e42-1111-2222-3333-444455556666/relationships?include_retired=false`. Path and method are unchanged; only the existing query parameter's value travels explicitly.
 
 Endpoints/bodies/validations: unchanged. No server, BFF or MCP route touched; no file in server/ modified; `web/src/lib/api.ts` and `web/src/lib/relationships.ts` untouched. The panel's network calls remain `GET /stacks/:id/relationships?include_retired=<bool>`, `GET /stacks/:id/documents`, `POST /stacks/:id/relationships/:rid/retire` with `{reason, actor}` and `PUT /stacks/:id/documents/:did` with the single multipart `file` field. This work unit closes T3; Commit stays `pending close-out` until the parent records the real SHA.
+
+L5 (T4 close-out — S8, S9). T4 closes this feature; the document-only close-out commit is `this commit`.
+
+Real work-unit SHAs, confirmed with `git log --format=%H%n%s cb48c36aa79fb3c08bb3df9f3da7f0a31e2fa93a..HEAD`: T1 `8be1a01c10670b0ccb91e8e2502c853e56cda24a` (docs(odd): open the s6 panel ux feature record and declare it in the census); T2 `3728df047eccfdd9371a0b14f468329c09755258` (refactor(web): simplify the override panel with documents first and advanced actions closed); T3 `91fbdacd476c8f0b1b9b0c697899517274d98cbd` (feat(web): default relationships to active rows with filters and pagination).
+
+Feature-close independent verifier verdict: PASS, no blockers. S1-S29 assessed. Superseded-for-clause specs: S4 and S19 narrowed by S23/S25; S20 superseded for the Superseder clause by S26.
+
+Gates observed on the final branch: `cd web && npm test` twice -> 33 files / 1098 pass / 0 fail both runs; `cd web && npm run typecheck` -> exit 0; `cd server && npm run typecheck` -> exit 0; `cd server && node --experimental-strip-types --test test/feature-doc.test.ts` -> tests 74 / pass 70 / fail 4, the same 4 pre-existing failures (chat-mermaid-codeblocks.md pending rows plus the 3 structural sentinel tests), identical to the baseline's 4; server focales `node --experimental-strip-types --test test/contradiction-actions.test.ts test/entity-override-list.test.ts test/document-source-update.test.ts` -> 73/73.
+
+Supersede lib methods CONSERVED (S24): web/src/lib/api.ts:804 (`supersedeRelationship`) and :829 (`supersedeDocument`) stay exported with their reservation comments at :795-799 and :822-826; their types/readers stay in web/src/lib/relationships.ts; their tests stay green in web/src/lib/api.test.ts.
+
+Network contracts unchanged: only the `include_retired` query value changed (explicit `false` at mount, `true`/`false` from the checkbox); endpoints, bodies and validations are identical; the server/ diff over the feature range is only the census line in server/test/feature-doc.test.ts.
+
+Micro-texts exact: «Retirar la relación» -> "la saca de lo servido"; «Actualizar fuente» -> "reemplaza el contenido de este documento y retira las relaciones que ya no se sostienen"; the Superseder hint is gone with the supersede UI (S26).
+
+Node_modules arrangement: web/node_modules and server/node_modules are real untracked gitignored directories copied with `cp -a --reflink=auto` from the primary clone /home/urgosxd/Desktop/ofk/AgentDocumentor; never committed.
+
+Lead decisions carried into the close-out: the verifier probe test files were NOT committed, because their assertions duplicate the committed suite (T2's 13 new tests and T3's 10 new tests) and a separate probe file was outside the authorized edit surfaces.
+
+Open advisories (non-blocking, not defects): (a) opening both shared forms at once makes the data-testid `entity-overrides-shared-form-target` appear twice (each instance is scoped to its own form); (b) when the relationships listing is empty, the filter controls and the shown/total counter are not rendered.
+
+Checks failed/skipped/pending: only the 4 pre-existing feature-doc failures; the writers' original RED runs were recorded in L3 and L4 and were not re-observed at feature close.
