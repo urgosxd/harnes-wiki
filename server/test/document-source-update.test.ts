@@ -79,6 +79,13 @@ class StubHost {
   port = 0;
   /** The literal answer the next upstream request receives. */
   next: { status: number; text: string } = { status: 200, text: "{}" };
+  /**
+   * Optional per-request answer, keyed by method and path, so a test can script the listing
+   * read and the write that follows it differently. Falls back to `next` when undefined.
+   */
+  script:
+    | ((method: string, path: string) => { status: number; text: string } | undefined)
+    | undefined;
 
   async start(): Promise<void> {
     this.server = createServer(async (req, res) => {
@@ -107,8 +114,9 @@ class StubHost {
         xStackId: typeof xStackId === "string" ? xStackId : undefined,
       });
 
-      res.writeHead(this.next.status, { "content-type": "application/json" });
-      res.end(this.next.text);
+      const answer = this.script?.(req.method ?? "GET", url.pathname) ?? this.next;
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      res.end(answer.text);
     });
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
     this.port = (this.server.address() as AddressInfo).port;
@@ -730,5 +738,537 @@ describe("the document source update proxy (CONTRATO 1)", () => {
     assert.equal(seen?.rawSearch, "", "a `?` inside a document id never becomes a query string");
     assert.ok(seen?.rawBody.equals(form.body), "the multi-byte body reaches the service untouched");
     assert.ok(seen?.body.includes("ñandú bytes"), "the UTF-8 payload survives the proxy");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S1-S6: the BFF document id space vs the upstream stack_documents.id
+// ---------------------------------------------------------------------------
+
+interface FakeDocument {
+  id: string;
+  userId: string;
+  filename: string;
+  contentHash: string | null;
+}
+
+/** The narrow read port the route takes, scoped by userId exactly like DocumentStore. */
+class FakeDocumentsPort {
+  readonly lookups: Array<{ documentId: string; userId: string }> = [];
+  private readonly records: FakeDocument[];
+
+  constructor(records: FakeDocument[] = []) {
+    this.records = records;
+  }
+
+  async findOwned(
+    documentId: string,
+    userId: string,
+  ): Promise<{ id: string; filename: string; contentHash: string | null } | undefined> {
+    this.lookups.push({ documentId, userId });
+    const found = this.records.find((row) => row.id === documentId && row.userId === userId);
+    return found
+      ? { id: found.id, filename: found.filename, contentHash: found.contentHash }
+      : undefined;
+  }
+}
+
+describe("the document source update proxy resolves the BFF document id space (S1-S6)", () => {
+  const host = new StubHost();
+  const headers = { "x-dev-token": TOKEN, "x-user-id": USER };
+  const BFF_ID = "5f0c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+  const HASH_A = "a".repeat(64);
+  const HASH_B = "b".repeat(64);
+
+  const startProxy = async (
+    documents: FakeDocumentsPort | undefined,
+    ingestBaseUrl: string = host.baseUrl,
+  ): Promise<{ server: Server; baseUrl: string }> => {
+    const router = createRouter({
+      authenticate: createAuthenticator({ users: `${USER}:${TOKEN}` }),
+    });
+    registerContradictionRoutes(router, {
+      ingest: new IngestClient({ baseUrl: ingestBaseUrl, timeoutMs: 2000 }),
+      ...(documents ? { documents } : {}),
+    });
+    const started = await router.listen(0, "127.0.0.1");
+    return {
+      server: started,
+      baseUrl: `http://127.0.0.1:${(started.address() as AddressInfo).port}`,
+    };
+  };
+
+  const putSource = async (
+    targetBaseUrl: string,
+    path: string,
+    requestHeaders: Record<string, string>,
+    form: Multipart,
+  ): Promise<{ status: number; text: string; body: Record<string, unknown> }> => {
+    const res = await fetch(`${targetBaseUrl}${path}`, {
+      method: "PUT",
+      headers: { ...requestHeaders, "content-type": form.contentType },
+      body: form.body,
+    });
+    const text = await res.text();
+    return { status: res.status, text, body: text === "" ? {} : JSON.parse(text) };
+  };
+
+  const listingBody = (rows: unknown[]): { status: number; text: string } => ({
+    status: 200,
+    text: JSON.stringify(rows),
+  });
+
+  /** Script the listing GET and the write that must (or must not) follow it. */
+  const scriptListingAndWrite = (
+    stackId: string,
+    listing: { status: number; text: string },
+    write: { status: number; text: string } | undefined,
+    upstreamId?: string,
+  ): void => {
+    host.script = (method, path) => {
+      if (method === "GET" && path === `/stacks/${stackId}/documents`) return listing;
+      if (
+        method === "PUT" &&
+        upstreamId !== undefined &&
+        path === `/stacks/${stackId}/documents/${upstreamId}`
+      ) {
+        return write;
+      }
+      return undefined;
+    };
+  };
+
+  before(async () => {
+    await host.start();
+  });
+
+  after(async () => {
+    await host.close();
+  });
+
+  test("maps a BFF document id to the upstream id through the listing and forwards the multipart bytes unchanged", async () => {
+    host.seen.length = 0;
+    host.script = undefined;
+    const writeText = '{"documentId":"up-1","sourceHash":"' + HASH_B + '","chunks":2,"retiredEdges":[]}';
+    scriptListingAndWrite(
+      "s1",
+      listingBody([{ id: "up-1", stack_id: "s1", filename: "informe.md", source_hash: HASH_A }]),
+      { status: 200, text: writeText },
+      "up-1",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido nuevo\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 200);
+      assert.equal(res.text, writeText, "the upstream 200 reaches the client unchanged");
+      assert.equal(host.seen.length, 2, "one listing read plus one upstream PUT");
+      assert.equal(host.seen[0]?.method, "GET");
+      assert.equal(host.seen[0]?.path, "/stacks/s1/documents");
+      assert.equal(host.seen[0]?.rawSearch, "", "the listing carries no query string");
+      assert.equal(host.seen[1]?.method, "PUT");
+      assert.equal(
+        host.seen[1]?.path,
+        "/stacks/s1/documents/up-1",
+        "the upstream receives the path with the UPSTREAM id, not the BFF UUID",
+      );
+      assert.ok(
+        host.seen[1]?.rawBody.equals(form.body),
+        "the multipart bytes reach the upstream unchanged",
+      );
+      assert.equal(host.seen[1]?.contentType, form.contentType);
+      assert.deepEqual(
+        documents.lookups,
+        [{ documentId: BFF_ID, userId: USER }],
+        "the store lookup is scoped by ctx.userId",
+      );
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("passes an upstream document id through verbatim (legacy flow) without reading the listing", async () => {
+    host.seen.length = 0;
+    host.script = undefined;
+    const upstreamId = "2c1f6a70-9b2d-4c6e-9f11-77aa88bb99cc";
+    const writeText = '{"documentId":"2c1f6a70-9b2d-4c6e-9f11-77aa88bb99cc","sourceHash":"h","chunks":1,"retiredEdges":[]}';
+    host.next = { status: 200, text: writeText };
+    const documents = new FakeDocumentsPort([]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${upstreamId}`, headers, form);
+
+      assert.equal(res.status, 200);
+      assert.equal(host.seen.length, 1, "exactly one upstream request: the PUT, no listing");
+      assert.equal(host.seen[0]?.method, "PUT");
+      assert.equal(host.seen[0]?.path, `/stacks/s1/documents/${upstreamId}`);
+      assert.equal(
+        host.seen.filter((seen) => seen.method === "GET").length,
+        0,
+        "no listing was read for an id the store does not own",
+      );
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("passes a non-UUID document id through verbatim and never queries the store", async () => {
+    host.seen.length = 0;
+    host.script = undefined;
+    host.next = { status: 422, text: '{"detail":"not a uuid","code":"invalid_file"}' };
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, "/stacks/s1/documents/not-a-uuid", headers, form);
+
+      assert.equal(res.status, 422, "the upstream refusal passes through verbatim");
+      assert.equal(host.seen.length, 1, "one upstream request and no listing read");
+      assert.equal(host.seen[0]?.method, "PUT");
+      assert.equal(host.seen[0]?.path, "/stacks/s1/documents/not-a-uuid");
+      assert.deepEqual(
+        documents.lookups,
+        [],
+        "a malformed id never reaches the store, so a Postgres uuid error cannot happen",
+      );
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("refuses 0 filename matches with 409 document_id_unresolved and ZERO upstream PUT requests", async () => {
+    host.seen.length = 0;
+    scriptListingAndWrite(
+      "s1",
+      listingBody([{ id: "up-9", stack_id: "s1", filename: "otro.md", source_hash: HASH_B }]),
+      { status: 200, text: '{"documentId":"up-9"}' },
+      "up-9",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "nuevo.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("nuevo.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 409);
+      assert.deepEqual(Object.keys(res.body).sort(), ["code", "detail"], "KG envelope, not router error shape");
+      assert.equal(res.body.code, "document_id_unresolved");
+      assert.match(String(res.body.detail), /nuevo\.md/, "the detail names the unmatched filename");
+      assert.match(String(res.body.detail), /s1/, "the detail names the stack");
+      assert.equal(host.seen.length, 1, "the ONLY upstream request is the listing GET");
+      assert.equal(host.seen[0]?.method, "GET");
+      assert.equal(host.seen[0]?.path, "/stacks/s1/documents");
+      assert.equal(
+        host.seen.filter((seen) => seen.method === "PUT").length,
+        0,
+        "ZERO requests to the upstream PUT",
+      );
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("refuses 2+ filename candidates with 409 document_id_ambiguous and ZERO upstream PUT requests", async () => {
+    host.seen.length = 0;
+    scriptListingAndWrite(
+      "s1",
+      listingBody([
+        { id: "up-1", filename: "informe.md", source_hash: HASH_A },
+        { id: "up-2", filename: "informe.md", source_hash: HASH_B },
+      ]),
+      { status: 200, text: '{"documentId":"up-1"}' },
+      "up-1",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: "c".repeat(64) },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 409);
+      assert.deepEqual(Object.keys(res.body).sort(), ["code", "detail"]);
+      assert.equal(res.body.code, "document_id_ambiguous");
+      assert.match(String(res.body.detail), /informe\.md/);
+      assert.equal(host.seen.length, 1, "only the listing GET reached upstream");
+      assert.equal(host.seen[0]?.method, "GET");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("refuses 2+ hash matches with 409 document_id_ambiguous and ZERO upstream PUT requests", async () => {
+    host.seen.length = 0;
+    scriptListingAndWrite(
+      "s1",
+      listingBody([
+        { id: "up-1", filename: "informe.md", source_hash: HASH_A },
+        { id: "up-2", filename: "informe.md", source_hash: HASH_A },
+      ]),
+      { status: 200, text: '{"documentId":"up-1"}' },
+      "up-1",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 409);
+      assert.equal(res.body.code, "document_id_ambiguous");
+      assert.equal(host.seen.length, 1);
+      assert.equal(host.seen[0]?.method, "GET");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("hash disambiguation selects the right candidate among duplicated filenames", async () => {
+    host.seen.length = 0;
+    scriptListingAndWrite(
+      "s1",
+      listingBody([
+        { id: "up-a", filename: "informe.md", source_hash: HASH_A },
+        { id: "up-b", filename: "informe.md", source_hash: HASH_B },
+      ]),
+      { status: 200, text: '{"documentId":"up-b","sourceHash":"h2","chunks":1}' },
+      "up-b",
+    );
+    const documents = new FakeDocumentsPort([
+      {
+        id: BFF_ID,
+        userId: USER,
+        filename: "informe.md",
+        // Upper-case hex: the hash comparison is case-insensitive.
+        contentHash: HASH_B.toUpperCase(),
+      },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 200);
+      assert.equal(host.seen.length, 2);
+      assert.equal(host.seen[1]?.method, "PUT");
+      assert.equal(host.seen[1]?.path, "/stacks/s1/documents/up-b");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("propagates the upstream 404 document_not_found verbatim after resolving the id", async () => {
+    host.seen.length = 0;
+    const notFound = '{"detail":"Document \'up-1\' not found","code":"document_not_found"}';
+    scriptListingAndWrite(
+      "s1",
+      listingBody([{ id: "up-1", stack_id: "s1", filename: "informe.md", source_hash: HASH_A }]),
+      { status: 404, text: notFound },
+      "up-1",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 404);
+      assert.equal(res.text, notFound, "the upstream 404 body reaches the client byte-for-byte");
+      assert.equal(host.seen.length, 2);
+      assert.equal(host.seen[1]?.path, "/stacks/s1/documents/up-1");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("ownership is ctx.userId: a BFF document of another user passes through and never maps", async () => {
+    host.seen.length = 0;
+    host.script = undefined;
+    const writeText = '{"documentId":"x","sourceHash":"h","chunks":1}';
+    host.next = { status: 200, text: writeText };
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: "another-user", filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      // x-stack-id is a SELECTION and never an authorisation: it names the other user on
+      // purpose and must not influence the ownership check.
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, {
+        ...headers,
+        "x-stack-id": "another-user",
+      }, form);
+
+      assert.equal(res.status, 200);
+      assert.deepEqual(
+        documents.lookups,
+        [{ documentId: BFF_ID, userId: USER }],
+        "the lookup is scoped by ctx.userId, not x-stack-id",
+      );
+      assert.equal(host.seen.length, 1, "no listing was requested for a foreign document");
+      assert.equal(host.seen[0]?.method, "PUT");
+      assert.equal(host.seen[0]?.path, `/stacks/s1/documents/${BFF_ID}`);
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Listing failures (S4): every one of them refuses BEFORE any upstream PUT
+  // ---------------------------------------------------------------------------
+
+  test("a listing that answers 500 becomes 502 ingest_service_error with ZERO upstream PUT requests", async () => {
+    host.seen.length = 0;
+    scriptListingAndWrite(
+      "s1",
+      { status: 500, text: '{"detail":"boom"}' },
+      { status: 200, text: '{"documentId":"up-1"}' },
+      "up-1",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 502);
+      assert.equal(res.body.error, "ingest_service_error");
+      assert.equal(host.seen.length, 1, "only the listing GET reached upstream");
+      assert.equal(host.seen[0]?.method, "GET");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("a listing 4xx passes through verbatim with ZERO upstream PUT requests", async () => {
+    host.seen.length = 0;
+    const notFound = '{"detail":"Stack \'s1\' not found","code":"stack_not_found"}';
+    scriptListingAndWrite(
+      "s1",
+      { status: 404, text: notFound },
+      { status: 200, text: '{"documentId":"up-1"}' },
+      "up-1",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 404);
+      assert.equal(res.text, notFound, "the listing refusal reaches the client byte-for-byte");
+      assert.equal(host.seen.length, 1);
+      assert.equal(host.seen[0]?.method, "GET");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("a listing 503 passes through verbatim with ZERO upstream PUT requests", async () => {
+    host.seen.length = 0;
+    const restarting = '{"detail":"the listing is restarting"}';
+    scriptListingAndWrite(
+      "s1",
+      { status: 503, text: restarting },
+      { status: 200, text: '{"documentId":"up-1"}' },
+      "up-1",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 503, "503 is forwarded, not folded into 502");
+      assert.equal(res.text, restarting);
+      assert.equal(host.seen.length, 1);
+      assert.equal(host.seen[0]?.method, "GET");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("a 200 listing with an unrecognizable body answers 502 document_listing_unreadable and ZERO upstream PUT requests", async () => {
+    host.seen.length = 0;
+    scriptListingAndWrite(
+      "s1",
+      { status: 200, text: '{"unexpected":true}' },
+      { status: 200, text: '{"documentId":"up-1"}' },
+      "up-1",
+    );
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 502);
+      assert.deepEqual(Object.keys(res.body).sort(), ["code", "detail"], "KG envelope");
+      assert.equal(res.body.code, "document_listing_unreadable");
+      assert.ok(String(res.body.detail).length > 0, "the detail is self-explanatory");
+      assert.equal(host.seen.length, 1, "only the listing GET reached upstream");
+      assert.equal(host.seen[0]?.method, "GET");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("an unreachable upstream during the listing answers 502 ingest_service_network and never PUTs", async () => {
+    host.seen.length = 0;
+    const documents = new FakeDocumentsPort([
+      { id: BFF_ID, userId: USER, filename: "informe.md", contentHash: HASH_A },
+    ]);
+    const proxy = await startProxy(documents, "http://127.0.0.1:1");
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 502);
+      assert.equal(res.body.error, "ingest_service_network");
+      assert.equal(host.seen.length, 0, "the live stub saw nothing at all");
+    } finally {
+      proxy.server.close();
+    }
+  });
+
+  test("PRESERVE: without an injected documents port a UUID-shaped id still passes through verbatim", async () => {
+    host.seen.length = 0;
+    host.script = undefined;
+    const writeText = '{"documentId":"' + BFF_ID + '","sourceHash":"h","chunks":1}';
+    host.next = { status: 200, text: writeText };
+    const proxy = await startProxy(undefined);
+    const form = multipartWithFile("informe.md", "contenido\n");
+    try {
+      const res = await putSource(proxy.baseUrl, `/stacks/s1/documents/${BFF_ID}`, headers, form);
+
+      assert.equal(res.status, 200);
+      assert.equal(host.seen.length, 1, "no listing read without a port");
+      assert.equal(host.seen[0]?.method, "PUT");
+      assert.equal(host.seen[0]?.path, `/stacks/s1/documents/${BFF_ID}`);
+    } finally {
+      proxy.server.close();
+    }
   });
 });

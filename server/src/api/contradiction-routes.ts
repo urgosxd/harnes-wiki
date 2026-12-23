@@ -35,16 +35,28 @@
  * service owns. Admitted values travel RAW — never trimmed — and every path segment travels
  * percent-encoded. Query keys outside the contract are never forwarded.
  *
- * ## The source replacement delegates EVERYTHING but size — and forwards bytes untouched
+ * ## The source replacement resolves the id space locally, then forwards bytes untouched
  *
  * `PUT /stacks/:stackId/documents/:documentId` is a multipart upload with ONE `file` field and
- * no `reason` nor `actor`. It is forwarded TRANSPARENTLY: the raw body bytes and the caller's
- * `content-type` header (boundary included) reach the backend verbatim, with no multipart
- * parser and no re-encoding anywhere in this server. The contract assigns the `400`/`422
- * `invalid_file` answers — and the extension, UUID and field-count refusals — to the backend,
- * so a form rebuilt here would change who answers them. The ONE local decision is the ceiling:
- * `MAX_UPLOAD_BYTES`, answered as `413` in the KG envelope `{detail, code:"payload_too_large"}`
- * (never the router's `{error, message}`) with zero upstream requests.
+ * no `reason` nor `actor`. The BODY is forwarded TRANSPARENTLY: the raw body bytes and the
+ * caller's `content-type` header (boundary included) reach the backend verbatim, with no
+ * multipart parser and no re-encoding anywhere in this server. The contract assigns the
+ * `400`/`422 invalid_file` answers — and the extension, UUID and field-count refusals — to the
+ * backend, so a form rebuilt here would change who answers them.
+ *
+ * TWO local decisions happen before that forward, both in the KG envelope `{detail, code}` and
+ * both with zero requests to the upstream PUT:
+ *
+ *  1. The ceiling: `MAX_UPLOAD_BYTES`, answered as `413 payload_too_large`.
+ *  2. The ID SPACE (`api/document-id-resolution.ts`). `:documentId` from the document row is a
+ *     BFF UUID (`documents.id`), while the upstream expects its own `stack_documents.id`. When
+ *     a BFF record exists for `ctx.userId`, the upstream id is resolved from the Stack's
+ *     documents listing by exact filename and content-hash disambiguation, refusing `409
+ *     document_id_unresolved` / `409 document_id_ambiguous` (or `502
+ *     document_listing_unreadable`) rather than guessing. Any id that is not a BFF document of
+ *     this user (unknown, foreign, or not a well-formed UUID) travels VERBATIM, so the legacy
+ *     upstream-id flow keeps working without reading the listing. Absent the optional store
+ *     port the handler always passes the id verbatim.
  *
  * ## Status mapping (mirrors `api/ingest-routes.ts`)
  *
@@ -68,6 +80,12 @@ import type {
   UpdateDocumentSourceInput,
 } from "../ingest/client.ts";
 import { MAX_UPLOAD_BYTES } from "./document-routes.ts";
+import {
+  isUuid,
+  readWikiDocumentRows,
+  selectUpstreamDocumentId,
+  type BffDocumentIdentity,
+} from "./document-id-resolution.ts";
 import { logUpstream502 } from "./upstream-502-log.ts";
 
 /**
@@ -143,6 +161,19 @@ export interface ContradictionClient {
   compileStack(stackId: string): Promise<UpstreamResponse>;
 }
 
+/**
+ * The narrow read this route needs from the BFF document store: one owned record, scoped by
+ * the authenticated user. Shaped like `IngestStateStore` in `api/document-ingest-state.ts`,
+ * and deliberately NOT `DocumentStore`: the route holds no opinion about uploads, secrets or
+ * ingest state, and a narrow seam lets a test supply one record without a database.
+ */
+export interface ContradictionDocumentStore {
+  findOwned(
+    documentId: string,
+    userId: string,
+  ): Promise<BffDocumentIdentity | undefined>;
+}
+
 export interface ContradictionRouteDeps {
   /**
    * `undefined` when this deployment consumes no compilation backend. The routes still
@@ -150,6 +181,12 @@ export interface ContradictionRouteDeps {
    * instead of a `404` that reads as "this product does not have the act".
    */
   ingest: ContradictionClient | undefined;
+  /**
+   * Optional BFF document lookup used by the source replacement to resolve a BFF document id
+   * (`documents.id`) to the upstream id (`stack_documents.id`). Absent -> every id travels
+   * verbatim, which is the legacy upstream-id flow and what existing callers rely on.
+   */
+  documents?: ContradictionDocumentStore;
 }
 
 /** R2's resolve literals, exactly and case-sensitively. */
@@ -431,6 +468,100 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
   // CONTRATO 1 — replace a document's source bytes in place
   // ---------------------------------------------------------------------------
 
+  /**
+   * Resolve the upstream document id for the source replacement.
+   *
+   * Returns the id to forward, or `undefined` when an answer was already written to `res` (a
+   * local KG envelope or a forwarded non-2xx listing): the caller then forwards nothing.
+   *
+   * - No store port, or an id that is not a well-formed UUID -> verbatim (no store, no
+   *   listing, no chance of a Postgres uuid error).
+   * - A UUID with no owned BFF record (unknown or foreign) -> verbatim (legacy flow).
+   * - An owned BFF record -> read `GET /stacks/:stackId/documents` and select by exact filename
+   *   plus content-hash disambiguation; every refusal happens BEFORE any upstream PUT.
+   */
+  const resolveUpstreamDocumentId = async (
+    res: import("node:http").ServerResponse,
+    userId: string,
+    stackId: string,
+    documentId: string,
+  ): Promise<string | undefined> => {
+    const documents = deps.documents;
+    if (!documents) return documentId;
+    if (!isUuid(documentId)) return documentId;
+
+    const record = await documents.findOwned(documentId, userId);
+    if (!record) return documentId;
+
+    const c = requireClient();
+    let listing: UpstreamResponse;
+    try {
+      listing = await c.listStackDocuments(stackId);
+    } catch (error) {
+      if (error instanceof IngestServiceUnreachable) {
+        throw new HttpError(502, `ingest_service_${error.reason}`, error.message);
+      }
+      throw error;
+    }
+
+    // The listing's own non-2xx answers follow the same convention as `forward()`: every
+    // status below 500 and 503 itself travels verbatim with its body, any other 5xx is a
+    // deployment fault. Nothing is forwarded to the upstream PUT in any of these cases.
+    if (listing.status !== 200) {
+      if (listing.status < 500 || listing.status === 503) {
+        sendJson(res, listing.status, listing.body ?? {});
+        return undefined;
+      }
+      logUpstream502({
+        status: listing.status,
+        body: listing.body,
+        method: "GET",
+        path: `/stacks/${encodeURIComponent(stackId)}/documents`,
+      });
+      throw new HttpError(
+        502,
+        "ingest_service_error",
+        `the ingest service answered ${listing.status}`,
+      );
+    }
+
+    const rows = readWikiDocumentRows(listing.body);
+    if (rows === undefined) {
+      // Unreadable is NOT "0 matches": the listing answered something we could not read, so
+      // the upstream id is unknown rather than absent.
+      sendJson(res, 502, {
+        detail:
+          `the upstream documents listing for stack "${stackId}" could not be read, so document ` +
+          `"${documentId}" cannot be mapped to an upstream document id`,
+        code: "document_listing_unreadable",
+      });
+      return undefined;
+    }
+
+    const selection = selectUpstreamDocumentId(record, rows);
+    if (selection.outcome === "resolved") return selection.documentId;
+    if (selection.outcome === "unresolved") {
+      sendJson(res, 409, {
+        detail:
+          `no document named "${record.filename}" exists in stack "${stackId}", so document ` +
+          `"${record.id}" cannot be mapped to an upstream document id`,
+        code: "document_id_unresolved",
+      });
+      return undefined;
+    }
+    const reason = selection.byHash
+      ? `${selection.candidateCount} documents named "${record.filename}" carry the same content hash`
+      : `${selection.candidateCount} documents in stack "${stackId}" are named "${record.filename}" ` +
+        `and none carries its content hash`;
+    sendJson(res, 409, {
+      detail:
+        `${reason}, so document "${record.id}" cannot be mapped to one upstream document id ` +
+        `without guessing which one to overwrite`,
+      code: "document_id_ambiguous",
+    });
+    return undefined;
+  };
+
   router.put("/stacks/:stackId/documents/:documentId", async (ctx) => {
     const stackId = ctx.params.stackId ?? "";
     const documentId = ctx.params.documentId ?? "";
@@ -479,6 +610,18 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
       bytes: content,
       contentType: typeof contentType === "string" ? contentType : undefined,
     };
-    await forward(ctx.res, (c) => c.updateDocumentSource(stackId, documentId, input));
+
+    // The id space is resolved AFTER the local ceiling and BEFORE any upstream write: a
+    // refusal here (409 unresolved/ambiguous, 502 unreadable listing, or the listing's own
+    // non-2xx answer) has already answered the client and must reach ZERO upstream PUTs.
+    const upstreamDocumentId = await resolveUpstreamDocumentId(
+      ctx.res,
+      ctx.userId,
+      stackId,
+      documentId,
+    );
+    if (upstreamDocumentId === undefined) return;
+
+    await forward(ctx.res, (c) => c.updateDocumentSource(stackId, upstreamDocumentId, input));
   });
 }
