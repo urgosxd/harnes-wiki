@@ -1367,7 +1367,7 @@ Two variables control it:
 | Variable | Effect |
 |---|---|
 | `MCP_SERVER_URL` | The Streamable HTTP endpoint, e.g. `http://172.30.0.10:4173/mcp`. Empty disables automatic provisioning. |
-| `MCP_GRANT_ALL_TOOLS` | `false` (default) grants the shipped role's read-only tools. `true` grants **every** tool the host publishes, including the writes `ingest_source`, `compile_wiki`, `export_okf`, `run_eval` and `ingest_job_delete`. |
+| `MCP_GRANT_ALL_TOOLS` | `false` (default) grants the shipped role's read-only tools. `true` grants **every** tool the host publishes, including the writes `ingest_source`, `compile_wiki`, `export_okf`, `run_eval` and `ingest_job_delete`, and also exposes the local `ingest_markdown` write tool. Writes stay opt-in. |
 
 The CLI remains available for dry runs, bulk repair, or a deployment that prefers an
 explicit provisioning step:

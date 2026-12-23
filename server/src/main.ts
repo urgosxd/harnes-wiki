@@ -203,6 +203,33 @@ async function main(): Promise<void> {
     log.warn("interrupted runs swept", { count: swept });
   }
 
+  // The external ingest service is reached server-side only, because it validates
+  // its own request headers and cannot be called from the browser's origin. When no
+  // address is configured the routes still answer 503 with their own code, which
+  // tells the client "not configured" instead of "no such job".
+  const ingest = config.ingestApi
+    ? new IngestClient({
+        baseUrl: config.ingestApi.baseUrl,
+        timeoutMs: config.ingestApi.timeoutMs,
+        compileTimeoutMs: config.compileApiTimeoutMs,
+      })
+    : undefined;
+
+  // Uploads. The capability URL is only meaningful when the ingest service can
+  // reach THIS server, so the public address gates the whole feature: with no
+  // address there is nothing to hand over, and the route says so instead of
+  // creating documents nobody can read.
+  const documents = new DocumentStore(db);
+  const documentResolver = config.publicBaseUrl
+    ? {
+        urlFor: async (documentId: string, userId: string) => {
+          const found = await documents.findOwned(documentId, userId);
+          if (!found) return undefined;
+          return `${config.publicBaseUrl}${capabilityPath(found)}`;
+        },
+      }
+    : undefined;
+
   // One runtime per user, built on first use and reused afterwards: it holds the
   // model runtime, the resource loader and the MCP client connections.
   const runtimes = new Map<string, Promise<TenantRuntime>>();
@@ -245,6 +272,8 @@ async function main(): Promise<void> {
         systemPrompt: SYSTEM_PROMPT,
         capabilities: config.tools,
         mcpRequestTimeoutMs: config.mcpRequestTimeoutMs,
+        grantAllTools: config.grantAllTools,
+        ingestMarkdown: { documents, ingest, publicBaseUrl: config.publicBaseUrl },
       });
     })();
 
@@ -341,32 +370,6 @@ async function main(): Promise<void> {
     ...(mcpProvisioning ? { mcpProvisioning } : {}),
   });
 
-  // The external ingest service is reached server-side only, because it validates
-  // its own request headers and cannot be called from the browser's origin. When no
-  // address is configured the routes still answer 503 with their own code, which
-  // tells the client "not configured" instead of "no such job".
-  const ingest = config.ingestApi
-    ? new IngestClient({
-        baseUrl: config.ingestApi.baseUrl,
-        timeoutMs: config.ingestApi.timeoutMs,
-        compileTimeoutMs: config.compileApiTimeoutMs,
-      })
-    : undefined;
-
-  // Uploads. The capability URL is only meaningful when the ingest service can
-  // reach THIS server, so the public address gates the whole feature: with no
-  // address there is nothing to hand over, and the route says so instead of
-  // creating documents nobody can read.
-  const documents = new DocumentStore(db);
-  const documentResolver = config.publicBaseUrl
-    ? {
-        urlFor: async (documentId: string, userId: string) => {
-          const found = await documents.findOwned(documentId, userId);
-          if (!found) return undefined;
-          return `${config.publicBaseUrl}${capabilityPath(found)}`;
-        },
-      }
-    : undefined;
   registerDocumentRoutes(router, {
     documents,
     publicBaseUrl: config.publicBaseUrl,

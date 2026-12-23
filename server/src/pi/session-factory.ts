@@ -75,10 +75,17 @@ export const SESSION_HEADER_VERSION = 3;
  * authenticated MCP connection — so asking the model's session for it is both
  * simpler and the same data path the agent uses.
  *
+ * `ingest_markdown` is here because its preview is the thing a human must read before
+ * approving the write: the markdown, filename and sha256 have to reach the browser for
+ * that decision, untruncated (the 25 MB validation cap is the only bound).
+ *
  * Adding a name here is a privacy decision: whatever that tool returns reaches the
  * browser, so it belongs only if the answer is not sensitive.
  */
-export const TOOLS_WITH_OBSERVABLE_RESULT: ReadonlySet<string> = new Set(["list_stacks"]);
+export const TOOLS_WITH_OBSERVABLE_RESULT: ReadonlySet<string> = new Set([
+  "list_stacks",
+  "ingest_markdown",
+]);
 
 /**
  * Run one turn in a fresh Pi session rebuilt from the stored transcript.

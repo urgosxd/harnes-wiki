@@ -10,6 +10,7 @@ import {
 import type { TSchema } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { assertPathInsideRoot, PathEscapeError, confinedReadOperations } from "./sandbox.ts";
+import { createIngestMarkdownTool, type IngestMarkdownDeps } from "./ingest-markdown-tool.ts";
 
 /**
  * Which coding tools a chat session may use.
@@ -32,6 +33,10 @@ export interface AgentToolOptions {
   enableBash?: boolean;
   /** Enable write/edit. Default false. */
   enableWrites?: boolean;
+  /** Enable the local `ingest_markdown` write tool. Default false. */
+  enableIngestMarkdown?: boolean;
+  /** Dependencies of the local `ingest_markdown` tool, from the composition root. */
+  ingestMarkdown?: IngestMarkdownDeps;
 }
 
 const READ_ONLY = ["read", "grep", "find", "ls"] as const;
@@ -73,7 +78,13 @@ function confinePathArgument(
 
 /** The tool instances a session should mount, already confined to the workspace. */
 export function createAgentTools(options: AgentToolOptions): AgentTool<TSchema, unknown>[] {
-  const { workspaceDir, enableBash = false, enableWrites = false } = options;
+  const {
+    workspaceDir,
+    enableBash = false,
+    enableWrites = false,
+    enableIngestMarkdown = false,
+    ingestMarkdown,
+  } = options;
 
   // The tools are a heterogeneous list: each has its own parameter schema, so the
   // array is typed by the widest shape rather than by any single tool.
@@ -98,6 +109,9 @@ export function createAgentTools(options: AgentToolOptions): AgentTool<TSchema, 
       confinePathArgument(createEditTool(workspaceDir) as AgentTool<TSchema, unknown>, workspaceDir),
     );
   }
+  if (enableIngestMarkdown && ingestMarkdown) {
+    tools.push(createIngestMarkdownTool(ingestMarkdown));
+  }
 
   return tools;
 }
@@ -107,5 +121,6 @@ export function agentToolNames(options: AgentToolOptions): string[] {
   const names: string[] = [...READ_ONLY];
   if (options.enableBash) names.push("bash");
   if (options.enableWrites) names.push("write", "edit");
+  if (options.enableIngestMarkdown && options.ingestMarkdown) names.push("ingest_markdown");
   return names;
 }

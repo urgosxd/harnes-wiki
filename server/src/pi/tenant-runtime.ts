@@ -12,6 +12,7 @@ import { Logger, type LogLevel } from "../log.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
 import { agentToolNames, createAgentTools, type AgentToolOptions } from "./agent-tools.ts";
+import type { IngestMarkdownDeps } from "./ingest-markdown-tool.ts";
 import { currentStackId } from "./stack-context.ts";
 import { rolePromptExtension } from "./agent-role.ts";
 import { stackPromptExtension } from "./stack-prompt.ts";
@@ -136,6 +137,13 @@ export class TenantRuntime {
      * a caller that forgets the argument cannot restore the timeout this feature removed.
      */
     mcpRequestTimeoutMs?: number;
+    /**
+     * Whether the write gate (`MCP_GRANT_ALL_TOOLS`) is on. Passed to `createAgentTools`
+     * as its local-tool flag; default off.
+     */
+    grantAllTools?: boolean;
+    /** Store, ingest client and public origin for the local `ingest_markdown` tool. */
+    ingestMarkdown?: IngestMarkdownDeps | undefined;
   }): Promise<TenantRuntime> {
     const { tenant, agentDir, workspaceDir, systemPrompt } = options;
     const mcpRequestTimeoutMs = options.mcpRequestTimeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
@@ -205,6 +213,8 @@ export class TenantRuntime {
         workspaceDir,
         enableBash: capabilities.bash,
         enableWrites: capabilities.writes,
+        enableIngestMarkdown: options.grantAllTools === true,
+        ...(options.ingestMarkdown ? { ingestMarkdown: options.ingestMarkdown } : {}),
       });
     }
     try {

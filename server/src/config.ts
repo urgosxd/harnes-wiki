@@ -52,6 +52,11 @@ export interface Config {
    */
   sourceRetractionEnabled: boolean;
   /**
+   * Whether `MCP_GRANT_ALL_TOOLS` is on. Writes stay opt-in: it grants the host's write
+   * tools and also exposes the local `ingest_markdown` write tool. Default off.
+   */
+  grantAllTools: boolean;
+  /**
    * Deadline for ONE MCP tool request, in milliseconds.
    *
    * Ours, not the MCP client library's: its default is 30 s
@@ -103,6 +108,18 @@ const THINKING_LEVELS: readonly ThinkingLevelName[] = [
 ];
 
 export class ConfigError extends Error {}
+
+/**
+ * Truthiness of `MCP_GRANT_ALL_TOOLS`, matching `mcp-provision.ts` `truthy()`.
+ *
+ * `1`, `true`, `yes` and `on` (trimmed, case-insensitive) mean on; anything else —
+ * absent, empty, `false`, `no`, `off` or garbage — is off. Exported so the table is
+ * unit-testable and the MCP grant and the local write gate cannot drift apart.
+ */
+export function parseGrantAllTools(raw: string | undefined): boolean {
+  const value = raw?.trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes" || value === "on";
+}
 
 /**
  * The MCP request deadline when nothing is configured.
@@ -297,6 +314,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       timeoutVar: "INGEST_API_TIMEOUT_MS",
     }),
     sourceRetractionEnabled: flag("SOURCE_RETRACTION_ENABLED", false),
+    grantAllTools: parseGrantAllTools(env.MCP_GRANT_ALL_TOOLS),
     mcpRequestTimeoutMs: parseMcpRequestTimeoutMs(env.MCP_REQUEST_TIMEOUT_MS),
     compileApiTimeoutMs: parseCompileApiTimeoutMs(env.COMPILE_API_TIMEOUT_MS),
     publicBaseUrl: parsePublicBaseUrl(env.PUBLIC_BASE_URL),
