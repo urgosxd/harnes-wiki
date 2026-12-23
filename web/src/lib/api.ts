@@ -792,6 +792,12 @@ export class ApiClient {
   /**
    * Supersede one relationship (R6).
    *
+   * RESERVED FOR A FUTURE UI (s6-panel-ux, S24): no component consumes this method today — the
+   * entity-override panel offers only «Actualizar fuente» and «Retirar la relación» — and the
+   * method, its result reader and its tests are kept ON PURPOSE, because the BFF and backend
+   * routes stay live and a future UI must be able to offer the act without rebuilding the
+   * transport contract.
+   *
    * The body is exactly the three required fields `{supersededBy, reason, actor}`; the
    * relationship id travels as its own encoded path segment.
    */
@@ -812,6 +818,10 @@ export class ApiClient {
 
   /**
    * Supersede one document (R8).
+   *
+   * RESERVED FOR A FUTURE UI (s6-panel-ux, S24): same reason as `supersedeRelationship` — no
+   * component calls it today, and both the method and its tests are kept so the live BFF route
+   * stays reachable from this client.
    *
    * Same three required fields as the relationship supersede; the document id travels as its
    * own encoded path segment.

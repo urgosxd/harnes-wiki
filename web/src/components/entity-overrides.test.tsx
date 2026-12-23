@@ -23,7 +23,12 @@ import type { UseIngestResult } from "../lib/use-ingest.ts";
  *  - a token this build does not know being swallowed instead of drawn verbatim;
  *  - an acting control on an already retired or superseded row;
  *  - a pending state that is not visible, so a second click can fire while the first is out;
- *  - an honest notice that is not on screen as text.
+ *  - the documents list buried below the relationships list, or «Actualizar fuente» behind an
+ *    interaction;
+ *  - the advanced content rendered while «Acciones avanzadas» is closed, or hidden only by CSS;
+ *  - more than one form per list, or a form rendered INSIDE a row;
+ *  - any supersede button, form, select or label surviving anywhere in the panel;
+ *  - a micro-explanation that is missing, duplicated, or reworded.
  */
 
 // ---------------------------------------------------------------------------
@@ -153,8 +158,26 @@ function input(container: HTMLElement, testId: string): HTMLInputElement {
   return within(container).getByTestId(testId) as HTMLInputElement;
 }
 
-function select(container: HTMLElement, testId: string): HTMLSelectElement {
-  return within(container).getByTestId(testId) as HTMLSelectElement;
+/** Toggles the «Acciones avanzadas» disclosure: the only way the relationships list reaches the DOM. */
+function toggleAdvanced(): void {
+  fireEvent.click(screen.getByTestId("entity-overrides-advanced-toggle"));
+}
+
+/**
+ * Opens the ONE shared retire form from a row's «Retirar la relación» button and returns it.
+ *
+ * The button only OPENS the form: the form itself lives outside the rows, so every field and
+ * every state line is read inside the returned container and never inside a row.
+ */
+function openRetireForm(row: HTMLElement): HTMLElement {
+  fireEvent.click(within(row).getByTestId("entity-overrides-retire-open"));
+  return screen.getByTestId("entity-overrides-relationship-shared-form");
+}
+
+/** Opens the ONE shared update form from a row's «Actualizar fuente» button and returns it. */
+function openUpdateForm(row: HTMLElement): HTMLElement {
+  fireEvent.click(within(row).getByTestId("entity-overrides-update-source-open"));
+  return screen.getByTestId("entity-overrides-document-shared-form");
 }
 
 // ---------------------------------------------------------------------------
@@ -166,8 +189,9 @@ describe("EntityOverrides: the listings on mount", () => {
     const { client, seen } = surface({ relationships: [rel()], documents: [doc()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
 
-    await screen.findByTestId("entity-overrides-relationship-row");
     await screen.findByTestId("entity-overrides-document-row");
+    toggleAdvanced();
+    await screen.findByTestId("entity-overrides-relationship-row");
 
     expect(seen).toEqual([
       {
@@ -185,19 +209,20 @@ describe("EntityOverrides: the listings on mount", () => {
     ]);
   });
 
-  it("draws a relationship row through the tolerant readers: labels, type, polarity, modality, state and relationshipId", async () => {
+  it("draws a relationship row through the tolerant readers: from, to, type, polarity, modality, state and relationshipId", async () => {
     const { client } = surface({ relationships: [rel()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
 
     const row = await screen.findByTestId("entity-overrides-relationship-row");
     expect(relationshipFieldEntries(row)).toEqual([
-      ["relationshipId", `relationshipId: ${REL_ID}`],
       ["from", "from: Entidad A"],
       ["to", "to: Entidad B"],
       ["type", "type: depends_on"],
       ["polarity", "polarity: positive"],
       ["modality", "modality: asserted"],
       ["estado", "estado: active"],
+      ["relationshipId", `relationshipId: ${REL_ID}`],
     ]);
   });
 
@@ -206,16 +231,17 @@ describe("EntityOverrides: the listings on mount", () => {
       relationships: [rel({ fromLabel: null, toLabel: null })],
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
 
     const row = await screen.findByTestId("entity-overrides-relationship-row");
     expect(relationshipFieldEntries(row)).toEqual([
-      ["relationshipId", `relationshipId: ${REL_ID}`],
       ["from", "from: ent-1"],
       ["to", "to: ent-2"],
       ["type", "type: depends_on"],
       ["polarity", "polarity: positive"],
       ["modality", "modality: asserted"],
       ["estado", "estado: active"],
+      ["relationshipId", `relationshipId: ${REL_ID}`],
     ]);
   });
 
@@ -226,16 +252,33 @@ describe("EntityOverrides: the listings on mount", () => {
       ],
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
 
     const row = await screen.findByTestId("entity-overrides-relationship-row");
     expect(relationshipFieldEntries(row)).toEqual([
-      ["relationshipId", `relationshipId: ${REL_ID}`],
       ["from", "from: Entidad A"],
       ["to", "to: Entidad B"],
       ["type", "type: teleports_to"],
       ["polarity", "polarity: negative"],
       ["modality", "modality: hypothetical"],
       ["estado", "estado: active"],
+      ["relationshipId", `relationshipId: ${REL_ID}`],
+    ]);
+  });
+
+  it("draws the relationshipId as a monospace copyable element carrying only the id", async () => {
+    const { client } = surface({ relationships: [rel()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+
+    const row = await screen.findByTestId("entity-overrides-relationship-row");
+    const idElement = row.querySelector("code");
+    expect(idElement).not.toBeNull();
+    expect(idElement!.textContent).toBe(REL_ID);
+    // The field still reads as `relationshipId: <id>` in the one compact line.
+    expect(relationshipFieldEntries(row)).toContainEqual([
+      "relationshipId",
+      `relationshipId: ${REL_ID}`,
     ]);
   });
 
@@ -255,13 +298,14 @@ describe("EntityOverrides: the listings on mount", () => {
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("entity-overrides-relationships-empty").textContent).toBe(
-        ingestText("entityOverridesRelationshipsEmpty"),
-      ),
-    );
-    await waitFor(() =>
       expect(screen.getByTestId("entity-overrides-documents-empty").textContent).toBe(
         ingestText("entityOverridesDocumentsEmpty"),
+      ),
+    );
+    toggleAdvanced();
+    await waitFor(() =>
+      expect(screen.getByTestId("entity-overrides-relationships-empty").textContent).toBe(
+        ingestText("entityOverridesRelationshipsEmpty"),
       ),
     );
     expect(relationshipRows()).toHaveLength(0);
@@ -275,6 +319,7 @@ describe("EntityOverrides: the listings on mount", () => {
       documents: [doc()],
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
 
     await waitFor(() =>
       expect(screen.getByTestId("entity-overrides-relationships-load-error").textContent).toBe(
@@ -297,6 +342,7 @@ describe("EntityOverrides: the listings on mount", () => {
       documents: [doc()],
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
 
     // Still loading: the service has not answered yet.
     await screen.findByTestId("entity-overrides-relationships-loading");
@@ -345,18 +391,6 @@ describe("EntityOverrides: the listings on mount", () => {
     );
     expect(documentRows()).toHaveLength(0);
   });
-
-  it("renders the honest notice as a visible element", async () => {
-    const { client } = surface({ relationships: [rel()], documents: [doc()] });
-    render(<EntityOverrides client={client} stackId={STACK_ID} />);
-
-    const notice = await screen.findByTestId("entity-overrides-honest-notice");
-    expect(notice.textContent).toBe(ingestText("entityOverridesHonestNotice"));
-    // The three effects a reader must not guess, in whatever words they are written.
-    expect(notice.textContent).toContain("SACA");
-    expect(notice.textContent).toContain("NO");
-    expect(notice.textContent).toContain("solo marca el documento");
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -367,6 +401,7 @@ describe("EntityOverrides: the include_retired toggle", () => {
   it("sends include_retired=true when switched on and include_retired=false when switched back off", async () => {
     const { client, seen } = surface({ relationships: [rel()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
 
     await screen.findByTestId("entity-overrides-relationship-row");
     const relationshipUrls = (): string[] =>
@@ -400,7 +435,7 @@ describe("EntityOverrides: the include_retired toggle", () => {
 // ---------------------------------------------------------------------------
 
 describe("EntityOverrides: actions are hidden on an inactive or unidentifiable row", () => {
-  it("hides every control on a retired or superseded row and keeps them on the active one", async () => {
+  it("hides every control on a retired or superseded row and keeps the one button on the active one", async () => {
     const { client } = surface({
       relationships: [
         rel(),
@@ -409,6 +444,7 @@ describe("EntityOverrides: actions are hidden on an inactive or unidentifiable r
       ],
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
 
     const rows = await waitFor(() => {
       const found = relationshipRows();
@@ -428,7 +464,10 @@ describe("EntityOverrides: actions are hidden on an inactive or unidentifiable r
 
     expect(retired.querySelectorAll("form, button, input, select, textarea")).toHaveLength(0);
     expect(superseded.querySelectorAll("form, button, input, select, textarea")).toHaveLength(0);
-    expect(active.querySelectorAll("form")).toHaveLength(2);
+    // The active row carries ONE button that only opens the shared form: no form lives in a row.
+    expect(active.querySelectorAll("form")).toHaveLength(0);
+    expect(active.querySelectorAll("button")).toHaveLength(1);
+    expect(within(active).getByTestId("entity-overrides-retire-open")).toBeDefined();
   });
 
   it("hides every control on a row that published no relationshipId", async () => {
@@ -436,6 +475,7 @@ describe("EntityOverrides: actions are hidden on an inactive or unidentifiable r
       relationships: [{ fromEntityId: "ent-1", toEntityId: "ent-2", fromLabel: null, toLabel: null }],
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
 
     const row = await screen.findByTestId("entity-overrides-relationship-row");
     expect(row.querySelectorAll("form, button, input, select, textarea")).toHaveLength(0);
@@ -445,7 +485,7 @@ describe("EntityOverrides: actions are hidden on an inactive or unidentifiable r
 });
 
 // ---------------------------------------------------------------------------
-// 4. The retire action: confirmation, exact request, validation, states
+// 4. The retire action: one shared form, confirmation, exact request, states
 // ---------------------------------------------------------------------------
 
 describe("EntityOverrides: the retire action", () => {
@@ -456,21 +496,26 @@ describe("EntityOverrides: the retire action", () => {
       onWrite: () => json({ outcome: "retired", relationshipId: REL_ID, message: said }),
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
     const row = await screen.findByTestId("entity-overrides-relationship-row");
     const before = seen.length;
 
-    fireEvent.change(input(row, "entity-overrides-retire-reason"), {
+    const form = openRetireForm(row);
+    // Opening the shared form is a local act: nothing has left the browser.
+    expect(seen).toHaveLength(before);
+
+    fireEvent.change(input(form, "entity-overrides-retire-reason"), {
       target: { value: "la fuente manda" },
     });
-    fireEvent.change(input(row, "entity-overrides-retire-actor"), { target: { value: "ana" } });
-    fireEvent.click(within(row).getByTestId("entity-overrides-retire-submit"));
+    fireEvent.change(input(form, "entity-overrides-retire-actor"), { target: { value: "ana" } });
+    fireEvent.click(within(form).getByTestId("entity-overrides-retire-submit"));
 
     // The first click only asks: nothing has left the browser yet.
-    const prompt = await within(row).findByTestId("entity-overrides-retire-confirm-prompt");
+    const prompt = await within(form).findByTestId("entity-overrides-retire-confirm-prompt");
     expect(prompt.textContent).toBe(ingestText("entityOverridesRetireConfirmPrompt"));
     expect(seen).toHaveLength(before);
 
-    fireEvent.click(within(row).getByTestId("entity-overrides-retire-confirm-button"));
+    fireEvent.click(within(form).getByTestId("entity-overrides-retire-confirm-button"));
 
     await waitFor(() => expect(seen.filter((e) => e.method === "POST")).toHaveLength(1));
     const posts = seen.filter((entry) => entry.method === "POST");
@@ -485,22 +530,104 @@ describe("EntityOverrides: the retire action", () => {
     expect(Object.keys(JSON.parse(posts[0]!.body as string))).toEqual(["reason", "actor"]);
   });
 
+  it("opens ONE shared form outside the rows, prefilled with the chosen relationship, and sends with THAT relationshipId", async () => {
+    const other = rel({
+      relationshipId: OTHER_REL_ID,
+      fromLabel: "Entidad C",
+      toLabel: "Entidad D",
+      type: "mentions",
+    });
+    const { client, seen } = surface({
+      relationships: [rel(), other],
+      onWrite: () => json({ outcome: "retired", relationshipId: OTHER_REL_ID, message: "retirada" }),
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    const rows = await waitFor(() => {
+      const found = relationshipRows();
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    const first = rows[0] as HTMLElement;
+    const second = rows[1] as HTMLElement;
+
+    // No shared form exists before a row opens it, and no row carries a form at all.
+    expect(screen.queryByTestId("entity-overrides-relationship-shared-form")).toBeNull();
+    expect(screen.queryByTestId("entity-overrides-retire-form")).toBeNull();
+    expect(relationshipRows().every((row) => row.querySelector("form") === null)).toBe(true);
+
+    const form = openRetireForm(second);
+
+    // ONE shared form per list, rendered outside every row.
+    expect(screen.getAllByTestId("entity-overrides-relationship-shared-form")).toHaveLength(1);
+    expect(screen.getAllByTestId("entity-overrides-retire-form")).toHaveLength(1);
+    expect(relationshipRows().some((row) => row.contains(form))).toBe(false);
+    expect(within(first).queryByTestId("entity-overrides-retire-form")).toBeNull();
+
+    // Prefilled with the CHOSEN relationship: from -> to · type · estado.
+    const target = within(form).getByTestId("entity-overrides-shared-form-target");
+    expect(target.textContent).toBe("Entidad C -> Entidad D · mentions · active");
+    expect(target.textContent).toBe(
+      ingestText("entityOverridesSharedRelationshipTarget")(
+        "Entidad C",
+        "Entidad D",
+        "mentions",
+        "active",
+      ),
+    );
+
+    fireEvent.change(input(form, "entity-overrides-retire-reason"), {
+      target: { value: "la fuente manda" },
+    });
+    fireEvent.change(input(form, "entity-overrides-retire-actor"), { target: { value: "ana" } });
+    fireEvent.click(within(form).getByTestId("entity-overrides-retire-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-retire-confirm-button"));
+
+    await waitFor(() => expect(seen.filter((e) => e.method === "POST")).toHaveLength(1));
+    expect(seen.filter((e) => e.method === "POST")).toEqual([
+      {
+        method: "POST",
+        url: `/api/stacks/${STACK_ID}/relationships/${encodeURIComponent(OTHER_REL_ID)}/retire`,
+        body: JSON.stringify({ reason: "la fuente manda", actor: "ana" }),
+        contentType: "application/json",
+      },
+    ]);
+  });
+
+  it("closes the shared form with its own Cancelar control and sends nothing", async () => {
+    const { client, seen } = surface({ relationships: [rel()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    const row = await screen.findByTestId("entity-overrides-relationship-row");
+    const form = openRetireForm(row);
+    const before = seen.length;
+
+    fireEvent.click(within(form).getByTestId("entity-overrides-retire-form-close"));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("entity-overrides-relationship-shared-form")).toBeNull(),
+    );
+    expect(seen).toHaveLength(before);
+  });
+
   it("cancels without any request", async () => {
     const { client, seen } = surface({ relationships: [rel()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
     const row = await screen.findByTestId("entity-overrides-relationship-row");
     const before = seen.length;
+    const form = openRetireForm(row);
 
-    fireEvent.change(input(row, "entity-overrides-retire-reason"), {
+    fireEvent.change(input(form, "entity-overrides-retire-reason"), {
       target: { value: "la fuente manda" },
     });
-    fireEvent.change(input(row, "entity-overrides-retire-actor"), { target: { value: "ana" } });
-    fireEvent.click(within(row).getByTestId("entity-overrides-retire-submit"));
-    await within(row).findByTestId("entity-overrides-retire-confirm");
-    fireEvent.click(within(row).getByTestId("entity-overrides-retire-cancel"));
+    fireEvent.change(input(form, "entity-overrides-retire-actor"), { target: { value: "ana" } });
+    fireEvent.click(within(form).getByTestId("entity-overrides-retire-submit"));
+    await within(form).findByTestId("entity-overrides-retire-confirm");
+    fireEvent.click(within(form).getByTestId("entity-overrides-retire-cancel"));
 
     await waitFor(() =>
-      expect(within(row).queryByTestId("entity-overrides-retire-confirm")).toBeNull(),
+      expect(within(form).queryByTestId("entity-overrides-retire-confirm")).toBeNull(),
     );
     expect(seen).toHaveLength(before);
   });
@@ -511,9 +638,11 @@ describe("EntityOverrides: the retire action", () => {
       onWrite: () => json({ detail: "no debería llegar" }, 500),
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
     const row = await screen.findByTestId("entity-overrides-relationship-row");
     const before = seen.length;
     expect(before).toBe(2);
+    const form = openRetireForm(row);
 
     const cases: Array<{ reason: string; actor: string }> = [
       { reason: "", actor: "ana" },
@@ -524,26 +653,26 @@ describe("EntityOverrides: the retire action", () => {
     ];
 
     for (const values of cases) {
-      fireEvent.change(input(row, "entity-overrides-retire-reason"), {
+      fireEvent.change(input(form, "entity-overrides-retire-reason"), {
         target: { value: values.reason },
       });
-      fireEvent.change(input(row, "entity-overrides-retire-actor"), {
+      fireEvent.change(input(form, "entity-overrides-retire-actor"), {
         target: { value: values.actor },
       });
-      fireEvent.click(within(row).getByTestId("entity-overrides-retire-submit"));
+      fireEvent.click(within(form).getByTestId("entity-overrides-retire-submit"));
 
       await waitFor(() =>
-        expect(within(row).getByTestId("entity-overrides-retire-validation").textContent).toBe(
+        expect(within(form).getByTestId("entity-overrides-retire-validation").textContent).toBe(
           ingestText("entityOverridesRetireValidation"),
         ),
       );
       expect(seen).toHaveLength(before);
-      expect(within(row).queryByTestId("entity-overrides-retire-confirm")).toBeNull();
-      expect(within(row).queryByTestId("entity-overrides-retire-pending")).toBeNull();
+      expect(within(form).queryByTestId("entity-overrides-retire-confirm")).toBeNull();
+      expect(within(form).queryByTestId("entity-overrides-retire-pending")).toBeNull();
     }
   });
 
-  it("shows the pending state and disables the row while the request is out", async () => {
+  it("shows the pending state and disables the shared form while the request is out", async () => {
     let release: (response: Response) => void = () => {};
     const deferred = new Promise<Response>((resolve) => {
       release = resolve;
@@ -553,26 +682,33 @@ describe("EntityOverrides: the retire action", () => {
       onWrite: () => deferred,
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
     const row = await screen.findByTestId("entity-overrides-relationship-row");
+    const form = openRetireForm(row);
 
-    fireEvent.change(input(row, "entity-overrides-retire-reason"), {
+    fireEvent.change(input(form, "entity-overrides-retire-reason"), {
       target: { value: "la fuente manda" },
     });
-    fireEvent.change(input(row, "entity-overrides-retire-actor"), { target: { value: "ana" } });
-    fireEvent.click(within(row).getByTestId("entity-overrides-retire-submit"));
-    fireEvent.click(await within(row).findByTestId("entity-overrides-retire-confirm-button"));
+    fireEvent.change(input(form, "entity-overrides-retire-actor"), { target: { value: "ana" } });
+    fireEvent.click(within(form).getByTestId("entity-overrides-retire-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-retire-confirm-button"));
 
-    const pending = await within(row).findByTestId("entity-overrides-retire-pending");
+    const pending = await within(form).findByTestId("entity-overrides-retire-pending");
     expect(pending.textContent).toBe(ingestText("entityOverridesRetiring"));
-    expect((within(row).getByTestId("entity-overrides-retire-submit") as HTMLButtonElement).disabled).toBe(true);
-    expect((within(row).getByTestId("entity-overrides-supersede-relationship-submit") as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (within(form).getByTestId("entity-overrides-retire-submit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(input(form, "entity-overrides-retire-reason").disabled).toBe(true);
+    expect(input(form, "entity-overrides-retire-actor").disabled).toBe(true);
 
     release(json({ outcome: "retired", relationshipId: REL_ID, message: "retirada" }));
 
     await waitFor(() =>
-      expect(within(row).queryByTestId("entity-overrides-retire-pending")).toBeNull(),
+      expect(within(form).queryByTestId("entity-overrides-retire-pending")).toBeNull(),
     );
-    expect((within(row).getByTestId("entity-overrides-retire-submit") as HTMLButtonElement).disabled).toBe(false);
+    expect(
+      (within(form).getByTestId("entity-overrides-retire-submit") as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it("shows the 200 message and re-lists the relationships after a successful retire", async () => {
@@ -591,18 +727,20 @@ describe("EntityOverrides: the retire action", () => {
       onWrite: () => json({ outcome: "retired", relationshipId: REL_ID, message: said }),
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
     const row = await screen.findByTestId("entity-overrides-relationship-row");
+    const form = openRetireForm(row);
 
-    fireEvent.change(input(row, "entity-overrides-retire-reason"), {
+    fireEvent.change(input(form, "entity-overrides-retire-reason"), {
       target: { value: "la fuente manda" },
     });
-    fireEvent.change(input(row, "entity-overrides-retire-actor"), { target: { value: "ana" } });
-    fireEvent.click(within(row).getByTestId("entity-overrides-retire-submit"));
-    fireEvent.click(await within(row).findByTestId("entity-overrides-retire-confirm-button"));
+    fireEvent.change(input(form, "entity-overrides-retire-actor"), { target: { value: "ana" } });
+    fireEvent.click(within(form).getByTestId("entity-overrides-retire-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-retire-confirm-button"));
 
     // The outcome is the server's own sentence, drawn verbatim.
     await waitFor(() =>
-      expect(screen.getByTestId("entity-overrides-retire-outcome").textContent).toBe(said),
+      expect(within(form).getByTestId("entity-overrides-retire-outcome").textContent).toBe(said),
     );
     // And the listing is re-read, so what is on screen is what the server now holds.
     await waitFor(() =>
@@ -636,22 +774,24 @@ describe("EntityOverrides: the retire action", () => {
         onWrite: () => json({ detail: said }, status),
       });
       render(<EntityOverrides client={client} stackId={STACK_ID} />);
+      toggleAdvanced();
       const row = await screen.findByTestId("entity-overrides-relationship-row");
+      const form = openRetireForm(row);
 
-      fireEvent.change(input(row, "entity-overrides-retire-reason"), {
+      fireEvent.change(input(form, "entity-overrides-retire-reason"), {
         target: { value: "la fuente manda" },
       });
-      fireEvent.change(input(row, "entity-overrides-retire-actor"), { target: { value: "ana" } });
-      fireEvent.click(within(row).getByTestId("entity-overrides-retire-submit"));
-      fireEvent.click(await within(row).findByTestId("entity-overrides-retire-confirm-button"));
+      fireEvent.change(input(form, "entity-overrides-retire-actor"), { target: { value: "ana" } });
+      fireEvent.click(within(form).getByTestId("entity-overrides-retire-submit"));
+      fireEvent.click(await within(form).findByTestId("entity-overrides-retire-confirm-button"));
 
       await waitFor(() =>
-        expect(within(row).getByTestId("entity-overrides-retire-error").textContent).toBe(
+        expect(within(form).getByTestId("entity-overrides-retire-error").textContent).toBe(
           ingestText("entityOverridesActionError")(said),
         ),
       );
-      expect(within(row).getByTestId("entity-overrides-retire-error").textContent).toContain(said);
-      expect(within(row).queryByTestId("entity-overrides-retire-outcome")).toBeNull();
+      expect(within(form).getByTestId("entity-overrides-retire-error").textContent).toContain(said);
+      expect(within(form).queryByTestId("entity-overrides-retire-outcome")).toBeNull();
       // A refusal changed nothing, so nothing is re-read.
       expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "POST"]);
     });
@@ -659,444 +799,209 @@ describe("EntityOverrides: the retire action", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. The relationship supersede action
+// 5. The default panel and the «Acciones avanzadas» disclosure
 // ---------------------------------------------------------------------------
 
-describe("EntityOverrides: the relationship supersede action", () => {
-  it("offers the listed relationships by relationshipId as supersededBy", async () => {
-    const { client } = surface({
-      relationships: [rel(), rel({ relationshipId: OTHER_REL_ID })],
-    });
+describe("EntityOverrides: the default panel and the «Acciones avanzadas» disclosure", () => {
+  it("shows «Actualizar fuente» inside the document row with NO prior interaction", async () => {
+    const { client, seen } = surface({ relationships: [rel()], documents: [doc()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
 
-    const rows = await waitFor(() => {
-      const found = relationshipRows();
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    const picker = select(rows[0] as HTMLElement, "entity-overrides-relationship-superseded-by");
-    expect([...picker.options].map((option) => option.value)).toEqual([
-      "",
-      REL_ID,
-      OTHER_REL_ID,
-    ]);
-    expect(picker.value).toBe("");
+    const row = await screen.findByTestId("entity-overrides-document-row");
+    const button = within(row).getByTestId("entity-overrides-update-source-open");
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.textContent).toBe(ingestText("entityOverridesUpdateSource"));
+    // The literal the action has always carried, on screen as it is.
+    expect(button.textContent).toBe("Actualizar fuente");
+    // Nothing was clicked and nothing was opened: only the two mount GETs happened.
+    expect(seen).toHaveLength(2);
   });
 
-  it("sends POST supersede relationship with exactly {supersededBy, reason, actor}", async () => {
-    const said = `relationship '${REL_ID}' superseded by ${OTHER_REL_ID}`;
-    const { client, seen } = surface({
-      relationships: [rel(), rel({ relationshipId: OTHER_REL_ID })],
-      onWrite: () =>
-        json({
-          outcome: "superseded",
-          relationshipId: REL_ID,
-          supersededBy: OTHER_REL_ID,
-          message: said,
-        }),
-    });
+  it("keeps «Acciones avanzadas» closed by default: the toggle says so and the advanced content is NOT in the DOM", async () => {
+    const { client } = surface({ relationships: [rel()], documents: [doc()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
-    const rows = await waitFor(() => {
-      const found = relationshipRows();
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    const row = rows[0] as HTMLElement;
 
-    fireEvent.change(select(row, "entity-overrides-relationship-superseded-by"), {
-      target: { value: OTHER_REL_ID },
-    });
-    fireEvent.change(input(row, "entity-overrides-supersede-relationship-reason"), {
-      target: { value: "la fuente manda" },
-    });
-    fireEvent.change(input(row, "entity-overrides-supersede-relationship-actor"), {
-      target: { value: "ana" },
-    });
-    fireEvent.click(within(row).getByTestId("entity-overrides-supersede-relationship-submit"));
+    await screen.findByTestId("entity-overrides-document-row");
+    const toggle = screen.getByTestId("entity-overrides-advanced-toggle");
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(toggle.textContent).toBe("Acciones avanzadas");
+    expect(ingestText("entityOverridesAdvancedToggle")).toBe("Acciones avanzadas");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe("entity-overrides-advanced-content");
 
-    await waitFor(() =>
-      expect(screen.getByTestId("entity-overrides-supersede-relationship-outcome").textContent).toBe(
-        said,
-      ),
-    );
-
-    const posts = seen.filter((entry) => entry.method === "POST");
-    expect(posts).toEqual([
-      {
-        method: "POST",
-        url: `/api/stacks/${STACK_ID}/relationships/${encodeURIComponent(REL_ID)}/supersede`,
-        body: JSON.stringify({
-          supersededBy: OTHER_REL_ID,
-          reason: "la fuente manda",
-          actor: "ana",
-        }),
-        contentType: "application/json",
-      },
-    ]);
-    expect(Object.keys(JSON.parse(posts[0]!.body as string))).toEqual([
-      "supersededBy",
-      "reason",
-      "actor",
-    ]);
+    // Not hidden with CSS: simply not rendered while closed.
+    expect(screen.queryByTestId("entity-overrides-advanced-content")).toBeNull();
+    expect(screen.queryByTestId("entity-overrides-relationships")).toBeNull();
+    expect(screen.queryByTestId("entity-overrides-relationship-row")).toBeNull();
+    expect(screen.queryByTestId("entity-overrides-include-retired")).toBeNull();
   });
 
-  it("refuses a missing supersededBy or a blank reason or actor locally with ZERO requests", async () => {
-    const { client, seen } = surface({
-      relationships: [rel(), rel({ relationshipId: OTHER_REL_ID })],
-      onWrite: () => json({ detail: "no debería llegar" }, 500),
-    });
+  it("opens the disclosure to show the relationships list and emits NO new request", async () => {
+    const { client, seen } = surface({ relationships: [rel()], documents: [doc()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
-    const rows = await waitFor(() => {
-      const found = relationshipRows();
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    const row = rows[0] as HTMLElement;
+    await screen.findByTestId("entity-overrides-document-row");
     const before = seen.length;
     expect(before).toBe(2);
 
-    const cases: Array<{ supersededBy: string; reason: string; actor: string }> = [
-      { supersededBy: "", reason: "la fuente manda", actor: "ana" },
-      { supersededBy: OTHER_REL_ID, reason: "   ", actor: "ana" },
-      { supersededBy: OTHER_REL_ID, reason: "la fuente manda", actor: "" },
-    ];
+    toggleAdvanced();
 
-    for (const values of cases) {
-      fireEvent.change(select(row, "entity-overrides-relationship-superseded-by"), {
-        target: { value: values.supersededBy },
-      });
-      fireEvent.change(input(row, "entity-overrides-supersede-relationship-reason"), {
-        target: { value: values.reason },
-      });
-      fireEvent.change(input(row, "entity-overrides-supersede-relationship-actor"), {
-        target: { value: values.actor },
-      });
-      fireEvent.click(within(row).getByTestId("entity-overrides-supersede-relationship-submit"));
-
-      await waitFor(() =>
-        expect(
-          within(row).getByTestId("entity-overrides-supersede-relationship-validation").textContent,
-        ).toBe(ingestText("entityOverridesSupersedeValidation")),
-      );
-      expect(seen).toHaveLength(before);
-      expect(within(row).queryByTestId("entity-overrides-supersede-relationship-pending")).toBeNull();
-    }
-  });
-
-  it("shows the pending state and disables the supersede relationship submit while the request is out", async () => {
-    let release: (response: Response) => void = () => {};
-    const deferred = new Promise<Response>((resolve) => {
-      release = resolve;
-    });
-    const said = `relationship '${REL_ID}' superseded by ${OTHER_REL_ID}`;
-    const { client } = surface({
-      relationships: [rel(), rel({ relationshipId: OTHER_REL_ID })],
-      onWrite: () => deferred,
-    });
-    render(<EntityOverrides client={client} stackId={STACK_ID} />);
-    const rows = await waitFor(() => {
-      const found = relationshipRows();
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    const row = rows[0] as HTMLElement;
-
-    fireEvent.change(select(row, "entity-overrides-relationship-superseded-by"), {
-      target: { value: OTHER_REL_ID },
-    });
-    fireEvent.change(input(row, "entity-overrides-supersede-relationship-reason"), {
-      target: { value: "la fuente manda" },
-    });
-    fireEvent.change(input(row, "entity-overrides-supersede-relationship-actor"), {
-      target: { value: "ana" },
-    });
-    fireEvent.click(within(row).getByTestId("entity-overrides-supersede-relationship-submit"));
-
-    const pending = await within(row).findByTestId("entity-overrides-supersede-relationship-pending");
-    expect(pending.textContent).toBe(ingestText("entityOverridesSuperseding"));
+    const content = screen.getByTestId("entity-overrides-advanced-content");
+    expect(content.id).toBe("entity-overrides-advanced-content");
     expect(
-      (
-        within(row).getByTestId(
-          "entity-overrides-supersede-relationship-submit",
-        ) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-
-    release(
-      json({
-        outcome: "superseded",
-        relationshipId: REL_ID,
-        supersededBy: OTHER_REL_ID,
-        message: said,
-      }),
+      screen.getByTestId("entity-overrides-advanced-toggle").getAttribute("aria-expanded"),
+    ).toBe("true");
+    // The relationships section is the first thing inside the advanced content.
+    expect(content.firstElementChild).toBe(screen.getByTestId("entity-overrides-relationships"));
+    expect(screen.getByTestId("entity-overrides-relationships-title").textContent).toBe(
+      ingestText("entityOverridesRelationshipsTitle"),
     );
-
-    await waitFor(() =>
-      expect(within(row).queryByTestId("entity-overrides-supersede-relationship-pending")).toBeNull(),
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("entity-overrides-supersede-relationship-outcome").textContent).toBe(
-        said,
-      ),
-    );
-    expect(within(row).queryByTestId("entity-overrides-supersede-relationship-error")).toBeNull();
+    // The listing was loaded at mount, while the disclosure was closed: opening asks again for nothing.
+    await screen.findByTestId("entity-overrides-relationship-row");
+    expect(seen).toHaveLength(before);
   });
 
-  const refusals: ReadonlyArray<readonly [number, string]> = [
-    [409, `relationship '${REL_ID}' is already superseded`],
-    [404, `relationship '${REL_ID}' not found`],
-  ];
+  it("closes the disclosure again, taking the relationships out of the DOM without asking again", async () => {
+    const { client, seen } = surface({ relationships: [rel()], documents: [doc()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    toggleAdvanced();
+    await screen.findByTestId("entity-overrides-relationship-row");
+    const before = seen.length;
 
-  for (const [status, said] of refusals) {
-    it(`shows the server's ${status} sentence verbatim for the relationship supersede`, async () => {
-      const { client, seen } = surface({
-        relationships: [rel(), rel({ relationshipId: OTHER_REL_ID })],
-        onWrite: () => json({ detail: said }, status),
-      });
-      render(<EntityOverrides client={client} stackId={STACK_ID} />);
-      const rows = await waitFor(() => {
-        const found = relationshipRows();
-        expect(found).toHaveLength(2);
-        return found;
-      });
-      const row = rows[0] as HTMLElement;
+    toggleAdvanced();
 
-      fireEvent.change(select(row, "entity-overrides-relationship-superseded-by"), {
-        target: { value: OTHER_REL_ID },
-      });
-      fireEvent.change(input(row, "entity-overrides-supersede-relationship-reason"), {
-        target: { value: "la fuente manda" },
-      });
-      fireEvent.change(input(row, "entity-overrides-supersede-relationship-actor"), {
-        target: { value: "ana" },
-      });
-      fireEvent.click(within(row).getByTestId("entity-overrides-supersede-relationship-submit"));
+    expect(screen.queryByTestId("entity-overrides-advanced-content")).toBeNull();
+    expect(screen.queryByTestId("entity-overrides-relationships")).toBeNull();
+    expect(
+      screen.getByTestId("entity-overrides-advanced-toggle").getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(seen).toHaveLength(before);
+  });
 
-      await waitFor(() =>
-        expect(within(row).getByTestId("entity-overrides-supersede-relationship-error").textContent).toBe(
-          ingestText("entityOverridesActionError")(said),
-        ),
-      );
-      expect(
-        within(row).getByTestId("entity-overrides-supersede-relationship-error").textContent,
-      ).toContain(said);
-      expect(within(row).queryByTestId("entity-overrides-supersede-relationship-outcome")).toBeNull();
-      expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "POST"]);
-    });
-  }
+  it("puts the documents section before the advanced disclosure and the relationships list", async () => {
+    const { client } = surface({ relationships: [rel()], documents: [doc()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    await screen.findByTestId("entity-overrides-document-row");
+
+    const documentsSection = screen.getByTestId("entity-overrides-documents");
+    const toggle = screen.getByTestId("entity-overrides-advanced-toggle");
+    expect(
+      documentsSection.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    toggleAdvanced();
+    await screen.findByTestId("entity-overrides-relationship-row");
+    const relationships = screen.getByTestId("entity-overrides-relationships");
+    expect(
+      documentsSection.compareDocumentPosition(relationships) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const documentRow = screen.getByTestId("entity-overrides-document-row");
+    const relationshipRow = screen.getByTestId("entity-overrides-relationship-row");
+    expect(
+      documentRow.compareDocumentPosition(relationshipRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("renders each micro-explanation once, as visible text beside its action", async () => {
+    const { client } = surface({ relationships: [rel()], documents: [doc()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    await screen.findByTestId("entity-overrides-document-row");
+
+    // «Actualizar fuente» explanation: visible with nothing opened.
+    const updateHint = screen.getByTestId("entity-overrides-update-source-hint");
+    expect(updateHint.textContent).toBe(
+      "reemplaza el contenido de este documento y retira las relaciones que ya no se sostienen",
+    );
+    expect(updateHint.textContent).toBe(ingestText("entityOverridesUpdateSourceHint"));
+    expect(screen.getAllByTestId("entity-overrides-update-source-hint")).toHaveLength(1);
+
+    // «Retirar la relación» explanation: rendered once, inside the relationships section.
+    toggleAdvanced();
+    await screen.findByTestId("entity-overrides-relationship-row");
+    const retireHint = screen.getByTestId("entity-overrides-retire-hint");
+    expect(retireHint.textContent).toBe("la saca de lo servido");
+    expect(retireHint.textContent).toBe(ingestText("entityOverridesRetireHint"));
+    expect(screen.getAllByTestId("entity-overrides-retire-hint")).toHaveLength(1);
+    expect(screen.getByTestId("entity-overrides-relationships").contains(retireHint)).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
-// 6. The document supersede action
+// 6. No supersede UI anywhere
 // ---------------------------------------------------------------------------
 
-describe("EntityOverrides: the document supersede action", () => {
-  it("offers the listed documents by id as supersededBy", async () => {
-    const { client } = surface({ documents: [doc(), doc({ id: OTHER_DOC_ID, filename: "otro.md" })] });
-    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+describe("EntityOverrides: no supersede UI anywhere", () => {
+  /**
+   * Every data-testid the removed supersede forms and their row buttons used to carry.
+   *
+   * The routes behind them still exist in the BFF, the backend and the MCP tool: this list pins
+   * that the PANEL no longer offers them.
+   */
+  const SUPERSEDE_TESTIDS = [
+    "entity-overrides-supersede-relationship-form",
+    "entity-overrides-supersede-document-form",
+    "entity-overrides-relationship-superseded-by",
+    "entity-overrides-document-superseded-by",
+    "entity-overrides-supersede-relationship-submit",
+    "entity-overrides-supersede-document-submit",
+    "entity-overrides-supersede-relationship-reason",
+    "entity-overrides-supersede-relationship-actor",
+    "entity-overrides-supersede-document-reason",
+    "entity-overrides-supersede-document-actor",
+    "entity-overrides-supersede-relationship-open",
+    "entity-overrides-supersede-document-open",
+    "entity-overrides-supersede-relationship-validation",
+    "entity-overrides-supersede-document-validation",
+  ];
 
-    const rows = await waitFor(() => {
-      const found = documentRows();
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    const picker = select(rows[0] as HTMLElement, "entity-overrides-document-superseded-by");
-    expect([...picker.options].map((option) => option.value)).toEqual([
-      "",
-      DOC_ID,
-      OTHER_DOC_ID,
-    ]);
-    expect(picker.value).toBe("");
-  });
+  it("has no supersede button, form, select or label with the whole UI open", async () => {
+    const { client } = surface({ relationships: [rel()], documents: [doc()] });
+    const { container } = render(<EntityOverrides client={client} stackId={STACK_ID} />);
 
-  it("sends POST supersede document with exactly {supersededBy, reason, actor}", async () => {
-    const said = `document '${DOC_ID}' superseded by ${OTHER_DOC_ID}`;
-    const { client, seen } = surface({
-      documents: [doc(), doc({ id: OTHER_DOC_ID, filename: "otro.md" })],
-      onWrite: () =>
-        json({
-          outcome: "superseded",
-          documentId: DOC_ID,
-          supersededBy: OTHER_DOC_ID,
-          message: said,
-        }),
-    });
-    render(<EntityOverrides client={client} stackId={STACK_ID} />);
-    const rows = await waitFor(() => {
-      const found = documentRows();
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    const row = rows[0] as HTMLElement;
+    const documentRow = await screen.findByTestId("entity-overrides-document-row");
+    openUpdateForm(documentRow);
+    toggleAdvanced();
+    const relationshipRow = await screen.findByTestId("entity-overrides-relationship-row");
+    const retireForm = openRetireForm(relationshipRow);
 
-    fireEvent.change(select(row, "entity-overrides-document-superseded-by"), {
-      target: { value: OTHER_DOC_ID },
-    });
-    fireEvent.change(input(row, "entity-overrides-supersede-document-reason"), {
-      target: { value: "la fuente manda" },
-    });
-    fireEvent.change(input(row, "entity-overrides-supersede-document-actor"), {
-      target: { value: "ana" },
-    });
-    fireEvent.click(within(row).getByTestId("entity-overrides-supersede-document-submit"));
+    for (const testId of SUPERSEDE_TESTIDS) {
+      expect(screen.queryByTestId(testId)).toBeNull();
+    }
+    expect(container.querySelectorAll('[data-testid*="supersede"]')).toHaveLength(0);
+    // No visible word of the removed act survives anywhere on the panel.
+    expect(container.textContent).not.toContain("Superseder");
+    expect(container.textContent).not.toContain("supersededBy");
 
-    await waitFor(() =>
-      expect(screen.getByTestId("entity-overrides-supersede-document-outcome").textContent).toBe(
-        said,
-      ),
-    );
+    // The retire form offers exactly reason and actor: no supersededBy field, no select at all.
+    expect(retireForm.querySelectorAll("input, select, textarea")).toHaveLength(2);
+    expect(retireForm.querySelectorAll("select")).toHaveLength(0);
 
-    const posts = seen.filter((entry) => entry.method === "POST");
-    expect(posts).toEqual([
-      {
-        method: "POST",
-        url: `/api/stacks/${STACK_ID}/documents/${encodeURIComponent(DOC_ID)}/supersede`,
-        body: JSON.stringify({
-          supersededBy: OTHER_DOC_ID,
-          reason: "la fuente manda",
-          actor: "ana",
-        }),
-        contentType: "application/json",
-      },
-    ]);
-    expect(Object.keys(JSON.parse(posts[0]!.body as string))).toEqual([
-      "supersededBy",
-      "reason",
-      "actor",
-    ]);
-  });
-
-  it("refuses a missing supersededBy or a blank reason or actor locally with ZERO requests", async () => {
-    const { client, seen } = surface({
-      documents: [doc(), doc({ id: OTHER_DOC_ID, filename: "otro.md" })],
-      onWrite: () => json({ detail: "no debería llegar" }, 500),
-    });
-    render(<EntityOverrides client={client} stackId={STACK_ID} />);
-    const rows = await waitFor(() => {
-      const found = documentRows();
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    const row = rows[0] as HTMLElement;
-    const before = seen.length;
-    expect(before).toBe(2);
-
-    const cases: Array<{ supersededBy: string; reason: string; actor: string }> = [
-      { supersededBy: "", reason: "la fuente manda", actor: "ana" },
-      { supersededBy: OTHER_DOC_ID, reason: "", actor: "ana" },
-      { supersededBy: OTHER_DOC_ID, reason: "la fuente manda", actor: "   " },
-    ];
-
-    for (const values of cases) {
-      fireEvent.change(select(row, "entity-overrides-document-superseded-by"), {
-        target: { value: values.supersededBy },
-      });
-      fireEvent.change(input(row, "entity-overrides-supersede-document-reason"), {
-        target: { value: values.reason },
-      });
-      fireEvent.change(input(row, "entity-overrides-supersede-document-actor"), {
-        target: { value: values.actor },
-      });
-      fireEvent.click(within(row).getByTestId("entity-overrides-supersede-document-submit"));
-
-      await waitFor(() =>
-        expect(
-          within(row).getByTestId("entity-overrides-supersede-document-validation").textContent,
-        ).toBe(ingestText("entityOverridesSupersedeValidation")),
-      );
-      expect(seen).toHaveLength(before);
-      expect(within(row).queryByTestId("entity-overrides-supersede-document-pending")).toBeNull();
+    // The copy keys of the removed act are gone from the text map too.
+    for (const key of [
+      "entityOverridesSupersedeRelationship",
+      "entityOverridesSupersedeDocument",
+      "entityOverridesSupersededByLabel",
+      "entityOverridesChooseSupersededBy",
+      "entityOverridesSupersedeValidation",
+      "entityOverridesSuperseding",
+      "entityOverridesHonestNotice",
+    ]) {
+      expect(key in INGEST_TEXTS.es).toBe(false);
     }
   });
 
-  it("shows the pending state and disables the submit while the request is out", async () => {
-    let release: (response: Response) => void = () => {};
-    const deferred = new Promise<Response>((resolve) => {
-      release = resolve;
-    });
+  it("keeps the superseded state word and badge for a row the wire reports as superseded", async () => {
     const { client } = surface({
-      documents: [doc(), doc({ id: OTHER_DOC_ID, filename: "otro.md" })],
-      onWrite: () => deferred,
+      relationships: [rel({ relationshipId: "rel-superseded", supersededBy: "rel-other" })],
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
-    const rows = await waitFor(() => {
-      const found = documentRows();
-      expect(found).toHaveLength(2);
-      return found;
-    });
-    const row = rows[0] as HTMLElement;
+    toggleAdvanced();
 
-    fireEvent.change(select(row, "entity-overrides-document-superseded-by"), {
-      target: { value: OTHER_DOC_ID },
-    });
-    fireEvent.change(input(row, "entity-overrides-supersede-document-reason"), {
-      target: { value: "la fuente manda" },
-    });
-    fireEvent.change(input(row, "entity-overrides-supersede-document-actor"), {
-      target: { value: "ana" },
-    });
-    fireEvent.click(within(row).getByTestId("entity-overrides-supersede-document-submit"));
-
-    const pending = await within(row).findByTestId("entity-overrides-supersede-document-pending");
-    expect(pending.textContent).toBe(ingestText("entityOverridesSuperseding"));
-    expect(
-      (within(row).getByTestId("entity-overrides-supersede-document-submit") as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
-
-    release(json({ outcome: "superseded", documentId: DOC_ID, message: "marcado" }));
-
-    await waitFor(() =>
-      expect(within(row).queryByTestId("entity-overrides-supersede-document-pending")).toBeNull(),
-    );
-    expect(
-      (within(row).getByTestId("entity-overrides-supersede-document-submit") as HTMLButtonElement)
-        .disabled,
-    ).toBe(false);
+    const row = await screen.findByTestId("entity-overrides-relationship-row");
+    expect(relationshipFieldEntries(row)).toContainEqual(["estado", "estado: superseded"]);
+    // A superseded row is the outcome of an act that already happened: no action is offered.
+    expect(row.querySelectorAll("form, button, input, select, textarea")).toHaveLength(0);
+    expect(screen.queryByTestId("entity-overrides-retire-open")).toBeNull();
   });
-
-  const refusals: ReadonlyArray<readonly [number, string]> = [
-    [409, `document '${DOC_ID}' is already superseded`],
-    [404, `document '${DOC_ID}' not found`],
-  ];
-
-  for (const [status, said] of refusals) {
-    it(`shows the server's ${status} sentence verbatim for the document supersede`, async () => {
-      const { client, seen } = surface({
-        documents: [doc(), doc({ id: OTHER_DOC_ID, filename: "otro.md" })],
-        onWrite: () => json({ detail: said }, status),
-      });
-      render(<EntityOverrides client={client} stackId={STACK_ID} />);
-      const rows = await waitFor(() => {
-        const found = documentRows();
-        expect(found).toHaveLength(2);
-        return found;
-      });
-      const row = rows[0] as HTMLElement;
-
-      fireEvent.change(select(row, "entity-overrides-document-superseded-by"), {
-        target: { value: OTHER_DOC_ID },
-      });
-      fireEvent.change(input(row, "entity-overrides-supersede-document-reason"), {
-        target: { value: "la fuente manda" },
-      });
-      fireEvent.change(input(row, "entity-overrides-supersede-document-actor"), {
-        target: { value: "ana" },
-      });
-      fireEvent.click(within(row).getByTestId("entity-overrides-supersede-document-submit"));
-
-      await waitFor(() =>
-        expect(within(row).getByTestId("entity-overrides-supersede-document-error").textContent).toBe(
-          ingestText("entityOverridesActionError")(said),
-        ),
-      );
-      expect(
-        within(row).getByTestId("entity-overrides-supersede-document-error").textContent,
-      ).toContain(said);
-      expect(within(row).queryByTestId("entity-overrides-supersede-document-outcome")).toBeNull();
-      expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "POST"]);
-    });
-  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1128,14 +1033,14 @@ function chooseFile(fileInput: HTMLInputElement, file: File): void {
   fireEvent.change(fileInput);
 }
 
-function updateResultFields(row: HTMLElement): Array<[string | null, string | null]> {
-  return [...row.querySelectorAll('[data-testid="entity-overrides-update-result-field"]')].map(
+function updateResultFields(container: HTMLElement): Array<[string | null, string | null]> {
+  return [...container.querySelectorAll('[data-testid="entity-overrides-update-result-field"]')].map(
     (node) => [node.getAttribute("data-field"), node.textContent],
   );
 }
 
-function retiredEdgeEntries(row: HTMLElement): Array<Array<[string | null, string | null]>> {
-  return [...row.querySelectorAll('[data-testid="entity-overrides-update-retired-edge"]')].map(
+function retiredEdgeEntries(container: HTMLElement): Array<Array<[string | null, string | null]>> {
+  return [...container.querySelectorAll('[data-testid="entity-overrides-update-retired-edge"]')].map(
     (edge) =>
       [...edge.querySelectorAll('[data-testid="entity-overrides-update-retired-edge-field"]')].map(
         (node) => [node.getAttribute("data-field"), node.textContent],
@@ -1157,20 +1062,83 @@ const SUPERSEDED_HONEST_LITERAL =
 const RETIRED_EDGES_NOTICE_LITERAL = "la arista retirada deja de servirse en el grafo";
 
 describe("EntityOverrides: the document source update action (S6/S7/S8)", () => {
+  it("opens ONE shared form below the list, prefilled with the chosen document, and no row carries a form", async () => {
+    const otherDoc = doc({ id: OTHER_DOC_ID, filename: "otro.md" });
+    const { client, seen } = surface({
+      documents: [doc(), otherDoc],
+      onWrite: () =>
+        json({
+          documentId: OTHER_DOC_ID,
+          sourceHash: "e".repeat(64),
+          chunks: 2,
+          retiredEdges: [],
+          wikiSourceUpdated: true,
+          wikiSource: "updated",
+        }),
+    });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const rows = await waitFor(() => {
+      const found = documentRows();
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    const firstRow = rows[0] as HTMLElement;
+    const secondRow = rows[1] as HTMLElement;
+
+    // «Actualizar fuente» is visible in EVERY row with nothing opened or clicked.
+    expect(within(firstRow).getByTestId("entity-overrides-update-source-open").textContent).toBe(
+      "Actualizar fuente",
+    );
+    expect(within(secondRow).getByTestId("entity-overrides-update-source-open").textContent).toBe(
+      "Actualizar fuente",
+    );
+    // No shared form exists before a row opens it, and no row carries a form at all.
+    expect(screen.queryByTestId("entity-overrides-update-form")).toBeNull();
+    expect(documentRows().every((row) => row.querySelector("form") === null)).toBe(true);
+
+    const form = openUpdateForm(secondRow);
+
+    // ONE shared form per list, inside the documents section and outside every row.
+    expect(screen.getAllByTestId("entity-overrides-document-shared-form")).toHaveLength(1);
+    expect(screen.getAllByTestId("entity-overrides-update-form")).toHaveLength(1);
+    expect(documentRows().some((row) => row.contains(form))).toBe(false);
+    expect(screen.getByTestId("entity-overrides-documents").contains(form)).toBe(true);
+    expect(within(firstRow).queryByTestId("entity-overrides-update-form")).toBeNull();
+
+    // Prefilled with the CHOSEN document: filename · id.
+    expect(within(form).getByTestId("entity-overrides-shared-form-target").textContent).toBe(
+      "otro.md · doc-2",
+    );
+
+    const before = seen.length;
+    chooseFile(input(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
+
+    await waitFor(() => expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(1));
+    const put = seen.find((entry) => entry.method === "PUT")!;
+    expect(put.url).toBe(`/api/stacks/${STACK_ID}/documents/${encodeURIComponent(OTHER_DOC_ID)}`);
+    expect([...put.form!.keys()]).toEqual(["file"]);
+    // Only the one PUT left after mount: opening the form sent nothing.
+    expect(seen.filter((entry) => entry.method !== "GET")).toHaveLength(1);
+    expect(before).toBe(2);
+  });
+
   it("renders the retired-edges notice as a visible paragraph, and the superseded literal is gone", async () => {
     const { client } = surface({ documents: [doc()] });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
 
     const row = await screen.findByTestId("entity-overrides-document-row");
-    const notice = within(row).getByTestId("entity-overrides-update-retired-edges-notice");
+    const form = openUpdateForm(row);
+    const notice = within(form).getByTestId("entity-overrides-update-retired-edges-notice");
     expect(notice.tagName).toBe("P");
     expect(notice.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
     expect(notice.textContent).toBe(ingestText("entityOverridesUpdateRetiredEdgesNotice"));
     // A visible paragraph, not a tooltip: no `title` carries the sentence instead.
     expect(notice.getAttribute("title")).toBeNull();
-    // The old full S7 literal is gone from the row, and so are its element and its copy key.
-    expect(row.textContent).not.toContain(SUPERSEDED_HONEST_LITERAL);
-    expect(within(row).queryByTestId("entity-overrides-update-honest-notice")).toBeNull();
+    // The old full S7 literal is gone from the form, and so are its element and its copy key.
+    expect(form.textContent).not.toContain(SUPERSEDED_HONEST_LITERAL);
+    expect(screen.queryByTestId("entity-overrides-update-honest-notice")).toBeNull();
     expect("entityOverridesUpdateHonestNotice" in INGEST_TEXTS.es).toBe(false);
     // The surviving clause was the first half of what it replaced, and it is always visible.
     expect(SUPERSEDED_HONEST_LITERAL).toContain(RETIRED_EDGES_NOTICE_LITERAL);
@@ -1184,17 +1152,18 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
     const row = await screen.findByTestId("entity-overrides-document-row");
     expect(seen).toHaveLength(2);
+    const form = openUpdateForm(row);
 
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
 
     await waitFor(() =>
-      expect(within(row).getByTestId("entity-overrides-update-validation").textContent).toBe(
+      expect(within(form).getByTestId("entity-overrides-update-validation").textContent).toBe(
         ingestText("entityOverridesUpdateFileRequired"),
       ),
     );
     expect(seen).toHaveLength(2);
-    expect(within(row).queryByTestId("entity-overrides-update-confirm")).toBeNull();
-    expect(within(row).queryByTestId("entity-overrides-update-pending")).toBeNull();
+    expect(within(form).queryByTestId("entity-overrides-update-confirm")).toBeNull();
+    expect(within(form).queryByTestId("entity-overrides-update-pending")).toBeNull();
   });
 
   it("needs the confirmation step and then sends ONE multipart PUT carrying the file", async () => {
@@ -1212,13 +1181,14 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
     const row = await screen.findByTestId("entity-overrides-document-row");
     const before = seen.length;
     expect(before).toBe(2);
+    const form = openUpdateForm(row);
 
     const file = await shapeUpdateFile();
-    chooseFile(input(row, "entity-overrides-update-file"), file);
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
+    chooseFile(input(form, "entity-overrides-update-file"), file);
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
 
     // The first submit only asks: nothing has left the browser yet.
-    const prompt = await within(row).findByTestId("entity-overrides-update-confirm-prompt");
+    const prompt = await within(form).findByTestId("entity-overrides-update-confirm-prompt");
     expect(prompt.textContent).toBe(ingestText("entityOverridesUpdateConfirmPrompt"));
     expect(prompt.textContent).toContain("REEMPLAZA");
     expect(prompt.textContent).toContain("mismo id");
@@ -1227,7 +1197,7 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
     expect(prompt.textContent).toContain("graph_events");
     expect(seen).toHaveLength(before);
 
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-confirm-button"));
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-confirm-button"));
 
     await waitFor(() => expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(1));
     const put = seen.find((entry) => entry.method === "PUT")!;
@@ -1250,17 +1220,31 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
     const row = await screen.findByTestId("entity-overrides-document-row");
     const before = seen.length;
+    const form = openUpdateForm(row);
 
-    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
-    await within(row).findByTestId("entity-overrides-update-confirm");
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-cancel"));
+    chooseFile(input(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    await within(form).findByTestId("entity-overrides-update-confirm");
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-cancel"));
 
     await waitFor(() =>
-      expect(within(row).queryByTestId("entity-overrides-update-confirm")).toBeNull(),
+      expect(within(form).queryByTestId("entity-overrides-update-confirm")).toBeNull(),
     );
     expect(seen).toHaveLength(before);
     expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(0);
+  });
+
+  it("closes the shared update form with its own Cancelar control and sends nothing", async () => {
+    const { client, seen } = surface({ documents: [doc()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    const row = await screen.findByTestId("entity-overrides-document-row");
+    const form = openUpdateForm(row);
+    const before = seen.length;
+
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-form-close"));
+
+    await waitFor(() => expect(screen.queryByTestId("entity-overrides-update-form")).toBeNull());
+    expect(seen).toHaveLength(before);
   });
 
   it("shows the pending state while the PUT is in flight and the outcome once it answers", async () => {
@@ -1271,26 +1255,27 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
     const { client } = surface({ documents: [doc()], onWrite: () => deferred });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
     const row = await screen.findByTestId("entity-overrides-document-row");
+    const form = openUpdateForm(row);
 
-    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
-    fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+    chooseFile(input(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
 
-    const pending = await within(row).findByTestId("entity-overrides-update-pending");
+    const pending = await within(form).findByTestId("entity-overrides-update-pending");
     expect(pending.textContent).toBe(ingestText("entityOverridesUpdating"));
     expect(
-      (within(row).getByTestId("entity-overrides-update-submit") as HTMLButtonElement).disabled,
+      (within(form).getByTestId("entity-overrides-update-submit") as HTMLButtonElement).disabled,
     ).toBe(true);
-    expect(within(row).queryByTestId("entity-overrides-update-outcome")).toBeNull();
+    expect(within(form).queryByTestId("entity-overrides-update-outcome")).toBeNull();
 
     release(
       json({ documentId: DOC_ID, sourceHash: "c".repeat(64), chunks: 2, retiredEdges: [] }),
     );
 
-    await within(row).findByTestId("entity-overrides-update-outcome");
-    expect(within(row).queryByTestId("entity-overrides-update-pending")).toBeNull();
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    expect(within(form).queryByTestId("entity-overrides-update-pending")).toBeNull();
     expect(
-      (within(row).getByTestId("entity-overrides-update-submit") as HTMLButtonElement).disabled,
+      (within(form).getByTestId("entity-overrides-update-submit") as HTMLButtonElement).disabled,
     ).toBe(false);
   });
 
@@ -1317,17 +1302,18 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
     const row = await screen.findByTestId("entity-overrides-document-row");
+    const form = openUpdateForm(row);
 
-    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
-    fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+    chooseFile(input(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
 
-    await within(row).findByTestId("entity-overrides-update-outcome");
-    expect(updateResultFields(row)).toEqual([
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    expect(updateResultFields(form)).toEqual([
       ["sourceHash", `sourceHash: ${sourceHash}`],
       ["chunks", "chunks: 7"],
     ]);
-    expect(retiredEdgeEntries(row)).toEqual([
+    expect(retiredEdgeEntries(form)).toEqual([
       [
         ["from", "from: ent-1"],
         ["to", "to: ent-2"],
@@ -1344,7 +1330,7 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
       ],
     ]);
     // A null polarity/modality is drawn as the explicit empty value, never as the word `null`.
-    const outcome = within(row).getByTestId("entity-overrides-update-outcome");
+    const outcome = within(form).getByTestId("entity-overrides-update-outcome");
     expect(outcome.textContent).not.toContain("null");
   });
 
@@ -1356,20 +1342,21 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
     const row = await screen.findByTestId("entity-overrides-document-row");
+    const form = openUpdateForm(row);
 
-    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
-    fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+    chooseFile(input(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
 
-    await within(row).findByTestId("entity-overrides-update-outcome");
-    expect(updateResultFields(row)).toEqual([
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    expect(updateResultFields(form)).toEqual([
       ["sourceHash", `sourceHash: ${sourceHash}`],
       ["chunks", "chunks: 5"],
     ]);
-    expect(retiredEdgeEntries(row)).toEqual([]);
-    const none = within(row).getByTestId("entity-overrides-update-no-retired-edges");
+    expect(retiredEdgeEntries(form)).toEqual([]);
+    const none = within(form).getByTestId("entity-overrides-update-no-retired-edges");
     expect(none.textContent).toBe("sin aristas retiradas");
-    expect(within(row).queryByTestId("entity-overrides-update-error")).toBeNull();
+    expect(within(form).queryByTestId("entity-overrides-update-error")).toBeNull();
   });
 
   interface ErrorCase {
@@ -1486,17 +1473,18 @@ describe("EntityOverrides: the document source update action (S6/S7/S8)", () => 
       });
       render(<EntityOverrides client={client} stackId={STACK_ID} />);
       const row = await screen.findByTestId("entity-overrides-document-row");
+      const form = openUpdateForm(row);
 
-      chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
-      fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
-      fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+      chooseFile(input(form, "entity-overrides-update-file"), await shapeUpdateFile());
+      fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+      fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
 
-      const error = await within(row).findByTestId("entity-overrides-update-error");
+      const error = await within(form).findByTestId("entity-overrides-update-error");
       expect(error.textContent).toBe(errorCase.expected);
       for (const fragment of errorCase.mustContain ?? []) {
         expect(error.textContent).toContain(fragment);
       }
-      expect(within(row).queryByTestId("entity-overrides-update-outcome")).toBeNull();
+      expect(within(form).queryByTestId("entity-overrides-update-outcome")).toBeNull();
       // A refusal changed nothing, so nothing is re-read: mount GETs plus the one PUT.
       expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "PUT"]);
     });
@@ -1545,18 +1533,20 @@ function compileCalls(seen: readonly Seen[]): Seen[] {
 }
 
 /** Drives the confirmed source update over a recording transport and answers the document row. */
-async function runConfirmedUpdate(body: unknown): Promise<{ row: HTMLElement; seen: Seen[] }> {
+async function runConfirmedUpdate(body: unknown): Promise<{ form: HTMLElement; seen: Seen[] }> {
   const { client, seen } = surface({ documents: [doc()], onWrite: () => json(body) });
   render(<EntityOverrides client={client} stackId={STACK_ID} />);
   const row = await screen.findByTestId("entity-overrides-document-row");
   // The BEFORE side of the write filter: only the two mount GETs have happened.
   expect(writeCalls(seen)).toEqual([]);
   expect(compileCalls(seen)).toEqual([]);
+  const form = openUpdateForm(row);
+  expect(writeCalls(seen)).toEqual([]);
 
-  chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
-  fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
-  fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
-  return { row, seen };
+  chooseFile(input(form, "entity-overrides-update-file"), await shapeUpdateFile());
+  fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+  fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
+  return { form, seen };
 }
 
 describe("EntityOverrides: the source update result's per-state copy (S13/S14/S15/S16)", () => {
@@ -1614,9 +1604,9 @@ describe("EntityOverrides: the source update result's per-state copy (S13/S14/S1
 
   for (const stateCase of stateCases) {
     it(`renders the ${stateCase.name} sentence after the result and sends no compile request`, async () => {
-      const { row, seen } = await runConfirmedUpdate(stateCase.body);
+      const { form, seen } = await runConfirmedUpdate(stateCase.body);
 
-      const line = await within(row).findByTestId("entity-overrides-update-wiki-state");
+      const line = await within(form).findByTestId("entity-overrides-update-wiki-state");
       expect(line.textContent).toBe(stateCase.literal);
       expect(ingestText(stateCase.key)).toBe(stateCase.literal);
 
@@ -1660,9 +1650,9 @@ describe("EntityOverrides: the source update result's per-state copy (S13/S14/S1
 
   for (const fallbackCase of fallbackCases) {
     it(`renders ${fallbackCase.name} and sends no compile request`, async () => {
-      const { row, seen } = await runConfirmedUpdate(fallbackCase.body);
+      const { form, seen } = await runConfirmedUpdate(fallbackCase.body);
 
-      const line = await within(row).findByTestId("entity-overrides-update-wiki-state");
+      const line = await within(form).findByTestId("entity-overrides-update-wiki-state");
       expect(line.textContent).toBe(fallbackCase.literal);
       expect(writeCalls(seen)).toEqual(ONE_PUT);
       expect(compileCalls(seen)).toEqual([]);
@@ -1670,14 +1660,14 @@ describe("EntityOverrides: the source update result's per-state copy (S13/S14/S1
   }
 
   it("shows the neutral unknown sentence when neither appended field is readable", async () => {
-    const { row, seen } = await runConfirmedUpdate({
+    const { form, seen } = await runConfirmedUpdate({
       documentId: DOC_ID,
       sourceHash: "6".repeat(64),
       chunks: 4,
       retiredEdges: [],
     });
 
-    const line = await within(row).findByTestId("entity-overrides-update-wiki-state");
+    const line = await within(form).findByTestId("entity-overrides-update-wiki-state");
     expect(line.textContent).toBe(WIKI_UNKNOWN_LITERAL);
     expect(ingestText("entityOverridesUpdateWikiStateUnknown")).toBe(WIKI_UNKNOWN_LITERAL);
     expect(writeCalls(seen)).toEqual(ONE_PUT);
@@ -1685,7 +1675,7 @@ describe("EntityOverrides: the source update result's per-state copy (S13/S14/S1
   });
 
   it("never says «no alimenta una página» for unchanged, and never tells the reader to recompile", async () => {
-    const { row } = await runConfirmedUpdate({
+    const { form } = await runConfirmedUpdate({
       documentId: DOC_ID,
       sourceHash: "7".repeat(64),
       chunks: 5,
@@ -1694,7 +1684,7 @@ describe("EntityOverrides: the source update result's per-state copy (S13/S14/S1
       wikiSource: "unchanged",
     });
 
-    const line = await within(row).findByTestId("entity-overrides-update-wiki-state");
+    const line = await within(form).findByTestId("entity-overrides-update-wiki-state");
     expect(line.textContent).toBe(WIKI_UNCHANGED_LITERAL);
     expect(line.textContent).not.toContain("no alimenta una página");
     expect(line.textContent).not.toContain("Recompilar");
@@ -1718,19 +1708,20 @@ describe("EntityOverrides: the source update result's per-state copy (S13/S14/S1
     });
     render(<EntityOverrides client={client} stackId={STACK_ID} />);
     const row = await screen.findByTestId("entity-overrides-document-row");
+    const form = openUpdateForm(row);
 
-    const noticeBefore = within(row).getByTestId("entity-overrides-update-retired-edges-notice");
+    const noticeBefore = within(form).getByTestId("entity-overrides-update-retired-edges-notice");
     expect(noticeBefore.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
 
-    chooseFile(input(row, "entity-overrides-update-file"), await shapeUpdateFile());
-    fireEvent.click(within(row).getByTestId("entity-overrides-update-submit"));
-    fireEvent.click(await within(row).findByTestId("entity-overrides-update-confirm-button"));
+    chooseFile(input(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
 
-    await within(row).findByTestId("entity-overrides-update-outcome");
-    const noticeAfter = within(row).getByTestId("entity-overrides-update-retired-edges-notice");
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    const noticeAfter = within(form).getByTestId("entity-overrides-update-retired-edges-notice");
     expect(noticeAfter.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
     // The per-state line sits AFTER the result, not in place of the retired-edges notice.
-    expect(await within(row).findByTestId("entity-overrides-update-wiki-state")).toBeDefined();
+    expect(await within(form).findByTestId("entity-overrides-update-wiki-state")).toBeDefined();
     expect(writeCalls(seen)).toEqual(ONE_PUT);
     expect(compileCalls(seen)).toEqual([]);
   });
@@ -1839,11 +1830,17 @@ describe("EntityOverrides: mounted beside the panels of the ingest surface", () 
       />,
     );
 
+    // The document row and its «Actualizar fuente» button are there with nothing opened.
+    const documentRow = await screen.findByTestId("entity-overrides-document-row");
+    expect(within(documentRow).getByTestId("entity-overrides-update-source-open")).toBeDefined();
+    expect(screen.getByTestId("entity-overrides")).toBeDefined();
+    expect(screen.getByTestId("entity-overrides-update-source-hint")).toBeDefined();
+    // The relationships list waits behind the closed disclosure.
+    expect(screen.queryByTestId("entity-overrides-relationship-row")).toBeNull();
+    toggleAdvanced();
     await waitFor(() =>
       expect(screen.getAllByTestId("entity-overrides-relationship-row")).toHaveLength(1),
     );
-    expect(screen.getByTestId("entity-overrides")).toBeDefined();
-    expect(screen.getByTestId("entity-overrides-honest-notice")).toBeDefined();
     // Both listings reached the HOOK's client, scoped by the LINK's Stack.
     expect(
       seen.filter((entry) => entry.method === "GET" && entry.url.includes("/relationships")).map(

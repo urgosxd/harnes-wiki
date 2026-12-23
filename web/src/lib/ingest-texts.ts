@@ -1515,6 +1515,11 @@ export const INGEST_TEXTS = {
     entityOverridesRelationshipsTitle: "Relaciones de este Stack",
     /** The document listing's own heading, and its accessible name. */
     entityOverridesDocumentsTitle: "Documentos de este Stack",
+    /**
+     * THE DISCLOSURE'S OWN LABEL (S19/S22): everything beyond the documents list lives behind it,
+     * and it starts CLOSED, so the default panel is the documents list and nothing else.
+     */
+    entityOverridesAdvancedToggle: "Acciones avanzadas",
     /** The relationship listing is on its way. Nothing is drawn as a row until it answers. */
     entityOverridesRelationshipsLoading: "Cargando las relaciones de este Stack…",
     /** The document listing is on its way. */
@@ -1537,6 +1542,11 @@ export const INGEST_TEXTS = {
      * token this build does not know, which is drawn as it arrived instead of being swallowed.
      */
     entityOverridesFieldRow: (field: string, value: string) => `${field}: ${value}`,
+    /**
+     * THE LABEL HALF of a field row: `field: `, used where the value is its own element (the
+     * monospace `relationshipId`), so the label and the id still read as one field.
+     */
+    entityOverridesFieldLabel: (field: string) => `${field}: `,
     /** The `type` column label: the wire's own key, quoted and not translated. */
     entityOverridesTypeLabel: "type",
     /** The `polarity` column label: the wire's own key, quoted and not translated. */
@@ -1561,20 +1571,17 @@ export const INGEST_TEXTS = {
     entityOverridesFilenameLabel: "filename",
     /** The `id` field's label: the wire's own key. */
     entityOverridesDocumentIdLabel: "id",
-    /** The retire action: the form's heading and its submit button. */
+    /** The retire action: the row button, the form's heading and its submit button. */
     entityOverridesRetireRelationship: "Retirar la relación",
-    /** The relationship supersede action: the form's heading and its submit button. */
-    entityOverridesSupersedeRelationship: "Superseder la relación",
-    /** The document supersede action: the form's heading and its submit button. */
-    entityOverridesSupersedeDocument: "Superseder el documento",
+    /**
+     * THE MICRO-EXPLANATION BESIDE «Retirar la relación» (S20/S26), visible and one line: the act
+     * REMOVES the relationship from what is served, which the verb alone does not say.
+     */
+    entityOverridesRetireHint: "la saca de lo servido",
     /** The `reason` field's label: the body's own key, quoted and not translated. */
     entityOverridesReasonLabel: "reason",
     /** The `actor` field's label: the body's own key, quoted and not translated. */
     entityOverridesActorLabel: "actor",
-    /** The `supersededBy` field's label: the body's own key, quoted and not translated. */
-    entityOverridesSupersededByLabel: "supersededBy",
-    /** The picker's empty option: nothing is chosen on the reader's behalf. */
-    entityOverridesChooseSupersededBy: "elegir…",
     /**
      * THE LOCAL REFUSAL OF THE RETIRE FORM, before any request leaves the browser: both fields
      * are required and must be non-blank after trimming, and the names are the body's own keys.
@@ -1582,11 +1589,22 @@ export const INGEST_TEXTS = {
     entityOverridesRetireValidation:
       "Faltan datos: reason y actor son obligatorios y no pueden quedar en blanco.",
     /**
-     * THE LOCAL REFUSAL OF THE TWO SUPERSEDE FORMS: all three fields are required and must be
-     * non-blank after trimming — an unchosen `supersededBy` is a field nobody filled.
+     * THE SHARED RETIRE FORM'S PREFILL LINE (S15): the relationship the row button chose,
+     * written from -> to · type · estado. The separators are copy, so they live here and not in
+     * the component.
      */
-    entityOverridesSupersedeValidation:
-      "Faltan datos: supersededBy, reason y actor son obligatorios y no pueden quedar en blanco.",
+    entityOverridesSharedRelationshipTarget: (
+      from: string,
+      to: string,
+      type: string,
+      state: string,
+    ) => `${from} -> ${to} · ${type} · ${state}`,
+    /**
+     * THE SHARED DOCUMENT FORM'S PREFILL LINE (S15): the document the row button chose,
+     * written filename · id.
+     */
+    entityOverridesSharedDocumentTarget: (filename: string, id: string) =>
+      `${filename} · ${id}`,
     /**
      * THE CONFIRMATION STEP before a retire is sent: retiring is the act that REMOVES the
      * relationship from what is served, and the reader is asked once before it happens.
@@ -1601,8 +1619,7 @@ export const INGEST_TEXTS = {
     entityOverridesPending: "Acción en curso…",
     /** The retire submit's working label while its request is out. */
     entityOverridesRetiring: "Retirando la relación…",
-    /** The supersede submit's working label while its request is out. */
-    entityOverridesSuperseding: "Enviando la acción…",
+
     /**
      * The `include_retired` toggle: the query parameter's own name stays English, because that
      * is the only name the request and the server's log know it by.
@@ -1614,21 +1631,20 @@ export const INGEST_TEXTS = {
      */
     entityOverridesActionError: (said: string) =>
       `La acción no se pudo completar. El servidor dijo: ${said}`,
-    /**
-     * THE HONEST NOTICE (S7), visible and not a tooltip: the three effects do NOT match what the
-     * verbs suggest. Retiring a relationship REMOVES it from what is served; superseding a
-     * relationship does NOT remove it; superseding a document today only marks the document.
-     */
-    entityOverridesHonestNotice:
-      "Retirar una relación SACA esa relación de lo que se sirve. Superseder una relación NO la " +
-      "saca: la relación sigue servida. Superseder un documento hoy solo marca el documento.",
 
     // -----------------------------------------------------------------------
     // THE DOCUMENT SOURCE UPDATE ACTION (S6/S7): «Actualizar fuente» por documento
     // -----------------------------------------------------------------------
 
-    /** The per-document action's heading and its submit button. */
+    /** The per-document action: the row button, the form's heading and its submit button. */
     entityOverridesUpdateSource: "Actualizar fuente",
+    /**
+     * THE MICRO-EXPLANATION BESIDE «Actualizar fuente» (S20/S26), visible and one line with
+     * nothing opened: the act REPLACES the document's content and RETIRES the edges the new
+     * content no longer supports, neither of which the verb alone says.
+     */
+    entityOverridesUpdateSourceHint:
+      "reemplaza el contenido de este documento y retira las relaciones que ya no se sostienen",
     /** The file input's label: `file` is the multipart field's own name, so it stays quoted. */
     entityOverridesUpdateFileLabel: "Archivo (campo file)",
     /** While the PUT is in flight: the submit is disabled and its label says so. */
