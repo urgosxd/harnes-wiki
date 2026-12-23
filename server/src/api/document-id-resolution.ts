@@ -15,6 +15,24 @@
  * is resolved per request from the only link both sides publish: `filename` plus
  * `content_hash` here against `filename` plus `source_hash` there.
  *
+ * ## Capability path FIRST, filename as the FALLBACK
+ *
+ * The two upstream listings do not share an axis. `GET /stacks/:stackId/sources` publishes
+ * `{ documentId, storagePath, sourceIdentity, state }` — it is the only listing carrying the
+ * capability path our own server built at ingest (`capabilityPath()`), and it publishes no
+ * upstream document id and no timestamps. `GET /stacks/:stackId/documents` publishes
+ * `{ id, filename, source_hash, ingested_at }` — it is the only listing carrying the upstream
+ * id the PUT addresses, and it publishes no path.
+ *
+ * So a filename can never be matched against a path: the PUT resolves the capability path in
+ * `/sources` (the matching and duplicate rules live in `ingest/source-capability.ts` and
+ * nowhere else), takes the winner's two links (`sourceIdentity` and `documentId`) and looks
+ * for exactly ONE `/documents` row that matches either; that row's `id` is the upstream id.
+ * Only when the capability path finds nothing, or links 0 or 2+ rows, the filename rule below
+ * decides over the same `/documents` rows — unchanged, including its 409 codes and detail
+ * literals. `source_hash` vs our `content_hash` stays INFORMATIONAL: it only ever
+ * disambiguates the filename fallback, never the capability path.
+ *
  * ## Tolerant reader, exact selector
  *
  * The envelope belongs to the other service: a bare array or an object carrying the
@@ -37,6 +55,12 @@
  * the same rule `api/document-ingest-state.ts` applies to its own listing readers.
  */
 
+import {
+  resolveCapabilityRows,
+  type CapabilityCandidateRow,
+  type SourceCapabilityReason,
+} from "../ingest/source-capability.ts";
+
 /** One upstream document row, reduced to what the mapping reads. */
 export interface WikiDocumentRow {
   /** The upstream `stack_documents.id`: the id the source replacement addresses. */
@@ -51,6 +75,11 @@ export interface BffDocumentIdentity {
   id: string;
   filename: string;
   contentHash: string | null;
+  /**
+   * The capability half of the URL we built at ingest. Required to form the capability path
+   * the `/sources` listing publishes back; it never leaves this server in a response or a log.
+   */
+  secret: string;
 }
 
 /** What one listing says about the upstream id of one BFF document. */
@@ -164,6 +193,105 @@ export function selectUpstreamDocumentId(
   }
   if (candidates.length === 0) return { outcome: "unresolved" };
   return { outcome: "ambiguous", candidateCount: candidates.length, byHash: false };
+}
+
+/** The two links a capability-matched `/sources` row publishes to the `/documents` axis. */
+export interface UpstreamDocumentLinks {
+  /** The row's `sourceIdentity`, comparable to a `/documents` row's `source_hash`. */
+  identityLink: string | null;
+  /** The row's `documentId`, comparable to a `/documents` row's `id`. */
+  docLink: string | null;
+}
+
+/**
+ * THE LINKER: the ONE `/documents` row that is the capability-matched source, or `undefined`.
+ *
+ * A row qualifies when its `source_hash` equals `identityLink` (hex, case-insensitive) OR its
+ * `id` equals `docLink`. The UNION of the two predicates counts ROWS, not matches, so one row
+ * satisfying both is ONE linkable row. Exactly one answers its id; 0 or 2+ answer `undefined`
+ * so the caller falls back to the filename rule instead of guessing.
+ */
+export function selectLinkedUpstreamDocumentId(
+  rows: readonly WikiDocumentRow[],
+  links: UpstreamDocumentLinks,
+): string | undefined {
+  const identity = normalizedHash(links.identityLink);
+  const docLink = nonEmptyString(links.docLink);
+  const linked = rows.filter(
+    (row) =>
+      (identity !== undefined && normalizedHash(row.sourceHash) === identity) ||
+      (docLink !== undefined && row.id === docLink),
+  );
+  return linked.length === 1 ? linked[0]!.id : undefined;
+}
+
+/** What the capability-first step says about a sources listing and our document. */
+export type CapabilityFirstResolution =
+  | {
+      outcome: "matched";
+      /** The rule D winner and the ordered set it came from (see source-capability.ts). */
+      winner: CapabilityCandidateRow;
+      ordered: CapabilityCandidateRow[];
+      identityLink: string | null;
+      docLink: string | null;
+      /** Informational: duplicates disagree on `hashLike`; never used to choose. */
+      hashLikeDiffers: boolean;
+    }
+  /** The listing was read and no row carried our capability path (unknown, not absence). */
+  | { outcome: "no-match"; reason: SourceCapabilityReason }
+  /** The listing answered something that cannot be read as sources at all. */
+  | { outcome: "unreadable" };
+
+/**
+ * THE CAPABILITY-FIRST RESOLUTION of the PUT: match our capability path in the `/sources`
+ * listing and expose the winner's two links to the `/documents` axis.
+ *
+ * The matching and the duplicate rule are NOT implemented here: they belong to
+ * `resolveCapabilityRows` in `ingest/source-capability.ts`, the single owner. This function
+ * only adapts its answer to what the route forwards. `capabilityPath` is the value
+ * `capabilityPath()` built for the document — never a second construction.
+ */
+export function resolveCapabilityFirst(
+  record: Pick<BffDocumentIdentity, "id" | "secret" | "filename">,
+  sourcesBody: unknown,
+  capabilityPath: string,
+): CapabilityFirstResolution {
+  const resolution = resolveCapabilityRows(
+    sourcesBody,
+    record.id,
+    record.secret,
+    capabilityPath,
+  );
+  if (resolution.outcome === "matched") {
+    return {
+      outcome: "matched",
+      winner: resolution.winner,
+      ordered: resolution.ordered,
+      identityLink: resolution.winner.sourceIdentity,
+      docLink: resolution.winner.documentId,
+      hashLikeDiffers: resolution.hashLikeDiffers,
+    };
+  }
+  if (resolution.reason === "unreadable-row") return { outcome: "unreadable" };
+  return { outcome: "no-match", reason: resolution.reason };
+}
+
+/**
+ * THE PUT'S DECISION over the `/documents` rows: the capability link first, the filename rule
+ * as the fallback. `via` names which one decided, so a caller can log/test the axis.
+ */
+export function resolveUpstreamDocumentSelection(
+  record: Pick<BffDocumentIdentity, "id" | "filename" | "contentHash">,
+  links: UpstreamDocumentLinks | undefined,
+  rows: readonly WikiDocumentRow[],
+): { selection: DocumentIdSelection; via: "capability" | "filename" } {
+  if (links !== undefined) {
+    const linked = selectLinkedUpstreamDocumentId(rows, links);
+    if (linked !== undefined) {
+      return { selection: { outcome: "resolved", documentId: linked }, via: "capability" };
+    }
+  }
+  return { selection: selectUpstreamDocumentId(record, rows), via: "filename" };
 }
 
 /** Hyphenated UUID, either case — the shape `documents.id` is stored and typed as. */

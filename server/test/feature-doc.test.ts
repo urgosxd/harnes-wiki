@@ -326,6 +326,7 @@ if (inCheckout) {
       // set, not the order the filesystem happens to return.
       evaluatedDocuments.sort(),
       [
+        "capability-path-id-resolution.md",
         "chat-jump-to-latest.md",
         "contradiction-actions-server.md",
         "contradiction-actions-web.md",

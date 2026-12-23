@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   isUuid,
   readWikiDocumentRows,
+  selectLinkedUpstreamDocumentId,
   selectUpstreamDocumentId,
   type WikiDocumentRow,
 } from "../src/api/document-id-resolution.ts";
@@ -208,6 +209,68 @@ describe("selectUpstreamDocumentId", () => {
       candidateCount: 2,
       byHash: false,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// selectLinkedUpstreamDocumentId — the /sources -> /documents linker (S4)
+// ---------------------------------------------------------------------------
+
+describe("selectLinkedUpstreamDocumentId", () => {
+  const row = (id: string, sourceHash: string | null): WikiDocumentRow => ({
+    id,
+    filename: `${id}.md`,
+    sourceHash,
+  });
+
+  test("links by source_hash == identityLink, hex case-insensitive", () => {
+    const rows = [row("up-1", HASH_A), row("up-2", HASH_B)];
+    assert.equal(
+      selectLinkedUpstreamDocumentId(rows, { identityLink: HASH_B.toUpperCase(), docLink: null }),
+      "up-2",
+    );
+  });
+
+  test("links by id == docLink", () => {
+    const rows = [row("up-1", HASH_A), row("up-7", null)];
+    assert.equal(selectLinkedUpstreamDocumentId(rows, { identityLink: null, docLink: "up-7" }), "up-7");
+  });
+
+  test("one row satisfying BOTH links is ONE linkable row, not two", () => {
+    const rows = [row("up-1", HASH_A), row("up-2", HASH_B)];
+    assert.equal(
+      selectLinkedUpstreamDocumentId(rows, { identityLink: HASH_A, docLink: "up-1" }),
+      "up-1",
+      "the union of the two predicates counts rows, not matches",
+    );
+  });
+
+  test("0 linkable rows answers undefined so the caller falls back", () => {
+    const rows = [row("up-1", HASH_A)];
+    assert.equal(selectLinkedUpstreamDocumentId(rows, { identityLink: HASH_B, docLink: "up-9" }), undefined);
+    assert.equal(selectLinkedUpstreamDocumentId([], { identityLink: HASH_A, docLink: "up-1" }), undefined);
+  });
+
+  test("2+ linkable rows answers undefined so the caller falls back, never a blind pick", () => {
+    const rows = [row("up-1", HASH_A), row("up-2", HASH_B)];
+    assert.equal(
+      selectLinkedUpstreamDocumentId(rows, { identityLink: HASH_B, docLink: "up-1" }),
+      undefined,
+    );
+    assert.equal(
+      selectLinkedUpstreamDocumentId(
+        [row("up-1", HASH_A), row("up-2", HASH_A)],
+        { identityLink: HASH_A, docLink: null },
+      ),
+      undefined,
+      "2+ rows sharing one hash is also 2+ linkable rows",
+    );
+  });
+
+  test("null or blank links never match a row", () => {
+    const rows = [row("up-1", HASH_A), row("up-2", null)];
+    assert.equal(selectLinkedUpstreamDocumentId(rows, { identityLink: "   ", docLink: "" }), undefined);
+    assert.equal(selectLinkedUpstreamDocumentId(rows, { identityLink: null, docLink: null }), undefined);
   });
 });
 

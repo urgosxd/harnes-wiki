@@ -1,6 +1,13 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { isCapabilityPath, selectSourceByCapability } from "../src/ingest/source-capability.ts";
+import {
+  isCapabilityPath,
+  isRetiredState,
+  orderCapabilityRows,
+  resolveCapabilityRows,
+  selectSourceByCapability,
+  type CapabilityCandidateRow,
+} from "../src/ingest/source-capability.ts";
 
 /**
  * WHY THIS FILE EXISTS, AND WHY IT HAS NO HTTP IN IT
@@ -232,5 +239,287 @@ describe("selectSourceByCapability: zero, one, many, and the unknown-safe rule",
         `envelope ${JSON.stringify(body).slice(0, 24)}`,
       );
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Rule D — the ONE deterministic rule for duplicate capability-path rows (S3)
+// ---------------------------------------------------------------------------
+
+/** One matched row as a listing publishes it, with the rule-D fields named for the test. */
+interface CandidateSpec {
+  documentId?: string | null;
+  storagePath?: string;
+  sourceIdentity?: string | null;
+  state?: string | null;
+  timestamp?: string | null;
+  hashLike?: string | null;
+}
+const candidate = (overrides: CandidateSpec = {}) => ({
+  documentId: overrides.documentId === undefined ? OUR_DOCUMENT : overrides.documentId,
+  storagePath: overrides.storagePath ?? ourCapability("informe.md"),
+  sourceIdentity: overrides.sourceIdentity ?? null,
+  state: overrides.state === undefined ? "compiled" : overrides.state,
+  // A timestamp is published as `ingested_at` on the /documents axis (and is absent on
+  // /sources), so the fixture publishes the raw listing field the tolerant reader reads.
+  ...(overrides.timestamp ? { ingested_at: overrides.timestamp } : {}),
+  // `hashLike` is `sourceIdentity` on /sources and `source_hash` on /documents.
+  ...(overrides.sourceIdentity === undefined && overrides.hashLike
+    ? { source_hash: overrides.hashLike }
+    : {}),
+});
+
+const pathOf = (name: string) => `wiki${ourCapability(name)}`;
+
+const matchedOf = (rows: readonly unknown[], wanted = ourCapability("informe.md")) => {
+  const decision = resolveCapabilityRows(rows, OUR_DOCUMENT, OUR_SECRET, wanted);
+  assert.equal(decision.outcome, "matched", "these rows all carry our capability path");
+  if (decision.outcome !== "matched") throw new Error("unreachable");
+  return decision;
+};
+
+describe("rule D: K1 alive beats retired (RETIRED_STATES is a tolerant read)", () => {
+  test("an alive row wins over a retired one even when the retired path sorts first", () => {
+    const retired = candidate({ storagePath: pathOf("a.md"), state: "retired" });
+    const alive = candidate({ storagePath: pathOf("z.md"), state: "compiled" });
+    const decision = matchedOf([retired, alive]);
+    assert.equal(decision.winner.storagePath, pathOf("z.md"));
+    assert.deepEqual(
+      decision.ordered.map((row) => row.storagePath),
+      [pathOf("z.md"), pathOf("a.md")],
+      "the whole set is ordered alive-first, so the retract sweep starts with the live row",
+    );
+    assert.equal(decision.retiredCount, 1);
+  });
+
+  test("every RETIRED_STATES word retires a row, trimmed and case-folded", () => {
+    for (const state of ["retired", "forgotten", "deleted", "removed", "gone"]) {
+      assert.equal(isRetiredState(state), true, state);
+      assert.equal(isRetiredState(`  ${state.toUpperCase()}  `), true, `${state} trimmed and case-folded`);
+    }
+    for (const state of [null, undefined, "", "compiled", "compiling", "stale", "unknown-word"]) {
+      assert.equal(isRetiredState(state), false, `${JSON.stringify(state)} is alive (unknown = alive)`);
+    }
+  });
+
+  test("when ZERO rows are alive, K1 does not separate and the later keys decide", () => {
+    const first = candidate({ storagePath: pathOf("a.md"), state: "retired" });
+    const second = candidate({ storagePath: pathOf("z.md"), state: "deleted" });
+    const decision = matchedOf([second, first]);
+    assert.equal(decision.winner.storagePath, pathOf("a.md"), "K4 path ascending decides");
+    assert.equal(decision.retiredCount, 2);
+    assert.deepEqual(decision.ordered.map((row) => row.storagePath), [pathOf("a.md"), pathOf("z.md")]);
+  });
+});
+
+describe("rule D: K2 timestamp decides only when every row publishes one", () => {
+  test("the unique newest timestamp wins among alive rows", () => {
+    const older = candidate({
+      storagePath: pathOf("a.md"),
+      timestamp: "2026-01-01T00:00:00.000Z",
+    });
+    const newer = candidate({
+      storagePath: pathOf("z.md"),
+      timestamp: "2026-02-01T00:00:00.000Z",
+    });
+    const decision = matchedOf([older, newer]);
+    assert.equal(decision.winner.storagePath, pathOf("z.md"), "newer wins even though its path sorts last");
+  });
+
+  test("a tied maximum timestamp does not separate; the next key decides", () => {
+    const a = candidate({ storagePath: pathOf("a.md"), timestamp: "2026-02-01T00:00:00.000Z" });
+    const z = candidate({ storagePath: pathOf("z.md"), timestamp: "2026-02-01T00:00:00.000Z" });
+    const decision = matchedOf([z, a]);
+    assert.equal(decision.winner.storagePath, pathOf("a.md"), "K4 path ascending");
+  });
+
+  test("when NOT every row publishes a timestamp, K2 is skipped entirely", () => {
+    const withTime = candidate({
+      storagePath: pathOf("z.md"),
+      timestamp: "2026-02-01T00:00:00.000Z",
+    });
+    const withoutTime = candidate({ storagePath: pathOf("a.md"), timestamp: null });
+    const decision = matchedOf([withTime, withoutTime]);
+    assert.equal(
+      decision.winner.storagePath,
+      pathOf("a.md"),
+      "the timestamp does not separate because one row never published one",
+    );
+  });
+});
+
+describe("rule D: K3 exact capability path wins when exactly one row carries it", () => {
+  test("the row whose path IS the built capability path wins over a lexicographically earlier one", () => {
+    const prefixed = candidate({ storagePath: `wiki${ourCapability("a.md")}` });
+    const exact = candidate({ storagePath: ourCapability("z.md") });
+    const decision = matchedOf([prefixed, exact], ourCapability("z.md"));
+    assert.equal(decision.winner.storagePath, ourCapability("z.md"));
+  });
+});
+
+describe("rule D: K4 identity order is path ascending lexicographic", () => {
+  test("the first path ascending wins, and identical paths keep input order (indistinguishable)", () => {
+    const b = candidate({ storagePath: pathOf("b.md") });
+    const a = candidate({ storagePath: pathOf("a.md") });
+    const decision = matchedOf([b, a]);
+    assert.equal(decision.winner.storagePath, pathOf("a.md"));
+
+    const first = candidate({ storagePath: pathOf("same.md"), sourceIdentity: "id-1" });
+    const second = candidate({ storagePath: pathOf("same.md"), sourceIdentity: "id-2" });
+    const tied = matchedOf([first, second]);
+    assert.equal(tied.winner.storagePath, pathOf("same.md"));
+    assert.equal(tied.winner.sourceIdentity, "id-1", "tied rows are indistinguishable: the first is taken");
+    assert.equal(tied.ordered.length, 2, "both rows stay in the set the retract sweeps");
+  });
+});
+
+describe("rule D: winner is a strict total order (permutation-invariant) (S3)", () => {
+  const permutations = <T>(items: readonly T[]): T[][] => {
+    if (items.length <= 1) return [[...items]];
+    const result: T[][] = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const rest = [...items.slice(0, index), ...items.slice(index + 1)];
+      for (const tail of permutations(rest)) result.push([items[index]!, ...tail]);
+    }
+    return result;
+  };
+
+  test("all 24 permutations of a 4-row set agree on the winner and on the whole order", () => {
+    const CAP = ourCapability("informe.md");
+    const rows: CapabilityCandidateRow[] = [
+      // 1 alive row with the lexicographically EARLIEST path and an older timestamp.
+      {
+        documentId: OUR_DOCUMENT,
+        storagePath: `/a${CAP}`,
+        sourceIdentity: null,
+        state: "compiled",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        hashLike: null,
+      },
+      // 2 alive rows TIED on the newest alive timestamp: K4 decides between them.
+      {
+        documentId: OUR_DOCUMENT,
+        storagePath: `/b${CAP}`,
+        sourceIdentity: null,
+        state: "compiled",
+        timestamp: "2026-02-01T00:00:00.000Z",
+        hashLike: null,
+      },
+      {
+        documentId: OUR_DOCUMENT,
+        storagePath: `/c${CAP}`,
+        sourceIdentity: null,
+        state: "compiled",
+        timestamp: "2026-02-01T00:00:00.000Z",
+        hashLike: null,
+      },
+      // 1 RETIRED row with the NEWEST timestamp overall: K1 still puts it last.
+      {
+        documentId: OUR_DOCUMENT,
+        storagePath: `/z${CAP}`,
+        sourceIdentity: null,
+        state: "retired",
+        timestamp: "2026-03-01T00:00:00.000Z",
+        hashLike: null,
+      },
+    ];
+
+    const all = permutations(rows);
+    assert.equal(all.length, 24, "4 rows have 24 permutations");
+
+    const winners = new Set(
+      all.map((permutation) => orderCapabilityRows(permutation, CAP).winner.storagePath),
+    );
+    assert.deepEqual(
+      [...winners],
+      [`/b${CAP}`],
+      "the winner is '/b' before the capability path, in every one of the 24 permutations",
+    );
+
+    const orders = new Set(
+      all.map((permutation) =>
+        orderCapabilityRows(permutation, CAP)
+          .ordered.map((row) => row.storagePath)
+          .join("|"),
+      ),
+    );
+    assert.equal(orders.size, 1, "the whole order is permutation-invariant, not just the winner");
+  });
+});
+
+describe("rule D: hashLike is INFORMATIONAL — it never chooses and never rejects", () => {
+  test("differing hashes are reported, and the winner still comes from the path keys", () => {
+    const first = candidate({ storagePath: pathOf("a.md"), hashLike: "hash-1" });
+    const second = candidate({ storagePath: pathOf("z.md"), hashLike: "hash-2" });
+    const decision = matchedOf([second, first]);
+    assert.equal(decision.winner.storagePath, pathOf("a.md"), "the hash did not choose");
+    assert.equal(decision.hashLikeDiffers, true, "the disagreement is reported");
+  });
+
+  test("agreeing hashes are reported as no disagreement", () => {
+    const first = candidate({ storagePath: pathOf("a.md"), hashLike: "hash-1" });
+    const second = candidate({ storagePath: pathOf("z.md"), hashLike: "hash-1" });
+    assert.equal(matchedOf([first, second]).hashLikeDiffers, false);
+  });
+});
+
+describe("resolveCapabilityRows: the single capability matcher reads both axes tolerantly", () => {
+  test("duplicates carrying the same capability path are MATCHED, never rejected as ambiguous", () => {
+    const published = ourCapability("informe.md");
+    const decision = matchedOf([
+      candidate({ storagePath: published, state: "compiled" }),
+      candidate({ storagePath: published, state: "compiling" }),
+    ]);
+    assert.equal(decision.outcome, "matched");
+    assert.equal(decision.ordered.length, 2);
+    assert.equal(JSON.stringify(decision).includes("ambiguous"), false);
+  });
+
+  test("reads an /sources row: hashLike from sourceIdentity, timestamp null, path = storagePath", () => {
+    const published = pathOf("informe.md");
+    const rows = [
+      { documentId: OUR_DOCUMENT, storagePath: published, sourceIdentity: "src-identity-1", state: "compiled" },
+      { document_id: OUR_DOCUMENT, storage_path: published, source_identity: "src-identity-2", state: "retired" },
+    ];
+    const decision = matchedOf(rows);
+    assert.equal(decision.winner.sourceIdentity, "src-identity-1");
+    assert.equal(decision.winner.hashLike, "src-identity-1");
+    assert.equal(decision.winner.timestamp, null, "the /sources axis publishes no timestamp");
+    assert.equal(decision.hashLikeDiffers, true);
+  });
+
+  test("reads a /documents row: timestamp from ingested_at (then updated_at, then created_at) and hashLike from source_hash", () => {
+    const older = {
+      id: "up-old",
+      storagePath: pathOf("a.md"),
+      source_hash: "h-old",
+      ingested_at: "2026-01-01T00:00:00.000Z",
+      state: "compiled",
+    };
+    const newer = {
+      id: "up-new",
+      storagePath: pathOf("z.md"),
+      source_hash: "h-new",
+      created_at: "2026-03-01T00:00:00.000Z",
+      state: "compiled",
+    };
+    const decision = matchedOf([older, newer]);
+    assert.equal(decision.winner.storagePath, pathOf("z.md"));
+    assert.equal(decision.winner.timestamp, "2026-03-01T00:00:00.000Z");
+    assert.equal(decision.winner.hashLike, "h-new");
+    assert.equal(decision.hashLikeDiffers, true);
+  });
+
+  test("zero matches and unread bodies stay cannot-determine, never an empty match set", () => {
+    const absent = resolveCapabilityRows(
+      [{ documentId: OTHER_DOCUMENT, storagePath: ourCapability("otro.md", OTHER_SECRET, OTHER_DOCUMENT) }],
+      OUR_DOCUMENT,
+      OUR_SECRET,
+      ourCapability("informe.md"),
+    );
+    assert.deepEqual(absent, { outcome: "cannot-determine", reason: "capability-absent" });
+
+    const unreadable = resolveCapabilityRows(undefined, OUR_DOCUMENT, OUR_SECRET, null);
+    assert.deepEqual(unreadable, { outcome: "cannot-determine", reason: "unreadable-row" });
   });
 });

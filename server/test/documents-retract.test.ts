@@ -10,7 +10,13 @@ import { capabilityPath, registerDocumentRoutes } from "../src/api/document-rout
 import { DocumentRetraction } from "../src/api/document-retraction.ts";
 import { IngestClient } from "../src/ingest/client.ts";
 import { createRouter } from "../src/http/router.ts";
+import { HttpError } from "../src/http/router.ts";
 import { createAuthenticator } from "../src/http/auth.ts";
+import {
+  resolveUpstreamDocumentSelection,
+  selectLinkedUpstreamDocumentId,
+  type WikiDocumentRow,
+} from "../src/api/document-id-resolution.ts";
 import { databaseReady, testUser } from "./support/harness.ts";
 
 /**
@@ -627,13 +633,13 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     assert.equal(deleteCalls.length, before, "no identity, no request");
   });
 
-  test("two rows carrying ONE capability path: 503 naming both, and neither is picked", async () => {
-    const stackId = freshStack("ambiguous");
+  test("two rows carrying ONE capability path are SWEPT, not refused (S8)", async () => {
+    const stackId = freshStack("duplicates");
     const documentId = await upload(INGESTED_BYTES);
     await record(documentId, stackId);
-    // Two ingests of the same document with different bodies publish the same `storagePath`.
-    // A deletion of either deletes the same file, but WHICH row to address is a question
-    // only the wiki can answer, so a pick by position would be a rule invented here.
+    // Two ingests of the same document publish the same `storagePath` (the legacy duplicate
+    // an old re-ingest left behind). The retract no longer refuses: rule D orders the set and
+    // the sweep addresses every row so no ghost keeps serving the same capability path.
     const storagePath = await storedAt(documentId);
     wikiListings.set(stackId, {
       status: 200,
@@ -642,19 +648,20 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
         { documentId, storagePath, state: "compiling" },
       ]),
     });
+    deleteAnswer = { status: 202, body: { deleted: true, jobId: RETRACT_JOB } };
     const before = deleteCalls.length;
 
     const res = await retract(documentId, { stackId, upstream: true });
 
-    assert.equal(res.status, 503);
-    const body = res.body as { error: string; message: string };
-    assert.equal(body.error, "source_identity_unresolved");
-    assert.match(body.message, /\b2\b/, "the COUNT of candidates is named");
-    assert.match(body.message, /cannot tell which/i);
-    assert.match(body.message, /No deletion was sent/);
-    assert.doesNotMatch(body.message, claimsAbsence, "an ambiguity is not an absence");
-    assert.equal(deleteCalls.length, before, "an ambiguity is never resolved by picking one");
-    assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "requested" }]);
+    assert.equal(res.status, 202);
+    assert.deepEqual(res.body, { jobId: RETRACT_JOB });
+    assert.equal(deleteCalls.length, before + 2, "both duplicate rows are addressed");
+    assert.deepEqual(
+      deleteCalls.slice(before).map((call) => call.identity),
+      [storagePath, storagePath],
+      "in rule D order; identical paths are indistinguishable and both are swept",
+    );
+    assert.deepEqual(await rows(documentId), [{ stack_id: stackId, last_status: "retracted" }]);
   });
 
   test("the wiki call FAILS (cause 1): 503 source_listing_unreachable, and absence is NOT claimed", async () => {
@@ -788,5 +795,290 @@ describe("POST /documents/:id/retract removes the compiled source from the wiki"
     assert.equal(res.status, 409);
     assert.equal((res.body as { error: string }).error, "document_not_ingested");
     assert.deepEqual(await rows(documentId), [{ stack_id: otherStack, last_status: "requested" }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S8 — the rule D sweep, runnable without Postgres (fake store + fake wiki)
+// ---------------------------------------------------------------------------
+
+describe("DocumentRetraction: rule D sweeps EVERY matching row (S8)", () => {
+  const DOC_ID = "5f0c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+  const SECRET = "s3cr3t-sweep-value";
+  const STACK_ID = "stack-sweep";
+  const apiPath = (name: string) => `wiki/documents/${DOC_ID}/${SECRET}/${name}`;
+
+  interface WikiAnswer {
+    status: number;
+    body: unknown;
+  }
+
+  const build = (options: { rows: unknown[]; deletes: WikiAnswer[]; filename?: string }) => {
+    const deleteCalls: string[] = [];
+    const logLines: string[] = [];
+    let marked = 0;
+    const retraction = new DocumentRetraction({
+      client: {
+        async listStackSources() {
+          return { status: 200, body: { sources: options.rows } };
+        },
+        async deleteSource(_stackId: string, identity: string) {
+          deleteCalls.push(identity);
+          return options.deletes[deleteCalls.length - 1] ?? { status: 202, body: { jobId: "job_next" } };
+        },
+      },
+      ingests: {
+        async ingestFor() {
+          return {
+            documentId: DOC_ID,
+            stackId: STACK_ID,
+            userId: USER,
+            jobId: "job_1",
+            lastStatus: "requested",
+            requestedAt: new Date(0),
+            updatedAt: new Date(0),
+          };
+        },
+        async markRetracted() {
+          marked += 1;
+        },
+        async findOwned() {
+          return { filename: options.filename ?? "informe.pdf" };
+        },
+      },
+      enabled: true,
+      log: (line: string) => logLines.push(line),
+    });
+    const run = () =>
+      retraction.retract({
+        documentId: DOC_ID,
+        userId: USER,
+        stackId: STACK_ID,
+        secret: SECRET,
+      });
+    return { run, deleteCalls, logLines, markedCount: () => marked };
+  };
+
+  const expectHttpError = async (
+    run: () => Promise<{ jobId: string }>,
+    status: number,
+    code: string,
+  ): Promise<HttpError> => {
+    let caught: unknown;
+    try {
+      await run();
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught instanceof HttpError, `expected an HttpError, caught ${String(caught)}`);
+    const httpError = caught as HttpError;
+    assert.equal(httpError.status, status);
+    assert.equal(httpError.code, code);
+    return httpError;
+  };
+
+  test("deletes EVERY matching row in rule D order and returns the first jobId", async () => {
+    const { run, deleteCalls, logLines, markedCount } = build({
+      rows: [
+        // K1: the alive row goes first, even though its path sorts after the retired one.
+        { documentId: DOC_ID, storagePath: apiPath("z.pdf"), sourceIdentity: "h-z", state: "compiled" },
+        { documentId: DOC_ID, storagePath: apiPath("a.pdf"), sourceIdentity: "h-a", state: "retired" },
+        { documentId: "doc_otro", storagePath: "wiki/documentos/otro/otro.pdf", state: "compiled" },
+      ],
+      deletes: [
+        { status: 202, body: { deleted: true, jobId: "job_first" } },
+        { status: 200, body: { deleted: true, jobId: "job_second" } },
+      ],
+    });
+
+    const result = await run();
+
+    assert.deepEqual(result, { jobId: "job_first" });
+    assert.deepEqual(deleteCalls, [apiPath("z.pdf"), apiPath("a.pdf")], "rule D order, both rows");
+    assert.equal(markedCount(), 1, "retracted is marked once after the sweep");
+    assert.equal(logLines.length, 1, "one sweep log line");
+    assert.match(logLines[0]!, /"deleted":2/);
+    assert.equal(logLines[0]!.includes(SECRET), false, "the secret never reaches a log");
+  });
+
+  test("tolerates a 404 only AFTER at least one 2xx of the same sweep", async () => {
+    const sharedPath = apiPath("same.pdf");
+    const { run, deleteCalls, markedCount } = build({
+      rows: [
+        { documentId: DOC_ID, storagePath: sharedPath, state: "compiled" },
+        { documentId: DOC_ID, storagePath: sharedPath, state: "compiled" },
+      ],
+      deletes: [
+        { status: 202, body: { deleted: true, jobId: "job_first" } },
+        { status: 404, body: { error: { code: "source_not_found", message: "no such source" } } },
+      ],
+    });
+
+    const result = await run();
+
+    assert.deepEqual(result, { jobId: "job_first" });
+    assert.equal(deleteCalls.length, 2, "the duplicate identity was addressed twice");
+    assert.equal(markedCount(), 1);
+  });
+
+  test("a FIRST DELETE 404 with the missing-source marker is reported as today (409) and marks nothing", async () => {
+    const { run, deleteCalls, markedCount } = build({
+      rows: [{ documentId: DOC_ID, storagePath: apiPath("a.pdf"), state: "compiled" }],
+      deletes: [
+        {
+          status: 404,
+          body: { error: { code: "source_not_found", message: 'no source "wiki/a.pdf" in Stack' } },
+        },
+      ],
+    });
+
+    const error = await expectHttpError(run, 409, "document_not_ingested");
+    assert.match(error.message, /no source "wiki\/a\.pdf" in Stack/);
+    assert.equal(deleteCalls.length, 1);
+    assert.equal(markedCount(), 0, "a deletion that did not happen is never recorded");
+  });
+
+  test("a FIRST DELETE 500 is reported as 502 and marks nothing", async () => {
+    const { run, markedCount } = build({
+      rows: [{ documentId: DOC_ID, storagePath: apiPath("a.pdf"), state: "compiled" }],
+      deletes: [{ status: 500, body: { detail: "boom" } }],
+    });
+
+    await expectHttpError(run, 502, "ingest_service_error");
+    assert.equal(markedCount(), 0);
+  });
+
+  test("a LATER failure is reported and the partial sweep is logged, never hidden", async () => {
+    const { run, deleteCalls, logLines, markedCount } = build({
+      rows: [
+        { documentId: DOC_ID, storagePath: apiPath("a.pdf"), state: "compiled" },
+        { documentId: DOC_ID, storagePath: apiPath("z.pdf"), state: "compiled" },
+      ],
+      deletes: [
+        { status: 202, body: { deleted: true, jobId: "job_first" } },
+        { status: 500, body: { detail: "boom" } },
+      ],
+    });
+
+    await expectHttpError(run, 502, "ingest_service_error");
+    assert.deepEqual(deleteCalls, [apiPath("a.pdf"), apiPath("z.pdf")]);
+    assert.equal(markedCount(), 0, "a half sweep is not recorded as a full retraction");
+    assert.equal(logLines.length, 1, "the partial state is logged before the error is thrown");
+    const line = logLines[0]!;
+    assert.match(line, /"deleted":1/);
+    assert.match(line, /"remaining":1/);
+    assert.equal(line.includes(SECRET), false, "the secret never reaches a log");
+  });
+
+  test("retract sweeps K3 exact capability path before lexicographically earlier matching row (S3/S8)", async () => {
+    const CAP = capabilityPath({ id: DOC_ID, secret: SECRET, filename: "informe.md" });
+    const { run, deleteCalls, logLines, markedCount } = build({
+      filename: "informe.md",
+      rows: [
+        { documentId: DOC_ID, storagePath: `/wiki${CAP}`, state: "compiled" },
+        { documentId: DOC_ID, storagePath: CAP, state: "compiled" },
+      ],
+      deletes: [
+        { status: 202, body: { deleted: true, jobId: "job_first" } },
+        { status: 200, body: { deleted: true, jobId: "job_second" } },
+      ],
+    });
+
+    const result = await run();
+
+    assert.deepEqual(result, { jobId: "job_first" });
+    assert.deepEqual(
+      deleteCalls,
+      [CAP, `/wiki${CAP}`],
+      "the row whose path IS the built capability path goes first (K3)",
+    );
+    assert.equal(markedCount(), 1, "the sweep marks retracted once");
+    assert.equal(logLines.length, 1);
+    assert.match(logLines[0]!, /\[redacted\]/, "the logged path masks the capability secret");
+    assert.equal(logLines[0]!.includes(SECRET), false, "the secret never reaches a log");
+  });
+
+  test("retract tolerates a second 404 only after a 2xx and never a first-404 (S8)", async () => {
+    const sharedPath = apiPath("same.pdf");
+    const twoRows = build({
+      rows: [
+        { documentId: DOC_ID, storagePath: sharedPath, state: "compiled" },
+        { documentId: DOC_ID, storagePath: sharedPath, state: "compiled" },
+      ],
+      deletes: [
+        { status: 202, body: { deleted: true, jobId: "job_first" } },
+        { status: 404, body: { error: { code: "source_not_found", message: "no such source" } } },
+      ],
+    });
+
+    const result = await twoRows.run();
+
+    assert.deepEqual(result, { jobId: "job_first" });
+    assert.equal(twoRows.deleteCalls.length, 2, "both identical rows were addressed");
+    assert.equal(twoRows.markedCount(), 1, "the sweep that ended in a tolerated 404 marks retracted");
+
+    const first404 = build({
+      rows: [{ documentId: DOC_ID, storagePath: sharedPath, state: "compiled" }],
+      deletes: [
+        { status: 404, body: { error: { code: "source_not_found", message: "no such source" } } },
+      ],
+    });
+
+    await expectHttpError(first404.run, 409, "document_not_ingested");
+    assert.equal(first404.deleteCalls.length, 1, "the first-DELETE 404 is attempted once and reported");
+    assert.equal(first404.markedCount(), 0, "a first-DELETE 404 marks nothing");
+    assert.equal(first404.logLines.length, 1, "the failed sweep is logged");
+    assert.match(first404.logLines[0]!, /\[redacted\]/, "the logged path masks the capability secret");
+    assert.equal(first404.logLines[0]!.includes(SECRET), false, "the secret never reaches a log");
+  });
+
+  test("zero matches stays 503 source_identity_unresolved with the search sentence", async () => {
+    const { run, deleteCalls } = build({
+      rows: [{ documentId: "doc_otro", storagePath: "wiki/documentos/otro/otro.pdf", state: "compiled" }],
+      deletes: [],
+    });
+
+    const error = await expectHttpError(run, 503, "source_identity_unresolved");
+    assert.match(error.message, /our search of the source listing/);
+    assert.match(error.message, /no deletion was sent/i);
+    assert.equal(deleteCalls.length, 0, "no identity, no request");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S4 — the /documents linker, pure (run beside the sweep units so the whole
+// resolution chain stays verifiable without Postgres)
+// ---------------------------------------------------------------------------
+
+describe("the /documents linker counts a row once and falls back on 2+ (S4)", () => {
+  const HASH_A = "a".repeat(64);
+  const HASH_B = "b".repeat(64);
+  const row = (id: string, filename: string, sourceHash: string | null): WikiDocumentRow => ({
+    id,
+    filename,
+    sourceHash,
+  });
+
+  test("a row satisfying BOTH links counts once, and 2+ linkable rows fall back to the filename rule", () => {
+    const bothRows = [row("up-1", "a.md", HASH_A), row("up-9", "z.md", HASH_B)];
+    assert.equal(
+      selectLinkedUpstreamDocumentId(bothRows, { identityLink: HASH_A, docLink: "up-1" }),
+      "up-1",
+      "up-1 satisfies source_hash == identityLink AND id == docLink: ONE linkable row",
+    );
+
+    const twoLinkable = [row("up-1", "a.md", HASH_A), row("up-2", "b.md", HASH_B)];
+    assert.equal(
+      selectLinkedUpstreamDocumentId(twoLinkable, { identityLink: HASH_A, docLink: "up-2" }),
+      undefined,
+      "up-1 matches by hash and up-2 by id: 2+ linkable rows never pick",
+    );
+    const decided = resolveUpstreamDocumentSelection(
+      { id: "bff-id", filename: "b.md", contentHash: null },
+      { identityLink: HASH_A, docLink: "up-2" },
+      twoLinkable,
+    );
+    assert.equal(decided.via, "filename", "the filename fallback decides over the same rows");
+    assert.deepEqual(decided.selection, { outcome: "resolved", documentId: "up-2" });
   });
 });

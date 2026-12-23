@@ -19,8 +19,8 @@
  * answers a different question — "which of the wiki's sources IS the row we built?" — and
  * the answer is a LOOKUP. The capability URL we hand the ingest service
  * (`/documents/<id>/<secret>/<filename>`) is published back as the row's `storagePath`, so
- * the selector anchors on those two values inside it
- * (`selectSourceByCapability` in `src/ingest/source-capability.ts`). A content hash never
+ * the matcher anchors on those two values inside it (`resolveCapabilityRows` in
+ * `src/ingest/source-capability.ts`, the ONE owner of the anchor and of the duplicate rule D). A content hash never
  * could: two producers wrote two preimages into `source_hash`, so a hash chose a ROW while
  * `storage_path` was the argument sent. When no row carries our anchor there is no identity
  * to send, so the request is refused rather than guessed — and the refusal says what OUR
@@ -62,7 +62,8 @@ import { HttpError } from "../http/router.ts";
 import type { DocumentIngest } from "../db/document-store.ts";
 import { IngestServiceUnreachable, newJobId, type UpstreamResponse } from "../ingest/client.ts";
 import { readWikiRows, type WikiSourceRow } from "./document-ingest-state.ts";
-import { selectSourceByCapability } from "../ingest/source-capability.ts";
+import { resolveCapabilityRows, type CapabilityCandidateRow } from "../ingest/source-capability.ts";
+import { capabilityPath } from "./document-routes.ts";
 
 /**
  * The two wiki calls a retraction needs, and nothing else.
@@ -83,6 +84,13 @@ export interface RetractionStore {
   ingestFor(documentId: string, userId: string, stackId: string): Promise<DocumentIngest | undefined>;
   /** Mark the row retracted once the wiki accepted the deletion. */
   markRetracted(documentId: string, userId: string, stackId: string): Promise<void>;
+  /**
+   * The document's own filename, the third half of the capability path rule D compares
+   * against (K3). The route hands this module only the secret, so the filename comes from
+   * the same store read the ownership check already uses; `DocumentStore.findOwned` already
+   * satisfies this shape, so the composition root needs no change.
+   */
+  findOwned(documentId: string, userId: string): Promise<{ filename: string } | undefined>;
 }
 
 export interface DocumentRetractionOptions {
@@ -94,6 +102,11 @@ export interface DocumentRetractionOptions {
   ingests: RetractionStore;
   /** `SOURCE_RETRACTION_ENABLED`. Off by default: see the file overview. */
   enabled: boolean;
+  /**
+   * Where the sweep's one log line goes. Injection seam for tests; production emits one JSON
+   * line per sweep. The capability secret is REDACTED from every path before it is emitted.
+   */
+  log?: (line: string) => void;
 }
 
 /**
@@ -127,10 +140,10 @@ const CODE = {
    * The listing WAS read and no row carries OUR capability path — so there is no identity
    * to delete. A fact about our search, never a claim about what the wiki holds.
    *
-   * TWO shapes refuse with this one code because ONE sentence is true of both and the
-   * caller's next move is identical: nothing was found, or several rows claim our anchor
-   * and picking one would be a rule invented here. The messages differ; the code does not,
-   * because "send nothing and look again" is the same answer either way.
+   * Duplicates carrying the SAME capability path no longer refuse with this code: rule D
+   * (the single owner is `ingest/source-capability.ts`) orders them and the sweep deletes
+   * every one of them, so the legacy duplicate an old re-ingest left behind stops being a
+   * dead end.
    */
   identityUnresolved: "source_identity_unresolved",
   /**
@@ -145,11 +158,13 @@ export class DocumentRetraction {
   private readonly client: RetractionClient | undefined;
   private readonly ingests: RetractionStore;
   private readonly enabled: boolean;
+  private readonly log: (line: string) => void;
 
   constructor(options: DocumentRetractionOptions) {
     this.client = options.client;
     this.ingests = options.ingests;
     this.enabled = options.enabled;
+    this.log = options.log ?? ((line) => console.info(line));
   }
 
   /**
@@ -185,26 +200,123 @@ export class DocumentRetraction {
       );
     }
 
-    const identity = await this.sourceIdentity(client, stackId, input.secret, documentId);
-    const answer = await this.deleteSource(client, stackId, identity);
+    const identity = await this.matchingRows(
+      client,
+      stackId,
+      documentId,
+      input.secret,
+      await this.wantedCapabilityPath(documentId, userId, input.secret),
+    );
 
-    if (answer.status === 202 || answer.status === 200) {
-      const jobId = newJobId(answer.body);
-      if (!jobId) {
-        // Accepted without the id that proves it: there is no `202 { jobId }` to answer
-        // with, and no local state to record on the strength of a body we cannot read.
-        throw new HttpError(
-          502,
-          "ingest_service_error",
-          "the ingest service accepted the retraction but answered without a job id",
-        );
+    // THE SWEEP: every row that carries our capability path, in rule D order. One duplicate
+    // left behind would keep serving the same capability path after the retraction, so the
+    // whole set is addressed instead of refusing as ambiguous.
+    const identities = identity.ordered.map((row) => row.storagePath as string);
+    const deleted: string[] = [];
+    let jobId: string | undefined;
+
+    for (let index = 0; index < identities.length; index += 1) {
+      const storagePath = identities[index]!;
+      const answer = await this.deleteSource(client, stackId, storagePath);
+
+      if (answer.status === 202 || answer.status === 200) {
+        if (jobId === undefined) {
+          const accepted = newJobId(answer.body);
+          if (!accepted) {
+            // Accepted without the id that proves it: there is no `202 { jobId }` to answer
+            // with, and no local state to record on the strength of a body we cannot read.
+            this.logSweep(
+              stackId,
+              documentId,
+              input.secret,
+              identities.length,
+              deleted,
+              identities.slice(index),
+              identity.hashLikeDiffers,
+            );
+            throw new HttpError(
+              502,
+              "ingest_service_error",
+              "the ingest service accepted the retraction but answered without a job id",
+            );
+          }
+          jobId = accepted;
+        }
+        deleted.push(storagePath);
+        continue;
       }
-      // ACCEPTED means the wiki is deleting and recompiling NOW. The row says so from
-      // here on, and a re-ingest resets it (`recordIngest`), which is the reversibility.
-      await this.ingests.markRetracted(documentId, userId, stackId);
-      return { jobId };
+
+      if (answer.status === 404 && deleted.length > 0) {
+        // A 404 is tolerated ONLY after at least one 2xx of this same sweep: a duplicate row
+        // publishes the SAME `storagePath`, so the second DELETE addresses a file the previous
+        // one already removed. A first-DELETE 404 is reported exactly as before.
+        continue;
+      }
+
+      // Reported as today, and the partial state is logged rather than hidden.
+      this.logSweep(
+        stackId,
+        documentId,
+        input.secret,
+        identities.length,
+        deleted,
+        identities.slice(index),
+        identity.hashLikeDiffers,
+      );
+      this.throwDeletionFailure(answer, documentId, stackId);
     }
 
+    if (jobId === undefined) {
+      // Unreachable: a sweep that completes always deleted at least one row. Kept so the
+      // return type cannot be satisfied by an empty sweep.
+      throw new HttpError(
+        502,
+        "ingest_service_error",
+        "the ingest service accepted no deletion of the source",
+      );
+    }
+
+    this.logSweep(
+      stackId,
+      documentId,
+      input.secret,
+      identities.length,
+      deleted,
+      [],
+      identity.hashLikeDiffers,
+    );
+    // ACCEPTED means the wiki is deleting and recompiling NOW. The row says so from here on,
+    // and a re-ingest resets it (`recordIngest`), which is the reversibility.
+    await this.ingests.markRetracted(documentId, userId, stackId);
+    return { jobId };
+  }
+
+  /**
+   * The capability path rule D compares against (K3), built by the ONE builder
+   * (`capabilityPath()`) and NEVER re-implemented here. The route hands this module only the
+   * secret, so the filename comes from the same store the ownership check read; when the
+   * record is gone, `null` disables K3 for the sweep instead of inventing a path.
+   */
+  private async wantedCapabilityPath(
+    documentId: string,
+    userId: string,
+    secret: string,
+  ): Promise<string | null> {
+    const owned = await this.ingests.findOwned(documentId, userId);
+    if (!owned) return null;
+    return capabilityPath({ id: documentId, secret, filename: owned.filename });
+  }
+
+  /**
+   * Map one refused deletion to the answer this module has always given. Extracted so the
+   * sweep and the single-row case share every literal: a 404 that names the missing source is
+   * our 409, any other 404 is the undeployed route, 409 is `busy`, everything else is a 502.
+   */
+  private throwDeletionFailure(
+    answer: UpstreamResponse,
+    documentId: string,
+    stackId: string,
+  ): never {
     if (answer.status === 404) {
       // A `404` from the wiki has TWO meanings, and telling them apart is not pedantry.
       // One is the wiki saying "this Stack holds no such source": our one code for
@@ -224,9 +336,6 @@ export class DocumentRetraction {
             `Document "${documentId}" has no compiled source in Stack "${stackId}" to retract`,
         );
       }
-      // Not the flag's fact and not the listing's: the SERVICE does not have the route. It
-      // gets its own code for the same reason the listing causes do — one code, one cause,
-      // one sentence that is true of it.
       throw new HttpError(
         503,
         CODE.routeMissing,
@@ -258,6 +367,44 @@ export class DocumentRetraction {
   }
 
   /**
+   * ONE structured log line per sweep: the count and the paths deleted, plus the paths that
+   * REMAINED when a sweep stopped part-way. The capability secret travels inside every path,
+   * so it is masked here: a secret never reaches a log.
+   */
+  private logSweep(
+    stackId: string,
+    documentId: string,
+    secret: string,
+    matched: number,
+    deleted: readonly string[],
+    remaining: readonly string[],
+    hashLikeDiffers: boolean,
+  ): void {
+    const mask = (path: string): string =>
+      secret ? path.split(secret).join("[redacted]") : path;
+    try {
+      this.log(
+        JSON.stringify({
+          time: new Date().toISOString(),
+          level: remaining.length > 0 ? "warn" : "info",
+          message: "retraction source sweep",
+          stackId,
+          documentId,
+          matched,
+          deleted: deleted.length,
+          ...(deleted.length > 0 ? { deletedPaths: deleted.map(mask) } : {}),
+          ...(remaining.length > 0
+            ? { remaining: remaining.length, remainingPaths: remaining.map(mask) }
+            : {}),
+          hashLikeDiffers,
+        }),
+      );
+    } catch {
+      // Observability must never change the HTTP answer.
+    }
+  }
+
+  /**
    * Whether this deployment may delete sources at all, decided before anything else.
    *
    * Two distinct absences, two messages: no adapter at all is a deployment with no ingest
@@ -286,34 +433,38 @@ export class DocumentRetraction {
   }
 
   /**
-   * The wiki's identity for OUR source in this Stack: the `storagePath` of the row that IS
-   * the one we built.
+   * EVERY row that carries our capability path in this Stack, ordered by rule D.
    *
    * Read fresh, from the Stack's sources listing, with no cache: a retraction is the
    * operation right after a compile, and a listing reused from five seconds ago may not
    * carry the source it has just written.
    *
-   * FOUR causes refuse here, and they are kept APART. Two of them never obtained a listing
+   * Four causes refuse here, and they are kept APART. Two of them never obtained a listing
    * at all, so nothing may be said about what the wiki holds — the sentence says what WE
    * know and that absence is not established. The other two DID read it and could not name
    * an identity, which is a fact about our SEARCH: a capability path is not an axis that can
    * establish absence, so neither sentence claims the wiki holds nothing. Nothing is sent in
    * any of the four: the alternative is addressing a source nobody named.
+   *
+   * Duplicates carrying one capability path are NOT one of those causes anymore: the shared
+   * rule D (`orderCapabilityRows` in `ingest/source-capability.ts`) orders them and this
+   * module sweeps every row in that order.
    */
-  private async sourceIdentity(
+  private async matchingRows(
     client: RetractionClient,
     stackId: string,
-    secret: string,
     documentId: string,
-  ): Promise<string> {
+    secret: string,
+    wantedCapability: string | null,
+  ): Promise<{ ordered: CapabilityCandidateRow[]; hashLikeDiffers: boolean }> {
     let rows: WikiSourceRow[] | undefined;
     /**
-     * The listing's body, UNSHAPED, for the selector.
+     * The listing's body, UNSHAPED, for the shared capability matcher.
      *
      * `readWikiRows` answers the narrower question the causes above need (`could this be
-     * read at all?`) and drops every row that publishes no `source_hash`; the selector needs
-     * `storagePath` — and, on a listing that carries it, `state` — so it reads the body as
-     * the wiki wrote it. One body, two readers, no second fetch.
+     * read at all?`) and drops every row that publishes no `source_hash`; the matcher needs
+     * `storagePath`, `sourceIdentity` and `state` — so it reads the body as the wiki wrote
+     * it. One body, two readers, no second fetch.
      */
     let listing: unknown = undefined;
     /** The status the listing answered, when it answered at all. */
@@ -357,27 +508,13 @@ export class DocumentRetraction {
       );
     }
 
-    // CAUSES 3 and 4 are ONE question with three answers, and the CAPABILITY SELECTOR owns
-    // it. Both halves of the anchor are required: the id alone is not an identity for a FILE
-    // (one document may be ingested more than once) and the filename alone is not one either
-    // (names repeat). Zero matches is UNKNOWN, not absence — this selector has no axis that
-    // could establish absence — and it never falls back to the content hash.
-    const selection = selectSourceByCapability(listing, documentId, secret);
-
-    if (selection.outcome === "ambiguous") {
-      // SEVERAL rows carry our capability path. Two ingests of one document with different
-      // bodies look exactly like this, and picking by position would be a rule invented
-      // here, so every candidate is reported and NOTHING is sent.
-      throw new HttpError(
-        503,
-        CODE.identityUnresolved,
-        `${selection.candidates.length} sources in Stack "${stackId}" carry the capability ` +
-          `path of document "${documentId}", so we cannot tell which of them to delete for it. ` +
-          "No deletion was sent.",
-      );
-    }
-
-    if (selection.outcome !== "selected") {
+    // CAUSES 3 and 4 are ONE question, and the CAPABILITY MATCHER owns it — the SAME module
+    // and the SAME rule the source replacement uses. Both halves of the anchor are required:
+    // the id alone is not an identity for a FILE (one document may be ingested more than
+    // once) and the filename alone is not one either (names repeat). Zero matches is UNKNOWN,
+    // not absence, and it never falls back to the content hash.
+    const resolution = resolveCapabilityRows(listing, documentId, secret, wantedCapability);
+    if (resolution.outcome !== "matched") {
       // Our search found no anchor. The sentence is about OUR SEARCH on purpose: a listing
       // that does not carry our capability path does not establish that the wiki holds no
       // source for this document, and saying it did is the defect this wording removes.
@@ -390,7 +527,7 @@ export class DocumentRetraction {
       );
     }
 
-    return selection.storagePath;
+    return { ordered: resolution.ordered, hashLikeDiffers: resolution.hashLikeDiffers };
   }
 
   /** One upstream deletion, with unreachable reported as the failure it is (a `502`). */
