@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Router, RequestContext } from "../http/router.ts";
 import { HttpError, sendJson } from "../http/router.ts";
 import { encodeFrame } from "../pi/events.ts";
-import { withStackContext } from "../pi/stack-context.ts";
+import { withRequestContext } from "../pi/stack-context.ts";
 import type { ConversationStore } from "../db/conversation-store.ts";
 import type { Database } from "../db/pool.ts";
 import type { AuthMode } from "../http/auth.ts";
@@ -474,7 +474,7 @@ export function registerRoutes(router: Router, deps: RouteDeps): void {
       });
     }
 
-    await withStackContext(requestStackId(ctx), async () => {
+    await withRequestContext({ stackId: requestStackId(ctx), userId: ctx.userId }, async () => {
       const started = await turns.start({
         userId: ctx.userId,
         conversationId: ctx.params.id ?? "",

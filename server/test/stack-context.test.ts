@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { proxyMcpTools, type TenantMcpServer } from "../src/pi/tenant-runtime.ts";
-import { currentStackId, withStackContext } from "../src/pi/stack-context.ts";
+import { currentStackId, currentUserId, withRequestContext, withStackContext } from "../src/pi/stack-context.ts";
 import { Logger } from "../src/log.ts";
 import { createRouter } from "../src/http/router.ts";
 import { createAuthenticator } from "../src/http/auth.ts";
@@ -411,6 +411,95 @@ test("the turn route runs the handler inside the request's Stack context", async
   assert.deepEqual(seen, ["stack-from-the-link", undefined, undefined]);
 });
 
+test("withRequestContext carries the Stack and the request's user identity together (S1)", () => {
+  const seen = withRequestContext({ stackId: "stack-a", userId: "user-1" }, () => ({
+    stackId: currentStackId(),
+    userId: currentUserId(),
+  }));
+  assert.deepEqual(seen, { stackId: "stack-a", userId: "user-1" });
+});
+
+test("a user identity reaches the store even when the link named no Stack (S8)", () => {
+  // The identity is the request's, not the Stack's: a turn with a blank stackId still
+  // carries the user, so a tool reading currentUserId() is not blind because the link
+  // had no Stack.
+  const seen = withRequestContext({ stackId: "   ", userId: "user-1" }, () => ({
+    stackId: currentStackId(),
+    userId: currentUserId(),
+  }));
+  assert.deepEqual(seen, { stackId: undefined, userId: "user-1" });
+});
+
+test("outside any request context both getters answer undefined, with no default (S1)", () => {
+  assert.deepEqual(
+    { stackId: currentStackId(), userId: currentUserId() },
+    { stackId: undefined, userId: undefined },
+  );
+});
+
+test("withStackContext still names only a Stack and no user identity (S8)", () => {
+  // PRESERVE: 12 existing test files call withStackContext with a string, so the old
+  // entry point must keep its exact meaning — it never invents a user.
+  const seen = withStackContext("stack-b", () => ({
+    stackId: currentStackId(),
+    userId: currentUserId(),
+  }));
+  assert.deepEqual(seen, { stackId: "stack-b", userId: undefined });
+});
+
+test("a nested request context isolates its identity and restores both values after (S8)", () => {
+  const seen = withStackContext("stack-b", () => {
+    const inner = withRequestContext({ stackId: "stack-a", userId: "user-1" }, () => ({
+      stackId: currentStackId(),
+      userId: currentUserId(),
+    }));
+    const after = { stackId: currentStackId(), userId: currentUserId() };
+    return { inner, after };
+  });
+  assert.deepEqual(seen, {
+    inner: { stackId: "stack-a", userId: "user-1" },
+    after: { stackId: "stack-b", userId: undefined },
+  });
+});
+
+test("the turn route loads the request's user identity into the context with its Stack (S1)", async () => {
+  const seen: Array<{ stackId: string | undefined; userId: string | undefined }> = [];
+  const turns = {
+    async start() {
+      seen.push({ stackId: currentStackId(), userId: currentUserId() });
+      return { kind: "not_found" as const };
+    },
+  };
+
+  const router = createRouter({ authenticate: createAuthenticator({ devToken: "tok" }) });
+  registerRoutes(router, {
+    store: {} as unknown as ConversationStore,
+    turns: turns as unknown as TurnService,
+  });
+
+  const server: Server = await router.listen(0, "127.0.0.1");
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    const response = await fetch(`${baseUrl}/conversations/c1/turns`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-dev-token": "tok",
+        "x-user-id": "alice",
+        "idempotency-key": "k-1",
+        "x-stack-id": "stack-from-the-link",
+      },
+      body: JSON.stringify({ message: "hola" }),
+    });
+    await response.text();
+  } finally {
+    server.close();
+  }
+
+  assert.deepEqual(seen, [{ stackId: "stack-from-the-link", userId: "alice" }]);
+});
+
 test("the turn's Stack survives the handler, into the background work that runs later", async () => {
   // `turn-service.ts` starts the turn and does NOT await it: the frames are produced
   // after the handler already has them, and the tool calls happen inside that later
@@ -455,4 +544,61 @@ test("the turn's Stack survives the handler, into the background work that runs 
   }
 
   assert.deepEqual(seen, ["stack-from-the-link"]);
+});
+
+test("both values blank runs with no context at all, so a Stack-scoped tool still refuses (S8)", () => {
+  const seen = withRequestContext({ stackId: "   ", userId: "" }, () => ({
+    stackId: currentStackId(),
+    userId: currentUserId(),
+  }));
+  assert.deepEqual(seen, { stackId: undefined, userId: undefined });
+});
+
+test("two concurrent turns never observe each other's user identity (S1)", async () => {
+  const seen: Array<{ stackId: string | undefined; userId: string | undefined }> = [];
+  const turns = {
+    async start() {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      seen.push({ stackId: currentStackId(), userId: currentUserId() });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      seen.push({ stackId: currentStackId(), userId: currentUserId() });
+      return { kind: "not_found" as const };
+    },
+  };
+  const router = createRouter({ authenticate: createAuthenticator({ devToken: "tok" }) });
+  registerRoutes(router, {
+    store: {} as unknown as ConversationStore,
+    turns: turns as unknown as TurnService,
+  });
+  const server: Server = await router.listen(0, "127.0.0.1");
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (user: string, stack: string | undefined, key: string) =>
+    fetch(`${baseUrl}/conversations/c1/turns`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-dev-token": "tok",
+        "x-user-id": user,
+        "idempotency-key": key,
+        ...(stack === undefined ? {} : { "x-stack-id": stack }),
+      },
+      body: JSON.stringify({ message: "hola" }),
+    }).then(async (response) => { await response.text(); return response.status; });
+  try {
+    await Promise.all([
+      post("alice", "stack-a", "k1"),
+      post("bob", "stack-b", "k2"),
+      post("carol", undefined, "k3"),
+    ]);
+  } finally {
+    server.close();
+  }
+  assert.deepEqual(seen, [
+    { stackId: "stack-a", userId: "alice" },
+    { stackId: "stack-b", userId: "bob" },
+    { stackId: undefined, userId: "carol" },
+    { stackId: "stack-a", userId: "alice" },
+    { stackId: "stack-b", userId: "bob" },
+    { stackId: undefined, userId: "carol" },
+  ]);
 });
