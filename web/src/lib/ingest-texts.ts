@@ -1453,6 +1453,50 @@ export const INGEST_TEXTS = {
       `La acción no se pudo completar. El servidor dijo: ${said}`,
 
     // -----------------------------------------------------------------------
+    // THE REFUTED ACTION: the PROVISIONAL seventh status and its own form (S1/S2/S6)
+
+    /**
+     * THE REFUTED TRIGGER, and the ONE R2 status button that is NOT labelled with its wire token.
+     *
+     * `refuted` is the status the request sends; the button says what it DOES, because a reader who
+     * has never seen the enum cannot tell `refuted` from `reject_claim`. The six older statuses keep
+     * their raw token labels exactly as before.
+     */
+    lintContradictionsActionsRefute: "Refutar la afirmación",
+    /**
+     * THE SUBSET SELECTOR'S LEGEND, drawn ONLY when the finding affects TWO OR MORE relationships.
+     * `refutedBy` is the body's own key and stays spelled as the wire spells it.
+     */
+    lintContradictionsActionsRefutedByLegend: "refutedBy (seleccione al menos una arista afectada)",
+    /** The refuted form's submit. */
+    lintContradictionsActionsRefuteSubmit: "Confirmar refutación",
+    /** While the refuted request is out: the submit is disabled and its label says so. */
+    lintContradictionsActionsRefuteSubmitting: "Refutación en curso…",
+    /**
+     * THE LOCAL REFUSAL for the two required fields, before any request leaves the browser.
+     * `reason` and `actor` are the body's own keys and are neither translated nor paraphrased.
+     */
+    lintContradictionsActionsRefuteValidation:
+      "Complete reason y actor: ninguno puede quedar vacío.",
+    /**
+     * THE LOCAL REFUSAL for the subset selector: with two or more affected relationships the
+     * backend requires at least one of them, so an empty selection never reaches the wire.
+     */
+    lintContradictionsActionsRefuteSelectionValidation:
+      "Seleccione al menos una arista afectada en refutedBy.",
+    /**
+     * THE RESULT: the relationships the answer reported as retired, verbatim. `ids` is that
+     * published list, written the way the payload published each id.
+     */
+    lintContradictionsActionsRefuteRetired: (ids: string) => `Aristas retiradas: ${ids}`,
+    /**
+     * THE REMINDER beside the result: refuting the claim retires edges, it does NOT close the HIGH
+     * block. `HIGH block` is wire vocabulary and stays spelled as the payload spells it.
+     */
+    lintContradictionsActionsRefuteHighReminder:
+      "Si esta contradicción tiene un HIGH block, sigue pendiente hasta que lo responda.",
+
+    // -----------------------------------------------------------------------
     // THE QUARANTINE: the HIGH half — R4 blocks and the R5 answer form
 
     /** The quarantine section's own heading, and its accessible name. `HIGH` is wire vocabulary. */

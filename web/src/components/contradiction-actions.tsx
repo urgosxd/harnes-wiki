@@ -24,6 +24,26 @@
  * facts are the backend's, and both are the transport's (`ApiClient`), which is why this component
  * passes a status and never assembles a payload itself.
  *
+ * ## The refuted status is the one action with its own form (PROVISIONAL, S1/S2/S6)
+ *
+ * `refuted` is offered under the SAME gate as the six older R2 statuses — a MEDIUM finding that
+ * published a `findingId` — and it does not send on the click: it opens a per-finding form with
+ * `reason` and `actor` (both required and non-blank) plus, ONLY when the finding published TWO OR
+ * MORE `affectedRelationshipIds`, a checkbox selector for the `refutedBy` subset. A finding with
+ * zero, one or no published edges still gets the form: the backend decides that refusal, and its
+ * 409/422 `detail` is what the form shows verbatim. Nothing here invents an availability rule the
+ * contract did not state.
+ *
+ * The component never assembles that body itself: it hands the trimmed form fields to
+ * `ApiClient.resolveContradiction`, which owns the key order and leaves `refutedBy` off the wire
+ * when none was chosen. A blank field, or an empty selection when the selector exists, is refused
+ * LOCALLY with no request at all.
+ *
+ * The result is three facts and no invented fourth: the server's own `message`, the ids the answer
+ * published in `refutedRelationshipIds` (only when non-empty), and the reminder that a HIGH block,
+ * if one exists, stays pending until it is answered — refuting retires edges, it does not close a
+ * quarantine.
+ *
  * ## The HIGH half is a QUARANTINE, and it is only requested when one exists
  *
  * A HIGH finding is not resolved by picking an action: the compile QUARANTINES it, and the block
@@ -51,8 +71,8 @@
  *
  * Every field drawn on a row comes from the payload and is drawn only when the payload published
  * it; every sentence around those fields comes from `ingestText`. The wire vocabulary — `threat`
- * values, the six R2 statuses, field names — is quoted exactly, because those are the only names
- * those values have.
+ * values, the six raw R2 statuses (the refuted one is the single labelled exception), field names
+ * — is quoted exactly, because those are the only names those values have.
  */
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
@@ -129,6 +149,37 @@ interface BlockDraft {
 const EMPTY_DRAFT: BlockDraft = { resolution: undefined, reason: "", actor: "" };
 
 /**
+ * One finding's refuted form fields, as the user has filled them so far.
+ *
+ * `selected` holds the relationship ids whose checkbox is ticked, in the order they were ticked;
+ * the order that travels is the finding's own `affectedRelationshipIds` order, derived at submit
+ * time. Nothing is pre-ticked on the user's behalf.
+ */
+interface RefuteDraft {
+  readonly reason: string;
+  readonly actor: string;
+  readonly selected: readonly string[];
+}
+
+const EMPTY_REFUTE_DRAFT: RefuteDraft = { reason: "", actor: "", selected: [] };
+
+/**
+ * What one finding's refuted form currently is, keyed by its `findingId`.
+ *
+ * The two `invalid` kinds are different sentences because they are different mistakes: a blank
+ * required field and an empty subset selection are refused locally, each with its own message and
+ * neither with a request. `outcome` carries the server's `message` and the ids the answer published
+ * as retired — `undefined` when the answer published no list, which is NOT the same as retiring
+ * none.
+ */
+type RefuteState =
+  | { kind: "invalid-text" }
+  | { kind: "invalid-selection" }
+  | { kind: "pending" }
+  | { kind: "error"; message: string }
+  | { kind: "outcome"; message: string | undefined; retired: readonly string[] | undefined };
+
+/**
  * One wire field of a block, named the way the payload names it.
  *
  * A field the payload did not publish has no element at all: absence is drawn as absence. A
@@ -162,6 +213,10 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
   const [blocksReload, setBlocksReload] = useState(0);
   const [drafts, setDrafts] = useState<Readonly<Record<string, BlockDraft>>>({});
   const [blockStates, setBlockStates] = useState<Readonly<Record<string, BlockState>>>({});
+  /** Which findings have their refuted form open: the refuted button opens it, nothing sends. */
+  const [refuteOpen, setRefuteOpen] = useState<Readonly<Record<string, boolean>>>({});
+  const [refuteDrafts, setRefuteDrafts] = useState<Readonly<Record<string, RefuteDraft>>>({});
+  const [refuteStates, setRefuteStates] = useState<Readonly<Record<string, RefuteState>>>({});
   /**
    * The in-flight guard, as a ref and not as the rendered state.
    *
@@ -172,6 +227,8 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
   const inFlight = useRef<Set<string>>(new Set());
   /** The same guard for one block's R5 answer, keyed by its `token`. */
   const blocksInFlight = useRef<Set<string>>(new Set());
+  /** The same guard for one finding's refuted answer, keyed by its `findingId`. */
+  const refuteInFlight = useRef<Set<string>>(new Set());
 
   /*
     The listing is what this surface is: it loads on mount and again after every successful
@@ -293,6 +350,85 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
     }));
   };
 
+  /** One finding's refuted draft, with the ONE field the caller is changing replaced. */
+  const updateRefuteDraft = (findingId: string, patch: Partial<RefuteDraft>): void => {
+    setRefuteDrafts((previous) => ({
+      ...previous,
+      [findingId]: { ...(previous[findingId] ?? EMPTY_REFUTE_DRAFT), ...patch },
+    }));
+  };
+
+  /**
+   * One refuted answer, from the submit to the result lines.
+   *
+   * `affected` is the finding's own published `affectedRelationshipIds`, which is what decides
+   * whether a `refutedBy` selector exists: TWO OR MORE edges need a chosen subset, and zero or one
+   * edge needs none. Both required fields are checked HERE, before anything leaves the browser: a
+   * blank or whitespace-only field, or a missing selection where the selector exists, shows its
+   * local message and issues NO request. The trimmed values travel, and `refutedBy` is passed ONLY
+   * when a selector was rendered and something was chosen, so a single-edge body carries exactly
+   * `{status, reason, actor}`.
+   */
+  const submitRefute = async (findingId: string, affected: readonly string[]): Promise<void> => {
+    const draft = refuteDrafts[findingId] ?? EMPTY_REFUTE_DRAFT;
+    const reason = draft.reason.trim();
+    const actor = draft.actor.trim();
+
+    if (reason === "" || actor === "") {
+      setRefuteStates((previous) => ({ ...previous, [findingId]: { kind: "invalid-text" } }));
+      return;
+    }
+
+    const offersChoice = affected.length >= 2;
+    // The chosen subset in the finding's own order, never in click order.
+    const selected = affected.filter((id) => draft.selected.includes(id));
+    if (offersChoice && selected.length === 0) {
+      setRefuteStates((previous) => ({
+        ...previous,
+        [findingId]: { kind: "invalid-selection" },
+      }));
+      return;
+    }
+
+    if (refuteInFlight.current.has(findingId)) return;
+    refuteInFlight.current.add(findingId);
+    setRefuteStates((previous) => ({ ...previous, [findingId]: { kind: "pending" } }));
+
+    try {
+      const result = await client.resolveContradiction(stackId, findingId, {
+        status: "refuted",
+        reason,
+        actor,
+        ...(offersChoice && selected.length > 0 ? { refutedBy: selected } : {}),
+      });
+
+      setRefuteStates((previous) => ({
+        ...previous,
+        [findingId]: {
+          kind: "outcome",
+          message: result.message,
+          retired: result.refutedRelationshipIds,
+        },
+      }));
+
+      // The answer changed the finding, so the listing is re-read for the same reason every other
+      // action re-reads it: the `refuted` status on screen has to come from the wire.
+      try {
+        const findings = await client.listContradictions(stackId);
+        setPhase({ kind: "ready", findings });
+      } catch (reloadError: unknown) {
+        setPhase({ kind: "error", message: refusalOf(reloadError) });
+      }
+    } catch (error: unknown) {
+      setRefuteStates((previous) => ({
+        ...previous,
+        [findingId]: { kind: "error", message: refusalOf(error) },
+      }));
+    } finally {
+      refuteInFlight.current.delete(findingId);
+    }
+  };
+
   /**
    * One R5 answer, from the submit to the outcome line.
    *
@@ -386,6 +522,15 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
             const findingId = finding.findingId;
             const rowState = findingId === undefined ? undefined : rows[findingId];
             const pending = rowState?.kind === "pending";
+            /** The published affected edges, or none: what decides whether refutedBy is offered. */
+            const affected = finding.affectedRelationshipIds ?? [];
+            const refuteDraft =
+              findingId === undefined
+                ? EMPTY_REFUTE_DRAFT
+                : (refuteDrafts[findingId] ?? EMPTY_REFUTE_DRAFT);
+            const refuteState = findingId === undefined ? undefined : refuteStates[findingId];
+            const refutePending = refuteState?.kind === "pending";
+            const rowBusy = pending || refutePending;
 
             return (
               <li
@@ -442,7 +587,9 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
                 {/*
                   The controls: ONLY for a MEDIUM finding that published a `findingId`. The enum
                   is enumerated from the contract's own array, so no status the backend rejects
-                  can ever get a button, and each label is the wire value verbatim.
+                  can ever get a button. The six statuses that predate `refuted` keep the wire
+                  value as their label verbatim; `refuted` is the one labelled in Spanish, and
+                  its click OPENS THE FORM instead of sending.
                 */}
                 {finding.threat === "MEDIUM" && findingId !== undefined && (
                   <>
@@ -453,10 +600,21 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
                             type="button"
                             className="button button--small"
                             data-testid={`contradiction-actions-resolve-${status}`}
-                            disabled={pending}
-                            onClick={() => void resolve(findingId, status)}
+                            disabled={rowBusy}
+                            onClick={() => {
+                              if (status === "refuted") {
+                                setRefuteOpen((previous) => ({
+                                  ...previous,
+                                  [findingId]: previous[findingId] !== true,
+                                }));
+                                return;
+                              }
+                              void resolve(findingId, status);
+                            }}
                           >
-                            {status}
+                            {status === "refuted"
+                              ? ingestText("lintContradictionsActionsRefute")
+                              : status}
                           </button>
                         </li>
                       ))}
@@ -465,7 +623,7 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
                           type="button"
                           className="button button--small"
                           data-testid="contradiction-actions-accept"
-                          disabled={pending}
+                          disabled={rowBusy}
                           onClick={() => void accept(findingId)}
                         >
                           {ingestText("lintContradictionsActionsAccept")}
@@ -501,6 +659,170 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
                       >
                         {rowState.message}
                       </p>
+                    )}
+
+                    {/* The refuted form, beside the button that opened it. */}
+                    {refuteOpen[findingId] === true && (
+                      <form
+                        className="contradiction-actions__form"
+                        data-testid="contradiction-actions-refute-form"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void submitRefute(findingId, affected);
+                        }}
+                      >
+                        <label className="jobs-panel__field">
+                          <span className="jobs-panel__label">
+                            {ingestText("lintContradictionsActionsReasonLabel")}
+                          </span>
+                          <input
+                            type="text"
+                            className="jobs-panel__input"
+                            data-testid="contradiction-actions-refute-reason"
+                            value={refuteDraft.reason}
+                            disabled={refutePending}
+                            onChange={(event) =>
+                              updateRefuteDraft(findingId, { reason: event.target.value })
+                            }
+                          />
+                        </label>
+
+                        <label className="jobs-panel__field">
+                          <span className="jobs-panel__label">
+                            {ingestText("lintContradictionsActionsActorLabel")}
+                          </span>
+                          <input
+                            type="text"
+                            className="jobs-panel__input"
+                            data-testid="contradiction-actions-refute-actor"
+                            value={refuteDraft.actor}
+                            disabled={refutePending}
+                            onChange={(event) =>
+                              updateRefuteDraft(findingId, { actor: event.target.value })
+                            }
+                          />
+                        </label>
+
+                        {/*
+                          ONLY with TWO OR MORE affected edges: the backend defaults a single
+                          edge, so a selector there would ask a question with one answer. With
+                          zero, one or no published edges there is NO refutedBy control at all.
+                        */}
+                        {affected.length >= 2 && (
+                          <fieldset className="contradiction-actions__refuted-by">
+                            <legend className="contradiction-actions__legend">
+                              {ingestText("lintContradictionsActionsRefutedByLegend")}
+                            </legend>
+                            {affected.map((id) => (
+                              <label key={id} className="jobs-panel__checkbox">
+                                <input
+                                  type="checkbox"
+                                  value={id}
+                                  data-testid={`contradiction-actions-refuted-by-${id}`}
+                                  checked={refuteDraft.selected.includes(id)}
+                                  disabled={refutePending}
+                                  onChange={(event) => {
+                                    const checked = event.target.checked;
+                                    updateRefuteDraft(findingId, {
+                                      selected: checked
+                                        ? [...refuteDraft.selected, id]
+                                        : refuteDraft.selected.filter((entry) => entry !== id),
+                                    });
+                                  }}
+                                />
+                                <span>{id}</span>
+                              </label>
+                            ))}
+                          </fieldset>
+                        )}
+
+                        <button
+                          type="submit"
+                          className="button button--primary"
+                          data-testid="contradiction-actions-refute-submit"
+                          disabled={refutePending}
+                        >
+                          {refutePending
+                            ? ingestText("lintContradictionsActionsRefuteSubmitting")
+                            : ingestText("lintContradictionsActionsRefuteSubmit")}
+                        </button>
+
+                        {refuteState?.kind === "invalid-text" && (
+                          <p
+                            className="contradiction-actions__notice"
+                            role="status"
+                            data-testid="contradiction-actions-refute-validation"
+                          >
+                            {ingestText("lintContradictionsActionsRefuteValidation")}
+                          </p>
+                        )}
+
+                        {refuteState?.kind === "invalid-selection" && (
+                          <p
+                            className="contradiction-actions__notice"
+                            role="status"
+                            data-testid="contradiction-actions-refute-selection-validation"
+                          >
+                            {ingestText("lintContradictionsActionsRefuteSelectionValidation")}
+                          </p>
+                        )}
+
+                        {refuteState?.kind === "pending" && (
+                          <p
+                            className="contradiction-actions__pending"
+                            role="status"
+                            data-testid="contradiction-actions-refute-pending"
+                          >
+                            {ingestText("lintContradictionsActionsPending")}
+                          </p>
+                        )}
+
+                        {refuteState?.kind === "error" && (
+                          <p
+                            className="contradiction-actions__notice"
+                            role="status"
+                            data-testid="contradiction-actions-refute-error"
+                          >
+                            {ingestText("lintContradictionsActionsError")(refuteState.message)}
+                          </p>
+                        )}
+
+                        {refuteState?.kind === "outcome" && (
+                          <>
+                            {refuteState.message !== undefined && (
+                              <p
+                                className="contradiction-actions__outcome"
+                                role="status"
+                                data-testid="contradiction-actions-refute-outcome"
+                              >
+                                {refuteState.message}
+                              </p>
+                            )}
+
+                            {/* Only a non-empty published list is drawn: an absent or empty one
+                                invents no sentence. */}
+                            {refuteState.retired !== undefined &&
+                              refuteState.retired.length > 0 && (
+                                <p
+                                  className="contradiction-actions__outcome"
+                                  role="status"
+                                  data-testid="contradiction-actions-refute-retired"
+                                >
+                                  {ingestText("lintContradictionsActionsRefuteRetired")(
+                                    refuteState.retired.join(", "),
+                                  )}
+                                </p>
+                              )}
+
+                            <p
+                              className="jobs-panel__hint"
+                              data-testid="contradiction-actions-refute-high-reminder"
+                            >
+                              {ingestText("lintContradictionsActionsRefuteHighReminder")}
+                            </p>
+                          </>
+                        )}
+                      </form>
                     )}
                   </>
                 )}

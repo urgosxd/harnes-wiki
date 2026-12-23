@@ -128,3 +128,52 @@ body, the two-edge body and the 422 string detail in `api.test.ts`. GREEN after 
 src/components/contradiction-actions.test.tsx` 3 files, 157 passed. Gates: `cd web && npm test`
 33 files / 1109 passed / 0 failed (baseline 1098 + 11 new tests); `cd web && npm run typecheck`
 clean; `cd server && npm run typecheck` clean. Commit: pending close-out.
+
+L4 (T3 evidence, bound decision D5 and the new texts). T3 landed the refuted action in
+`web/src/components/contradiction-actions.tsx`, its eight new `ingest-texts.ts` keys and one new
+`styles.css` class, plus the refuted-action test block. Slice boundary: T3 only — the finding
+listing badge and evidence (T4), verification (T5) and close-out (T6) are untouched and still
+pending. The T3 row keeps `pending close-out` in its Commit cell because this document's task
+table has no status column; the done verdict for T3 is this entry and the observed evidence
+below.
+
+D5 (action availability, as bound by the Lead): the `refuted` option is offered under the SAME
+gating as the six MEDIUM options (`threat === "MEDIUM"` AND a published `findingId`). A finding
+with zero, one, absent or empty `affectedRelationshipIds` STILL offers the refuted form: the
+backend refuses it and the 409/422 `detail` is shown verbatim. No client-side availability rule
+was invented. The component never assembles the payload from raw strings beyond handing the
+trimmed form fields to `ApiClient.resolveContradiction`; local validation guards the call
+(blank/whitespace `reason` or `actor` → `lintContradictionsActionsRefuteValidation`, an empty
+subset selection when the selector is rendered → `lintContradictionsActionsRefuteSelectionValidation`,
+both with ZERO requests). The `refutedBy` selector is rendered ONLY when `affectedRelationshipIds`
+is present with length >= 2; `refutedBy` travels only when that selector was rendered and at least
+one box was ticked, in the finding's own `affectedRelationshipIds` order. A successful refuted
+resolve re-lists the findings like every other action; the outcome keeps the server `message`,
+adds `lintContradictionsActionsRefuteRetired(ids)` only when `refutedRelationshipIds` is non-empty
+(joined with ", "), and always shows `lintContradictionsActionsRefuteHighReminder`.
+
+New `INGEST_TEXTS.es` keys, exact texts (neutral Spanish, wire vocabulary kept as spelled):
+
+- `lintContradictionsActionsRefute`: "Refutar la afirmación"
+- `lintContradictionsActionsRefutedByLegend`: "refutedBy (seleccione al menos una arista afectada)"
+- `lintContradictionsActionsRefuteSubmit`: "Confirmar refutación"
+- `lintContradictionsActionsRefuteSubmitting`: "Refutación en curso…"
+- `lintContradictionsActionsRefuteValidation`: "Complete reason y actor: ninguno puede quedar vacío."
+- `lintContradictionsActionsRefuteSelectionValidation`: "Seleccione al menos una arista afectada en refutedBy."
+- `lintContradictionsActionsRefuteRetired`: (ids) => `Aristas retiradas: ${ids}`
+- `lintContradictionsActionsRefuteHighReminder`: "Si esta contradicción tiene un HIGH block, sigue pendiente hasta que lo responda."
+
+Reused, not duplicated: `lintContradictionsActionsReasonLabel` ("reason"),
+`lintContradictionsActionsActorLabel` ("actor"), `lintContradictionsActionsPending`
+("Acción en curso…", shown with `role="status"` while the refuted request is in flight, submit
+disabled), `lintContradictionsActionsError` (409/422 detail verbatim).
+
+Observed evidence. RED (`cd web && npx vitest run src/components/contradiction-actions.test.tsx`,
+tests written first): 1 file failed, 12 failed | 34 passed (46) — all twelve new refuted-action
+tests failed (Spanish label, the form opening with no refutedBy control for one edge, the four
+local blank-field cases, the two-edge checkbox legend plus empty-selection refusal, both exact
+bodies, the pending state, the three 409/422 refusals, the retired line plus HIGH reminder, and
+the no-retired-line case). GREEN after implementation: same command, 1 file passed, 46 passed.
+Gates: `cd web && npm test` 33 files / 1121 passed / 0 failed (baseline 1109 + 12 new tests);
+`cd web && npm run typecheck` clean; `cd server && npm run typecheck` clean. Commit: pending
+close-out.

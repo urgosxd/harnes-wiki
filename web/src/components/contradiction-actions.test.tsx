@@ -1040,3 +1040,394 @@ describe("ContradictionActions: mounted beside the panels of the ingest surface"
     expect(seen).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 7. S6/S8: the PROVISIONAL refuted action — its own form, its own body, its own result
+// ---------------------------------------------------------------------------
+
+/** Fill the refuted form's two required fields, by their label keys. */
+function fillRefute(form: HTMLElement, values: { reason?: string; actor?: string }): void {
+  if (values.reason !== undefined) {
+    fireEvent.change(
+      within(form).getByLabelText(ingestText("lintContradictionsActionsReasonLabel")),
+      { target: { value: values.reason } },
+    );
+  }
+  if (values.actor !== undefined) {
+    fireEvent.change(
+      within(form).getByLabelText(ingestText("lintContradictionsActionsActorLabel")),
+      { target: { value: values.actor } },
+    );
+  }
+}
+
+const REFUTE_URL = `/api/stacks/${STACK_ID}/contradictions/${encodeURIComponent(FINDING_ID)}/resolve`;
+
+describe("ContradictionActions: the refuted action", () => {
+  it("labels the refuted option in Spanish while the six older statuses keep their wire token", async () => {
+    const { client } = surface({ findings: [mediumFinding()] });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const refuted = await screen.findByTestId("contradiction-actions-resolve-refuted");
+    expect(refuted.textContent).toBe("Refutar la afirmación");
+    expect(refuted.textContent).toBe(ingestText("lintContradictionsActionsRefute"));
+    for (const status of EXISTING_RESOLVE_STATUSES) {
+      expect(screen.getByTestId(`contradiction-actions-resolve-${status}`).textContent).toBe(status);
+    }
+  });
+
+  it("opens the reason and actor form on the click and renders no refutedBy control for ONE affected edge", async () => {
+    const { client, seen } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:only"] })],
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const before = seen.length;
+
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+    expect(
+      within(form).getByLabelText(ingestText("lintContradictionsActionsReasonLabel")),
+    ).toBeDefined();
+    expect(
+      within(form).getByLabelText(ingestText("lintContradictionsActionsActorLabel")),
+    ).toBeDefined();
+    // One affected edge: the backend defaults to it, so there is NO refutedBy control at all.
+    expect(within(form).queryByRole("checkbox")).toBeNull();
+    expect(
+      within(form).queryByText(ingestText("lintContradictionsActionsRefutedByLegend")),
+    ).toBeNull();
+    expect(within(form).getByTestId("contradiction-actions-refute-submit").textContent).toBe(
+      ingestText("lintContradictionsActionsRefuteSubmit"),
+    );
+    // Opening the form asks the server nothing.
+    expect(seen).toHaveLength(before);
+    expect(seen.filter((entry) => entry.method === "POST")).toHaveLength(0);
+  });
+
+  it("refuses a blank or whitespace-only reason or actor locally, with ZERO requests", async () => {
+    const { client, seen } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:only"] })],
+      onWrite: () => json({ detail: "no debería llegar" }, 500),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+    const before = seen.length;
+
+    const cases: Array<{ reason: string; actor: string }> = [
+      { reason: "   ", actor: "ana" },
+      { reason: "", actor: "ana" },
+      { reason: "la fuente manda", actor: "   " },
+      { reason: "la fuente manda", actor: "" },
+    ];
+
+    for (const values of cases) {
+      fillRefute(form, values);
+      fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+      await waitFor(() =>
+        expect(
+          within(form).getByTestId("contradiction-actions-refute-validation").textContent,
+        ).toBe(ingestText("lintContradictionsActionsRefuteValidation")),
+      );
+      // The refusal is LOCAL: nothing reached the transport and nothing is pending.
+      expect(seen).toHaveLength(before);
+      expect(within(form).queryByTestId("contradiction-actions-refute-pending")).toBeNull();
+      expect(
+        (within(form).getByTestId("contradiction-actions-refute-submit") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    }
+  });
+
+  it("renders one checkbox per affected relationship and refuses an empty selection with ZERO requests", async () => {
+    const { client, seen } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:a", "rel:b"] })],
+      onWrite: () => json({ detail: "no debería llegar" }, 500),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+    const before = seen.length;
+
+    const legend = within(form).getByText(ingestText("lintContradictionsActionsRefutedByLegend"));
+    expect(legend.tagName).toBe("LEGEND");
+    const boxes = within(form).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((box) => box.value)).toEqual(["rel:a", "rel:b"]);
+    expect(boxes.map((box) => box.parentElement?.textContent)).toEqual(["rel:a", "rel:b"]);
+    expect(boxes.every((box) => !box.checked)).toBe(true);
+
+    fillRefute(form, { reason: "la fuente manda", actor: "ana" });
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+    await waitFor(() =>
+      expect(
+        within(form).getByTestId("contradiction-actions-refute-selection-validation").textContent,
+      ).toBe(ingestText("lintContradictionsActionsRefuteSelectionValidation")),
+    );
+    expect(seen).toHaveLength(before);
+  });
+
+  it("sends POST resolve for refuted with exactly {status, reason, actor} when ONE edge is affected", async () => {
+    const said = `finding '${FINDING_ID}' refuted`;
+    const { client, seen } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:only"] })],
+      onWrite: () =>
+        json({
+          outcome: "resolved",
+          findingId: FINDING_ID,
+          status: "refuted",
+          reason: "chosen",
+          resolvedAt: null,
+          refutedRelationshipIds: ["rel:only"],
+          message: said,
+        }),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+    fillRefute(form, { reason: "  la fuente manda  ", actor: "  ana  " });
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("contradiction-actions-refute-outcome").textContent).toBe(said);
+      expect(seen.filter((entry) => entry.method === "GET")).toHaveLength(2);
+    });
+
+    const posts = seen.filter((entry) => entry.method === "POST");
+    expect(posts).toEqual([
+      {
+        method: "POST",
+        url: REFUTE_URL,
+        body: JSON.stringify({ status: "refuted", reason: "la fuente manda", actor: "ana" }),
+        contentType: "application/json",
+      },
+    ]);
+    const body = JSON.parse(posts[0]!.body as string) as Record<string, unknown>;
+    expect(Object.keys(body)).toEqual(["status", "reason", "actor"]);
+    expect(body).toEqual({ status: "refuted", reason: "la fuente manda", actor: "ana" });
+    expect(seen.map((entry) => `${entry.method} ${entry.url}`)).toEqual([
+      `GET /api/stacks/${STACK_ID}/contradictions`,
+      `POST ${REFUTE_URL}`,
+      `GET /api/stacks/${STACK_ID}/contradictions`,
+    ]);
+  });
+
+  it("sends POST resolve for refuted with exactly {status, reason, actor, refutedBy} and only the chosen subset", async () => {
+    const said = `finding '${FINDING_ID}' refuted`;
+    const { client, seen } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:a", "rel:b"] })],
+      onWrite: () =>
+        json({
+          outcome: "resolved",
+          findingId: FINDING_ID,
+          status: "refuted",
+          reason: "chosen",
+          resolvedAt: null,
+          refutedRelationshipIds: ["rel:b"],
+          message: said,
+        }),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+    fillRefute(form, { reason: "la fuente manda", actor: "ana" });
+    // The SECOND edge only: a proper subset, so "all affected edges" cannot pass this test.
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refuted-by-rel:b"));
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("contradiction-actions-refute-outcome").textContent).toBe(said);
+      expect(seen.filter((entry) => entry.method === "GET")).toHaveLength(2);
+    });
+
+    const posts = seen.filter((entry) => entry.method === "POST");
+    expect(posts).toEqual([
+      {
+        method: "POST",
+        url: REFUTE_URL,
+        body: JSON.stringify({
+          status: "refuted",
+          reason: "la fuente manda",
+          actor: "ana",
+          refutedBy: ["rel:b"],
+        }),
+        contentType: "application/json",
+      },
+    ]);
+    const body = JSON.parse(posts[0]!.body as string) as Record<string, unknown>;
+    expect(Object.keys(body)).toEqual(["status", "reason", "actor", "refutedBy"]);
+    expect(body).toEqual({
+      status: "refuted",
+      reason: "la fuente manda",
+      actor: "ana",
+      refutedBy: ["rel:b"],
+    });
+  });
+
+  it("shows the pending sentence with role status and disables the submit while the refuted request is in flight", async () => {
+    let release: (response: Response) => void = () => {};
+    const deferred = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const { client } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:only"] })],
+      onWrite: () => deferred,
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+    fillRefute(form, { reason: "la fuente manda", actor: "ana" });
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+    const pending = await within(form).findByTestId("contradiction-actions-refute-pending");
+    expect(pending.textContent).toBe(ingestText("lintContradictionsActionsPending"));
+    expect(pending.getAttribute("role")).toBe("status");
+    expect(
+      (within(form).getByTestId("contradiction-actions-refute-submit") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    release(
+      json({
+        outcome: "resolved",
+        findingId: FINDING_ID,
+        status: "refuted",
+        reason: "chosen",
+        resolvedAt: null,
+        refutedRelationshipIds: ["rel:only"],
+        message: "refuted done",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("contradiction-actions-refute-outcome").textContent).toBe(
+        "refuted done",
+      ),
+    );
+    expect(screen.queryByTestId("contradiction-actions-refute-pending")).toBeNull();
+    expect(
+      (screen.getByTestId("contradiction-actions-refute-submit") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  const refuteRefusals: ReadonlyArray<{ status: number; body: unknown; said: string }> = [
+    {
+      status: 409,
+      body: { detail: `finding '${FINDING_ID}' is already resolved` },
+      said: `finding '${FINDING_ID}' is already resolved`,
+    },
+    {
+      status: 422,
+      body: {
+        detail: [
+          { type: "value_error", loc: ["body", "reason"], msg: "reason must not be blank" },
+        ],
+      },
+      said: "reason must not be blank",
+    },
+    {
+      status: 422,
+      body: { detail: "finding 'kgf:medium' has no affected relationship to retire" },
+      said: "finding 'kgf:medium' has no affected relationship to retire",
+    },
+  ];
+
+  for (const { status, body, said } of refuteRefusals) {
+    it(`shows the server's ${status} detail verbatim and re-enables the form (${said})`, async () => {
+      const { client, seen } = surface({
+        findings: [mediumFinding({ affectedRelationshipIds: ["rel:only"] })],
+        onWrite: () => json(body, status),
+      });
+      render(<ContradictionActions client={client} stackId={STACK_ID} />);
+      fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+      const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+      fillRefute(form, { reason: "la fuente manda", actor: "ana" });
+      fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+      await waitFor(() =>
+        expect(within(form).getByTestId("contradiction-actions-refute-error").textContent).toBe(
+          ingestText("lintContradictionsActionsError")(said),
+        ),
+      );
+      expect(within(form).getByTestId("contradiction-actions-refute-error").textContent).toContain(
+        said,
+      );
+      expect(within(form).queryByTestId("contradiction-actions-refute-outcome")).toBeNull();
+      expect(
+        (within(form).getByTestId("contradiction-actions-refute-submit") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+      // A refusal changed nothing, so nothing is re-read.
+      expect(seen.map((entry) => entry.method)).toEqual(["GET", "POST"]);
+    });
+  }
+
+  it("shows the retired relationships and reminds that a HIGH block is still pending after a 200", async () => {
+    const said = `finding '${FINDING_ID}' refuted`;
+    const { client } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:a", "rel:b"] })],
+      onWrite: () =>
+        json({
+          outcome: "resolved",
+          findingId: FINDING_ID,
+          status: "refuted",
+          reason: "chosen",
+          resolvedAt: null,
+          refutedRelationshipIds: ["rel:a"],
+          message: said,
+        }),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+    fillRefute(form, { reason: "la fuente manda", actor: "ana" });
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refuted-by-rel:a"));
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("contradiction-actions-refute-outcome").textContent).toBe(said),
+    );
+    expect(screen.getByTestId("contradiction-actions-refute-retired").textContent).toBe(
+      ingestText("lintContradictionsActionsRefuteRetired")("rel:a"),
+    );
+    expect(screen.getByTestId("contradiction-actions-refute-high-reminder").textContent).toBe(
+      ingestText("lintContradictionsActionsRefuteHighReminder"),
+    );
+  });
+
+  it("invents no retired line when the answer published no refutedRelationshipIds", async () => {
+    const said = `finding '${FINDING_ID}' refuted`;
+    const { client } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:only"] })],
+      onWrite: () =>
+        json({
+          outcome: "resolved",
+          findingId: FINDING_ID,
+          status: "refuted",
+          reason: "chosen",
+          resolvedAt: null,
+          message: said,
+        }),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+    fillRefute(form, { reason: "la fuente manda", actor: "ana" });
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("contradiction-actions-refute-outcome").textContent).toBe(said),
+    );
+    expect(screen.queryByTestId("contradiction-actions-refute-retired")).toBeNull();
+    expect(screen.getByTestId("contradiction-actions-refute-high-reminder").textContent).toBe(
+      ingestText("lintContradictionsActionsRefuteHighReminder"),
+    );
+  });
+});

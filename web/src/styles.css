@@ -1739,6 +1739,20 @@ body {
   border: 0;
 }
 
+/*
+ * The refutedBy subset selector's box: the same wrap as the resolution box, and nothing else — no
+ * `data-threat` hook, no tone, because this is a set of checkboxes and not a threat badge.
+ */
+.contradiction-actions__refuted-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .contradiction-actions__legend {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
