@@ -18,6 +18,7 @@ import {
   type ContradictionBlockResolveResult,
   type ContradictionBlockStatus,
   type ContradictionFinding,
+  type ContradictionResolveInput,
   type ContradictionResolveResult,
   type ContradictionResolveStatus,
   type FindingAcceptResult,
@@ -636,21 +637,41 @@ export class ApiClient {
   }
 
   /**
-   * Resolve one finding (R2).
+   * Resolve one finding (R2), or refuse the claim with the PROVISIONAL `refuted` status (S1/S2).
    *
-   * The body is `{status}` and NOTHING else: the contract asks for no reason and no actor on this
-   * route, and a stray key is a rejected request. The find id travels as its own encoded path
-   * segment.
+   * The body is `{status}` and NOTHING else for the six statuses the contract already published: a
+   * stray key there is a rejected request. `refuted` is the seventh status, appended by the
+   * provisional refuted contract, and its body is `{status, reason, actor, refutedBy?}`:
+   *
+   *  - `reason` and `actor` are required and non-blank on the backend, and the local non-blank
+   *    check is the form's job, not this transport's;
+   *  - `refutedBy` is the SUBSET of the finding's affected relationships to retire. It is sent ONLY
+   *    when the caller named it (conditional spread, never `refutedBy: undefined`): with a single
+   *    affected edge the backend defaults to that edge, and sending a subset the caller never chose
+   *    would retire edges nobody picked. Its key order is `status, reason, actor, refutedBy`.
+   *
+   * The status arrives either as a bare status string (the form every existing caller uses) or as
+   * an input object carrying the optional fields; both go through the same path. The finding id
+   * travels as its own encoded path segment, and the response body is read through
+   * `readContradictionResolveResult`, so the appended `refutedRelationshipIds` is read there and
+   * nowhere else.
    */
   async resolveContradiction(
     stackId: string,
     findingId: string,
-    status: ContradictionResolveStatus,
+    statusOrInput: ContradictionResolveStatus | ContradictionResolveInput,
   ): Promise<ContradictionResolveResult> {
+    const input: ContradictionResolveInput =
+      typeof statusOrInput === "string" ? { status: statusOrInput } : statusOrInput;
     const body = await this.json<unknown>(
       "POST",
       `/stacks/${encodeURIComponent(stackId)}/contradictions/${encodeURIComponent(findingId)}/resolve`,
-      { status },
+      {
+        status: input.status,
+        ...(input.reason !== undefined ? { reason: input.reason } : {}),
+        ...(input.actor !== undefined ? { actor: input.actor } : {}),
+        ...(input.refutedBy !== undefined ? { refutedBy: input.refutedBy } : {}),
+      },
       undefined,
       (response) => this.contradictionErrorFrom(response),
     );
@@ -1030,8 +1051,31 @@ export class ApiClient {
     return new ApiError(response.status, undefined, detailMessage);
   }
 
-  /** The contradiction calls' name for {@link ApiClient.detailErrorFrom}: the same mapping. */
+  /**
+   * The contradiction calls' name for {@link ApiClient.detailErrorFrom}, plus the ONE shape the
+   * provisional refuted contract adds (S1/S2).
+   *
+   * A 422 on these routes can carry a plain string `detail` — a domain refusal (a `refutedBy`
+   * outside the affected relationships, a missing `reason`) rather than Fastify's per-field array —
+   * and `detailErrorFrom` reads a string `detail` only on 404 and 409. Surfacing it here keeps the
+   * shared mapper byte-identical for the entity-override routes that also call it, while the
+   * sentence a person needs survives on the contradiction route it was written for.
+   */
   private async contradictionErrorFrom(response: Response): Promise<ApiError> {
+    if (response.status === 422) {
+      let detailMessage: string | undefined;
+      try {
+        const body: unknown = await response.clone().json();
+        const detail =
+          typeof body === "object" && body !== null && !Array.isArray(body)
+            ? (body as { detail?: unknown }).detail
+            : undefined;
+        if (typeof detail === "string" && detail.trim() !== "") detailMessage = detail;
+      } catch {
+        // Not JSON, or not a detail envelope: `detailErrorFrom` owns the rest.
+      }
+      if (detailMessage !== undefined) return new ApiError(422, undefined, detailMessage);
+    }
     return this.detailErrorFrom(response);
   }
 

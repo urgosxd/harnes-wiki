@@ -15,6 +15,15 @@
  * renderer enumerates them instead of restating them: two copies of an enum are two enums the
  * day one is edited.
  *
+ * ## The refuted contract is PROVISIONAL (S1)
+ *
+ * `refuted` (S2) and the fields it brings — `documentId`, `affectedRelationshipIds`,
+ * `refutedRelationshipIds` (S3) — come from a backend branch whose names MAY still change. That is
+ * why every one of them is read HERE and nowhere else: this module is the single adjustment point,
+ * and a rename upstream is one edit to the readers below instead of a search across the screens.
+ * The literal is APPENDED at the end of {@link CONTRADICTION_RESOLVE_STATUSES} so the six statuses
+ * the contract already published keep their values and their order.
+ *
  * ## Missing is absent, never invented
  *
  * Every field of every wire shape is OPTIONAL here, and the readers write a key only when the
@@ -46,6 +55,9 @@ export type ContradictionClass = "entity" | "relationship";
  *
  * Exported so the MEDIUM surface enumerates THIS list: the enum is the backend's, and a second
  * hand-written copy at a call site is how a value the backend rejects gets a button.
+ *
+ * `refuted` is the PROVISIONAL seventh literal (S1/S2), appended LAST so the six statuses the R2
+ * contract already published keep their values and their order.
  */
 export const CONTRADICTION_RESOLVE_STATUSES = [
   "keep_both",
@@ -54,6 +66,7 @@ export const CONTRADICTION_RESOLVE_STATUSES = [
   "reject_claim",
   "request_more_evidence",
   "human_review",
+  "refuted",
 ] as const;
 
 /** One R2 resolve status: a member of {@link CONTRADICTION_RESOLVE_STATUSES}. */
@@ -82,7 +95,9 @@ export type ContradictionBlockResolution = (typeof CONTRADICTION_BLOCK_RESOLUTIO
  * The keys are the contract's list and no others: `stackId`, `findingId`, `rule`, `threat`,
  * `tier`, `class`, `subject`, `message`, `confidence`, `classification`, `severityBand`,
  * `explanation`, `evidenceFingerprint`, `status`, `resolvedAt`, `runs`, `firstSeenAt`,
- * `lastSeenAt`. There is NO `token` and NO `relationshipId` on a finding.
+ * `lastSeenAt`, plus the three PROVISIONAL refuted-contract keys `documentId`,
+ * `affectedRelationshipIds` and `refutedRelationshipIds` (S1/S3). There is NO `token` and NO
+ * `relationshipId` on a finding.
  *
  * All optional because this is the READER's output, not a promise about the producer: read a
  * payload through {@link readContradictionFindings}, and gate any action on the presence of the
@@ -111,6 +126,19 @@ export interface ContradictionFinding {
   readonly runs?: number;
   readonly firstSeenAt?: string;
   readonly lastSeenAt?: string;
+  /**
+   * The document the finding's claim is in (PROVISIONAL, S1/S3). ABSENT when the payload did not
+   * publish it: a document id nobody sent is not an empty string.
+   */
+  readonly documentId?: string;
+  /**
+   * EVERY relationship the finding affects (PROVISIONAL, S1/S3), read-only. ABSENT when the
+   * payload did not publish an array; an array keeps only its string entries, and an empty one
+   * stays an empty list rather than becoming absent.
+   */
+  readonly affectedRelationshipIds?: readonly string[];
+  /** The relationships already retired for this finding (PROVISIONAL, S1/S3), read-only. */
+  readonly refutedRelationshipIds?: readonly string[];
 }
 
 /**
@@ -136,6 +164,24 @@ export interface ContradictionBlock {
 export type ContradictionResolveOutcome = "resolved" | "refused";
 
 /**
+ * The body of one R2 resolve call, as this client accepts it.
+ *
+ * `status` alone is the whole body for the six statuses the contract published. `reason`, `actor`
+ * and `refutedBy` belong to the PROVISIONAL `refuted` status (S1/S2): the first two are required
+ * and non-blank on the backend, and `refutedBy` is the subset of the finding's affected
+ * relationships to retire — optional when the finding has ONE affected edge, required when it has
+ * two or more. Every optional field is left OFF the wire when the caller did not name it, so a
+ * `refutedBy` nobody chose is never sent. The non-blank check is the form's job, not the
+ * transport's.
+ */
+export interface ContradictionResolveInput {
+  readonly status: ContradictionResolveStatus;
+  readonly reason?: string;
+  readonly actor?: string;
+  readonly refutedBy?: readonly string[];
+}
+
+/**
  * What `POST /stacks/:stackId/contradictions/:findingId/resolve` (R2) answers on 200.
  *
  * `outcome: "refused"` is a 200 with a refusal inside it, not an error: the backend answered, and
@@ -150,6 +196,12 @@ export interface ContradictionResolveResult {
   readonly reason?: string;
   readonly resolvedAt?: string | null;
   readonly message?: string;
+  /**
+   * The relationships retired by a `refuted` resolve (PROVISIONAL, S1/S2), read-only. ABSENT when
+   * the answer did not publish an array: an absent key means "the backend did not say", which is
+   * a different fact from "it retired none".
+   */
+  readonly refutedRelationshipIds?: readonly string[];
 }
 
 /** How an R3 accept ended, as the wire names it. */
@@ -238,6 +290,25 @@ function enumField<T extends string>(fields: Record<string, unknown>, key: strin
   return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : undefined;
 }
 
+/**
+ * A string-list field (the PROVISIONAL refuted-contract ids: `affectedRelationshipIds`,
+ * `refutedRelationshipIds`).
+ *
+ * The key is written ONLY when the payload published an ARRAY: an absent key, or a value of
+ * another wire type (a bare string, a number, an object), answers `undefined` so the caller
+ * leaves the key off instead of inventing a list. Entries that are not strings are dropped
+ * without coercion, and an array that keeps no entry stays an EMPTY LIST — the payload did
+ * publish a list, and `[]` is what it said.
+ */
+function stringListField(
+  fields: Record<string, unknown>,
+  key: string,
+): readonly string[] | undefined {
+  const value = fields[key];
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
 /** Every readable entry of a payload that should be an array; anything else is an empty list. */
 function readEntries<T>(value: unknown, readEntry: (entry: unknown) => T | undefined): T[] {
   if (!Array.isArray(value)) return [];
@@ -298,6 +369,14 @@ function readContradictionFinding(value: unknown): ContradictionFinding | undefi
   if (firstSeenAt !== undefined) finding.firstSeenAt = firstSeenAt;
   const lastSeenAt = textField(fields, "lastSeenAt");
   if (lastSeenAt !== undefined) finding.lastSeenAt = lastSeenAt;
+  const documentId = textField(fields, "documentId");
+  if (documentId !== undefined) finding.documentId = documentId;
+  const affectedRelationshipIds = stringListField(fields, "affectedRelationshipIds");
+  if (affectedRelationshipIds !== undefined)
+    finding.affectedRelationshipIds = affectedRelationshipIds;
+  const refutedRelationshipIds = stringListField(fields, "refutedRelationshipIds");
+  if (refutedRelationshipIds !== undefined)
+    finding.refutedRelationshipIds = refutedRelationshipIds;
 
   return finding;
 }
@@ -378,6 +457,8 @@ export function readContradictionResolveResult(value: unknown): ContradictionRes
   if (resolvedAt !== undefined) result.resolvedAt = resolvedAt;
   const message = textField(fields, "message");
   if (message !== undefined) result.message = message;
+  const refutedRelationshipIds = stringListField(fields, "refutedRelationshipIds");
+  if (refutedRelationshipIds !== undefined) result.refutedRelationshipIds = refutedRelationshipIds;
 
   return result;
 }

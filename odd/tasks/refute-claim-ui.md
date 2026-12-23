@@ -87,3 +87,44 @@ exemption array mismatch); this document's two sentinel tests pass. Slice bounda
 pending. Follow-up doc-only fix inside T1 scope: the literal backslash-escaped double quotes
 inherited in S2, S5, S6 and S7 were unescaped to plain double quotes, with no other line of
 this document touched. Commit: pending close-out.
+
+L3 (T2 evidence and bound decisions). T2 landed the provisional refuted contract in the data
+layer only: types and tolerant readers in `web/src/lib/contradictions.ts`, the refuted resolve
+body in `web/src/lib/api.ts`, and their tests. Slice boundary: T2 ends at the transport — the
+refuted form, labels and listing badge (T3, T4) and the close-out (T6) are untouched and still
+pending. Contract: PROVISIONAL (S1); every reading of the three new finding keys and of the new
+resolve-result key lives in `web/src/lib/contradictions.ts` and nowhere else.
+
+Convention: the new identifiers are `ContradictionResolveInput` (`{status, reason?, actor?,
+refutedBy?}`, readonly, exported from `contradictions.ts`), the tolerant helper
+`stringListField(fields, key)` in the same module, and the appended enum literal `"refuted"`.
+`resolveContradiction(stackId, findingId, statusOrInput)` now takes a bare status string OR a
+`ContradictionResolveInput`, so every existing caller is unchanged; the body is built in the
+order `status, reason, actor, refutedBy` with conditional spreads, so `refutedBy` is an ABSENT
+key when not supplied.
+
+D2 (S5 tolerance): a payload that omits or mistypes `documentId` / `affectedRelationshipIds` /
+`refutedRelationshipIds` leaves the key ABSENT on the reader output — never invented, never
+coerced; a published array keeps only its string entries (readonly) and an empty array stays
+`[]` rather than becoming absent. D3 (S2 enum): `"refuted"` is APPENDED at the end of
+`CONTRADICTION_RESOLVE_STATUSES`; the six existing statuses keep their values and their order,
+and `ContradictionFinding.status` stays an optional `string`, compared as `"refuted"`. D4 (test
+pins widened by D3): the two loops in `web/src/components/contradiction-actions.test.tsx` that
+iterate the enum (the label-is-the-wire-token loop and the body-keys-are-only-status loop) are
+scoped to a local `EXISTING_RESOLVE_STATUSES` list of the six pre-refuted statuses, with every
+assertion for them kept byte-equivalent in intent and nothing else in that file changed. D6 (422
+detail): no test pins a 422 string `detail` to the generic message, so `contradictionErrorFrom`
+now surfaces a 422 `{detail: "<string>"}` verbatim for the contradiction routes, while the shared
+`detailErrorFrom` stays byte-identical for the entity-override routes that also call it; a 422
+`{detail: [...]}` array still takes `detailErrorFrom`, and the 409 string `detail` already
+surfaced there.
+
+Observed evidence. RED (`cd web && npx vitest run src/lib/contradictions.test.ts
+src/lib/api.test.ts`, tests written first): 2 failed files, 9 failed | 114 passed (123) — enum
+order pin, the three finding-field reads, the mistyped-value drop, the empty-list case and both
+`refutedRelationshipIds` resolve-result reads in `contradictions.test.ts`, plus the single-edge
+body, the two-edge body and the 422 string detail in `api.test.ts`. GREEN after implementation:
+`cd web && npx vitest run src/lib/contradictions.test.ts src/lib/api.test.ts
+src/components/contradiction-actions.test.tsx` 3 files, 157 passed. Gates: `cd web && npm test`
+33 files / 1109 passed / 0 failed (baseline 1098 + 11 new tests); `cd web && npm run typecheck`
+clean; `cd server && npm run typecheck` clean. Commit: pending close-out.

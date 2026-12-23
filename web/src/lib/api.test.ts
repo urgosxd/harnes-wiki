@@ -598,8 +598,9 @@ describe("pollIngestJob: the loop's options reach the loop", () => {
  *
  *  - the PATH carries `stackId`, `findingId` and the block `token`, and every segment is
  *    percent-encoded so an id with a slash or a space cannot address another route;
- *  - R2's body is `{status}` and NOTHING else — the contract asks for no reason and no actor,
- *    and a stray key is a rejected request;
+ *  - R2's body is `{status}` and NOTHING else for the six statuses the contract published —
+ *    a stray key is a rejected request — and `{status, reason, actor, refutedBy?}` only for the
+ *    PROVISIONAL `refuted` status, with `refutedBy` present only when the caller supplied it;
  *  - R3 sends NO body at all, not even `{}`;
  *  - R4 defaults to `status=open`, because a listing with no filter would otherwise leave the
  *    quarantine surface with nothing to show;
@@ -747,6 +748,149 @@ describe("contradiction actions (R1-R5)", () => {
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body).toEqual({ resolution: "justified", reason: "checked by hand", actor: "ana" });
     expect(Object.keys(body).sort()).toEqual(["actor", "reason", "resolution"]);
+  });
+});
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * `refuted` is the PROVISIONAL seventh resolve status (S2): the body grows three optional keys
+ * `{status, reason?, actor?, refutedBy?}` while the six statuses the contract already published
+ * must keep sending exactly `{status}` — an added key there is a rejected request. `refutedBy` is
+ * a SUBSET of the finding's affected relationships, so it is absent for a single affected edge
+ * (the backend defaults to that one) and required for two or more: sending it when the caller did
+ * not name it would retire edges nobody chose.
+ *
+ * The refusals for this route are 409 and 422 envelopes, and a 422 can carry a plain string
+ * `detail` (a domain refusal, not Fastify's field array): the contradiction routes surface both
+ * without widening the shared mapper the entity-override routes rely on.
+ */
+describe("refuted resolve: the provisional seventh status (S2)", () => {
+  const reply = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  async function caught(promise: Promise<unknown>): Promise<ApiError> {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof ApiError) return error;
+      throw error;
+    }
+    throw new Error("expected the call to reject");
+  }
+
+  const REASON = "las dos afirmaciones se retiraron";
+  const ACTOR = "ana";
+  const REFUTED_200 = {
+    outcome: "resolved",
+    findingId: "f/1",
+    status: "refuted",
+    reason: REASON,
+    resolvedAt: "2026-01-02T00:00:00.000Z",
+    message: "finding f/1 refuted",
+    refutedRelationshipIds: ["rel-1"],
+  };
+
+  it("posts {status, reason, actor} with NO refutedBy for a single affected edge", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => reply(200, REFUTED_200));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(
+      api.resolveContradiction("stack 1", "f/1", { status: "refuted", reason: REASON, actor: ACTOR }),
+    ).resolves.toMatchObject({ status: "refuted", refutedRelationshipIds: ["rel-1"] });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack%201/contradictions/f%2F1/resolve");
+    expect(init.method).toBe("POST");
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body).toEqual({ status: "refuted", reason: REASON, actor: ACTOR });
+    expect(Object.keys(body)).toEqual(["status", "reason", "actor"]);
+  });
+
+  it("posts {status, reason, actor, refutedBy} in that key order for two or more affected edges", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      reply(200, { ...REFUTED_200, refutedRelationshipIds: ["rel-1", "rel-2"] }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(
+      api.resolveContradiction("stack-1", "f-1", {
+        status: "refuted",
+        reason: REASON,
+        actor: ACTOR,
+        refutedBy: ["rel-1", "rel-2"],
+      }),
+    ).resolves.toMatchObject({ refutedRelationshipIds: ["rel-1", "rel-2"] });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/stacks/stack-1/contradictions/f-1/resolve");
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body).toEqual({
+      status: "refuted",
+      reason: REASON,
+      actor: ACTOR,
+      refutedBy: ["rel-1", "rel-2"],
+    });
+    expect(Object.keys(body)).toEqual(["status", "reason", "actor", "refutedBy"]);
+  });
+
+  it("still sends exactly {status} for each of the six statuses the contract published", async () => {
+    const SIX = [
+      "keep_both",
+      "mark_disputed",
+      "supersede",
+      "reject_claim",
+      "request_more_evidence",
+      "human_review",
+    ] as const;
+    for (const status of SIX) {
+      const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+        reply(200, { outcome: "resolved", findingId: "f-1", status, message: "ok" }),
+      );
+      const api = client(fetchMock as unknown as typeof fetch);
+
+      await api.resolveContradiction("stack-1", "f-1", status);
+
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("/api/stacks/stack-1/contradictions/f-1/resolve");
+      const body = JSON.parse(init.body as string) as Record<string, unknown>;
+      expect(body).toEqual({ status });
+      expect(Object.keys(body)).toEqual(["status"]);
+    }
+  });
+
+  it("surfaces a 422 detail string verbatim on a refuted resolve", async () => {
+    const said = "refutedBy must be a subset of the finding's affected relationships";
+    const fetchMock = vi.fn(async () => reply(422, { detail: said }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(
+      api.resolveContradiction("stack-1", "f-1", {
+        status: "refuted",
+        reason: REASON,
+        actor: ACTOR,
+        refutedBy: ["rel-9"],
+      }),
+    );
+    expect(error.status).toBe(422);
+    expect(error.message).toBe(said);
+    expect(error.code).toBeUndefined();
+  });
+
+  it("surfaces a 409 detail string verbatim on a refuted resolve", async () => {
+    const said = "finding 'f-1' is already resolved";
+    const fetchMock = vi.fn(async () => reply(409, { detail: said }));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(
+      api.resolveContradiction("stack-1", "f-1", { status: "refuted", reason: REASON, actor: ACTOR }),
+    );
+    expect(error.status).toBe(409);
+    expect(error.message).toBe(said);
   });
 });
 

@@ -38,6 +38,21 @@ const STACK_ID = "stack-a";
 const FINDING_ID = "kgf:medium";
 const MESSAGE = '"run npm ci" contradicts "run npm install"';
 
+/**
+ * The SIX statuses the R2 contract published before the PROVISIONAL `refuted` literal was
+ * appended to the enum (S2/D4). These two wire-exact loops are scoped to them: the label-is-the-
+ * wire-token rule and the "body carries nothing but `status`" rule are the six statuses' contract,
+ * and `refuted` sends its own body of `{status, reason, actor, refutedBy?}` instead.
+ */
+const EXISTING_RESOLVE_STATUSES = [
+  "keep_both",
+  "mark_disputed",
+  "supersede",
+  "reject_claim",
+  "request_more_evidence",
+  "human_review",
+] as const;
+
 interface Seen {
   method: string;
   url: string;
@@ -183,7 +198,7 @@ describe("ContradictionActions: acting controls are gated on the wire data", () 
     render(<ContradictionActions client={client} stackId={STACK_ID} />);
 
     await screen.findByTestId("contradiction-actions-row");
-    for (const status of CONTRADICTION_RESOLVE_STATUSES) {
+    for (const status of EXISTING_RESOLVE_STATUSES) {
       const button = screen.getByTestId(`contradiction-actions-resolve-${status}`);
       // The label IS the wire value: translating it would lose the only name it has.
       expect(button.textContent).toBe(status);
@@ -248,7 +263,7 @@ describe("ContradictionActions: acting controls are gated on the wire data", () 
 
 describe("ContradictionActions: the clicks send the contract's exact requests", () => {
   it("sends POST resolve with a body of exactly {status} for every R2 status", async () => {
-    for (const status of CONTRADICTION_RESOLVE_STATUSES) {
+    for (const status of EXISTING_RESOLVE_STATUSES) {
       const said = `finding '${FINDING_ID}' resolved as ${status}`;
       const { client, seen } = transport((request) =>
         request.method === "GET"

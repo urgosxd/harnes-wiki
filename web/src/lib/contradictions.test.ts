@@ -21,7 +21,9 @@ import {
  * `relationshipId` on a finding) never appears.
  */
 describe("contract enums", () => {
-  it("names the R2 resolve statuses in the contract's order", () => {
+  it("names the R2 resolve statuses in the contract's order, refuted last", () => {
+    // The refuted literal is the PROVISIONAL addition (S2/S5): it is appended at the END so the
+    // six statuses the R2 contract already published keep their values and their order.
     expect(CONTRADICTION_RESOLVE_STATUSES).toEqual([
       "keep_both",
       "mark_disputed",
@@ -29,6 +31,7 @@ describe("contract enums", () => {
       "reject_claim",
       "request_more_evidence",
       "human_review",
+      "refuted",
     ]);
   });
 
@@ -122,6 +125,111 @@ describe("readContradictionFindings", () => {
     for (const payload of [undefined, null, "x", 3, {}, { findings: [] }]) {
       expect(readContradictionFindings(payload)).toEqual([]);
     }
+  });
+});
+
+/**
+ * The refuted-claim contract is PROVISIONAL (S1) and its names are read ONLY here (S3/S5).
+ *
+ * Three keys were appended to the finding (`documentId`, `affectedRelationshipIds`,
+ * `refutedRelationshipIds`) and one to the R2 answer. The reader rule is the module's own:
+ * a key the payload published with a readable value is kept verbatim; a key it omitted, or a
+ * value whose wire type contradicts the contract, stays ABSENT — never invented, never coerced.
+ */
+describe("provisional refuted contract: new fields (S3/S5)", () => {
+  it("reads documentId, affectedRelationshipIds and refutedRelationshipIds on a finding", () => {
+    const finding = {
+      stackId: "stack-1",
+      findingId: "f-1",
+      message: '"a" contradicts "b"',
+      status: "refuted",
+      documentId: "doc-1",
+      affectedRelationshipIds: ["rel-1", "rel-2"],
+      refutedRelationshipIds: ["rel-1"],
+    };
+
+    const findings = readContradictionFindings([finding]);
+
+    expect(findings).toEqual([finding]);
+    expect(findings[0]?.documentId).toBe("doc-1");
+    expect(findings[0]?.affectedRelationshipIds).toEqual(["rel-1", "rel-2"]);
+    expect(findings[0]?.refutedRelationshipIds).toEqual(["rel-1"]);
+  });
+
+  it("leaves the three new keys ABSENT when the payload omits them", () => {
+    const findings = readContradictionFindings([{ findingId: "f-1" }]);
+
+    expect(findings).toEqual([{ findingId: "f-1" }]);
+    const first = findings[0] ?? {};
+    expect("documentId" in first).toBe(false);
+    expect("affectedRelationshipIds" in first).toBe(false);
+    expect("refutedRelationshipIds" in first).toBe(false);
+  });
+
+  it("keeps an empty relationship list as an empty list, not as an absent key", () => {
+    const findings = readContradictionFindings([
+      { findingId: "f-1", affectedRelationshipIds: [], refutedRelationshipIds: [] },
+    ]);
+
+    expect(findings).toEqual([
+      { findingId: "f-1", affectedRelationshipIds: [], refutedRelationshipIds: [] },
+    ]);
+    expect("affectedRelationshipIds" in (findings[0] ?? {})).toBe(true);
+    expect("refutedRelationshipIds" in (findings[0] ?? {})).toBe(true);
+  });
+
+  it("drops a mistyped new value instead of coercing it", () => {
+    const findings = readContradictionFindings([
+      { findingId: "f-1", documentId: 7, affectedRelationshipIds: "rel-1", refutedRelationshipIds: 3 },
+      {
+        findingId: "f-2",
+        affectedRelationshipIds: ["rel-1", 2, null, "rel-2", { id: "rel-3" }],
+        refutedRelationshipIds: [{}],
+      },
+    ]);
+
+    expect(findings).toEqual([
+      { findingId: "f-1" },
+      { findingId: "f-2", affectedRelationshipIds: ["rel-1", "rel-2"], refutedRelationshipIds: [] },
+    ]);
+    const first = findings[0] ?? {};
+    expect("documentId" in first).toBe(false);
+    expect("affectedRelationshipIds" in first).toBe(false);
+    expect("refutedRelationshipIds" in first).toBe(false);
+  });
+
+  it("reads a refuted R2 answer with refutedRelationshipIds", () => {
+    const said = {
+      outcome: "resolved",
+      findingId: "f-1",
+      status: "refuted",
+      reason: "las dos afirmaciones se retiraron",
+      resolvedAt: "2026-01-02T00:00:00.000Z",
+      message: "finding f-1 refuted",
+      refutedRelationshipIds: ["rel-1", "rel-2"],
+    };
+
+    expect(readContradictionResolveResult(said)).toEqual(said);
+    expect(readContradictionResolveResult(said).refutedRelationshipIds).toEqual(["rel-1", "rel-2"]);
+  });
+
+  it("leaves refutedRelationshipIds absent on the R2 answer when omitted or mistyped", () => {
+    const omitted = readContradictionResolveResult({ outcome: "resolved", status: "refuted" });
+    const mistyped = readContradictionResolveResult({
+      outcome: "resolved",
+      status: "refuted",
+      refutedRelationshipIds: "rel-1",
+    });
+    const mixed = readContradictionResolveResult({
+      status: "refuted",
+      refutedRelationshipIds: ["rel-1", 2, null],
+    });
+
+    expect(omitted).toEqual({ outcome: "resolved", status: "refuted" });
+    expect("refutedRelationshipIds" in omitted).toBe(false);
+    expect(mistyped).toEqual({ outcome: "resolved", status: "refuted" });
+    expect("refutedRelationshipIds" in mistyped).toBe(false);
+    expect(mixed.refutedRelationshipIds).toEqual(["rel-1"]);
   });
 });
 
