@@ -1729,6 +1729,11 @@ export const INGEST_TEXTS = {
     /** The per-document action: the row button, the form's heading and its submit button. */
     entityOverridesUpdateSource: "Actualizar fuente",
     /**
+     * THE ROW ACTION'S ACCESSIBLE NAME (update-source-in-doc-row S1): the visible word plus the
+     * file this row is about, the way the sibling row actions name their own row.
+     */
+    entityOverridesUpdateSourceLabel: (filename: string) => `Actualizar fuente ${filename}`,
+    /**
      * THE MICRO-EXPLANATION BESIDE «Actualizar fuente» (S20/S26), visible and one line with
      * nothing opened: the act REPLACES the document's content and RETIRES the edges the new
      * content no longer supports, neither of which the verb alone says.

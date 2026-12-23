@@ -1,7 +1,8 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import type { ListedDocument } from "../lib/api.ts";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactElement } from "react";
+import { ApiClient, ApiError, type ListedDocument } from "../lib/api.ts";
 import { describeJob, isJobSettled, type OntologyContract } from "../lib/ingest.ts";
-import { ingestText } from "../lib/ingest-texts.ts";
+import { entityOverridesUpdateWikiStateMessage, ingestText } from "../lib/ingest-texts.ts";
+import type { DocumentSourceUpdateResult } from "../lib/relationships.ts";
 import {
   mostRecentlyUpdatedRunning,
   documentOutcomeText,
@@ -12,6 +13,7 @@ import { ContradictionActions } from "./contradiction-actions.tsx";
 import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
 import { EntityOverrides } from "./entity-overrides.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
+import { SpacedParts } from "./spaced-parts.tsx";
 
 /**
  * Byte counts a person can read at a glance.
@@ -76,6 +78,375 @@ export interface IngestJobsPanelProps {
 }
 
 /**
+ * The last submit of a row's source update (update-source-in-doc-row S1/S2/S8).
+ *
+ * `confirm` is the step between the submit and the request: a file was chosen, the warning is on
+ * screen and NOTHING has been sent yet. `outcome` carries the parsed 200 because the form draws
+ * `sourceHash`, `chunks` and the retired edges rather than one sentence.
+ */
+type SourceUpdateFormState =
+  | { kind: "invalid" }
+  | { kind: "confirm" }
+  | { kind: "pending" }
+  | { kind: "error"; message: string }
+  | { kind: "outcome"; result: DocumentSourceUpdateResult };
+
+/** The server's own sentence, because it is the part a person can act on. */
+function refusalOf(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+/**
+ * The source update's refusal, told in the sentence of its own code.
+ *
+ * `ApiError` carries the envelope's `code` and `existingDocumentId`, so the copy is chosen by the
+ * text map and never by this component; an error that is not an `ApiError` keeps its own message.
+ */
+function sourceUpdateRefusalOf(error: unknown): string {
+  if (error instanceof ApiError) {
+    return ingestText("entityOverridesUpdateError")(
+      error.status,
+      error.code,
+      error.existingDocumentId,
+      error.message,
+    );
+  }
+  return ingestText("entityOverridesUpdateErrorUnknown")(refusalOf(error));
+}
+
+/** One field of the source update's 200: `sourceHash` and `chunks` are the wire's own names. */
+function UpdateResultField({ field, value }: { field: string; value: string }): ReactElement {
+  return (
+    <span
+      className="entity-overrides__field"
+      data-testid="entity-overrides-update-result-field"
+      data-field={field}
+    >
+      {ingestText("entityOverridesFieldRow")(field, value)}
+    </span>
+  );
+}
+
+/** One field of a retired edge: `from`, `to`, `type`, `polarity` and `modality`, named as sent. */
+function RetiredEdgeField({ field, value }: { field: string; value: string }): ReactElement {
+  return (
+    <span
+      className="entity-overrides__field"
+      data-testid="entity-overrides-update-retired-edge-field"
+      data-field={field}
+    >
+      {ingestText("entityOverridesFieldRow")(field, value)}
+    </span>
+  );
+}
+
+/**
+ * THE SOURCE UPDATE FORM OF ONE ROW (update-source-in-doc-row S1/S2/S7/S8).
+ *
+ * Moved here from the S6 panel with its wire untouched: the same multipart `PUT` through
+ * `client.updateDocumentSource`, the same literal labels, the same data-testids, the same local
+ * file check that sends NOTHING, the same confirmation step and the same per-state copy. What
+ * changed is WHERE it is drawn — inside that document's own `<li>` — and that its state is local
+ * to this component, which is mounted only while the row's form is the one open.
+ */
+function SourceUpdateForm({
+  client,
+  stackId,
+  documentId,
+  filename,
+  onClose,
+}: {
+  client: ApiClient;
+  stackId: string;
+  documentId: string;
+  filename: string;
+  onClose(): void;
+}): ReactElement {
+  const [file, setFile] = useState<File | null>(null);
+  const [state, setState] = useState<SourceUpdateFormState | undefined>(undefined);
+  /**
+   * The in-flight guard, as a ref and not as the rendered state: a second click can arrive before
+   * the disabled state has been painted, and "one click is one request" has to hold at the click.
+   */
+  const inFlight = useRef(false);
+  const pending = state?.kind === "pending";
+
+  /**
+   * The source update's first step: the required file, checked here, and then the confirmation.
+   *
+   * Nothing leaves the browser here. With no file chosen the form shows the local sentence and
+   * offers no confirmation to accept, so the transport is never reached without a file.
+   */
+  const askUpdate = (): void => {
+    if (file === null) {
+      setState({ kind: "invalid" });
+      return;
+    }
+    setState({ kind: "confirm" });
+  };
+
+  /** The confirmed source update: the only path that sends the PUT. */
+  const updateSource = async (): Promise<void> => {
+    if (file === null) {
+      setState({ kind: "invalid" });
+      return;
+    }
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setState({ kind: "pending" });
+    try {
+      const result = await client.updateDocumentSource(stackId, documentId, file);
+      setState({ kind: "outcome", result });
+    } catch (error: unknown) {
+      setState({ kind: "error", message: sourceUpdateRefusalOf(error) });
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  return (
+    <div className="entity-overrides__shared-form" data-testid="entity-overrides-document-shared-form">
+      <form
+        className="entity-overrides__form"
+        data-testid="entity-overrides-update-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          askUpdate();
+        }}
+      >
+        <h5 className="entity-overrides__heading">{ingestText("entityOverridesUpdateSource")}</h5>
+
+        <p className="jobs-panel__hint" data-testid="entity-overrides-shared-form-target">
+          {ingestText("entityOverridesSharedDocumentTarget")(
+            filename === "" ? ingestText("entityOverridesUpdateEmptyValue") : filename,
+            documentId,
+          )}
+        </p>
+
+        {/*
+          THE RETIRED-EDGES NOTICE: always visible inside the update form, never a tooltip. It is
+          the surviving clause of the S7 notice — whatever the result's state, the retired edge
+          stops being served.
+        */}
+        <p
+          className="entity-overrides__notice"
+          data-testid="entity-overrides-update-retired-edges-notice"
+        >
+          {ingestText("entityOverridesUpdateRetiredEdgesNotice")}
+        </p>
+
+        <label className="jobs-panel__field">
+          <span className="jobs-panel__label">{ingestText("entityOverridesUpdateFileLabel")}</span>
+          <input
+            type="file"
+            className="jobs-panel__input"
+            data-testid="entity-overrides-update-file"
+            disabled={pending}
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+        </label>
+
+        <button
+          type="submit"
+          className="button button--primary"
+          data-testid="entity-overrides-update-submit"
+          disabled={pending}
+        >
+          {pending
+            ? ingestText("entityOverridesUpdating")
+            : ingestText("entityOverridesUpdateSource")}
+        </button>
+
+        {state?.kind === "invalid" && (
+          <p
+            className="entity-overrides__notice"
+            role="status"
+            data-testid="entity-overrides-update-validation"
+          >
+            {ingestText("entityOverridesUpdateFileRequired")}
+          </p>
+        )}
+
+        {state?.kind === "confirm" && (
+          <div className="entity-overrides__confirm" data-testid="entity-overrides-update-confirm">
+            <p role="status" data-testid="entity-overrides-update-confirm-prompt">
+              {ingestText("entityOverridesUpdateConfirmPrompt")}
+            </p>
+            <button
+              type="button"
+              className="button button--primary"
+              data-testid="entity-overrides-update-confirm-button"
+              disabled={pending}
+              onClick={() => void updateSource()}
+            >
+              {ingestText("entityOverridesUpdateConfirm")}
+            </button>
+            <button
+              type="button"
+              className="button"
+              data-testid="entity-overrides-update-cancel"
+              disabled={pending}
+              onClick={() => setState(undefined)}
+            >
+              {ingestText("entityOverridesUpdateCancel")}
+            </button>
+          </div>
+        )}
+
+        {state?.kind === "pending" && (
+          <p
+            className="entity-overrides__pending"
+            role="status"
+            data-testid="entity-overrides-update-pending"
+          >
+            {ingestText("entityOverridesUpdating")}
+          </p>
+        )}
+
+        {state?.kind === "error" && (
+          <p
+            className="entity-overrides__notice"
+            role="status"
+            data-testid="entity-overrides-update-error"
+          >
+            {state.message}
+          </p>
+        )}
+
+        {state?.kind === "outcome" && (
+          <div className="entity-overrides__outcome" data-testid="entity-overrides-update-outcome">
+            <SpacedParts as="p" className="entity-overrides__fields">
+              <UpdateResultField
+                field={ingestText("entityOverridesUpdateSourceHashLabel")}
+                value={state.result.sourceHash}
+              />
+              <UpdateResultField
+                field={ingestText("entityOverridesUpdateChunksLabel")}
+                value={String(state.result.chunks)}
+              />
+            </SpacedParts>
+
+            {state.result.retiredEdges.length === 0 ? (
+              <p data-testid="entity-overrides-update-no-retired-edges">
+                {ingestText("entityOverridesUpdateNoRetiredEdges")}
+              </p>
+            ) : (
+              <div data-testid="entity-overrides-update-retired-edges">
+                <p>{ingestText("entityOverridesUpdateRetiredEdgesLabel")}</p>
+                <ul className="entity-overrides__rows">
+                  {state.result.retiredEdges.map((edge, position) => (
+                    <li
+                      key={`${edge.from}-${edge.to}-${edge.type}-${position}`}
+                      className="entity-overrides__row"
+                      data-testid="entity-overrides-update-retired-edge"
+                    >
+                      <SpacedParts as="p" className="entity-overrides__fields">
+                        <RetiredEdgeField
+                          field={ingestText("entityOverridesFromLabel")}
+                          value={edge.from}
+                        />
+                        <RetiredEdgeField
+                          field={ingestText("entityOverridesToLabel")}
+                          value={edge.to}
+                        />
+                        <RetiredEdgeField
+                          field={ingestText("entityOverridesTypeLabel")}
+                          value={edge.type}
+                        />
+                        <RetiredEdgeField
+                          field={ingestText("entityOverridesPolarityLabel")}
+                          value={edge.polarity ?? ingestText("entityOverridesUpdateEmptyValue")}
+                        />
+                        <RetiredEdgeField
+                          field={ingestText("entityOverridesModalityLabel")}
+                          value={edge.modality ?? ingestText("entityOverridesUpdateEmptyValue")}
+                        />
+                      </SpacedParts>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/*
+              THE PER-STATE SENTENCE, shown AFTER the result. The wording is dispatched by
+              `ingest-texts.ts` from the result's own state: this component branches on no state
+              token and chooses no sentence.
+            */}
+            <p
+              className="entity-overrides__outcome"
+              role="status"
+              data-testid="entity-overrides-update-wiki-state"
+            >
+              {entityOverridesUpdateWikiStateMessage(state.result.wikiSource)}
+            </p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="button"
+          data-testid="entity-overrides-update-form-close"
+          disabled={pending}
+          onClick={onClose}
+        >
+          {ingestText("entityOverridesUpdateCancel")}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+/**
+ * «ACTUALIZAR FUENTE» ON ONE DOCUMENT ROW (update-source-in-doc-row S1/S6/S7).
+ *
+ * A row action styled like its siblings (`button--small`), with the file in its accessible name.
+ * It only OPENS this row's form and marks the choice: the form itself is rendered INSIDE the row's
+ * own `<li>`, and the panel keeps at most one of them open.
+ */
+function SourceUpdateAction({
+  client,
+  stackId,
+  documentId,
+  filename,
+  open,
+  onToggle,
+}: {
+  client: ApiClient;
+  stackId: string;
+  documentId: string;
+  filename: string;
+  open: boolean;
+  onToggle(): void;
+}): ReactElement {
+  return (
+    <>
+      <button
+        type="button"
+        className="button button--small"
+        data-testid="entity-overrides-update-source-open"
+        aria-label={ingestText("entityOverridesUpdateSourceLabel")(filename)}
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        {ingestText("entityOverridesUpdateSource")}
+      </button>
+      {open && (
+        <SourceUpdateForm
+          key={documentId}
+          client={client}
+          stackId={stackId}
+          documentId={documentId}
+          filename={filename}
+          onClose={onToggle}
+        />
+      )}
+    </>
+  );
+}
+
+/**
  * The ingest-status surface: start a job, watch it, read what happened.
  *
  * Every notice here names which fact produced it, because the three failure-ish
@@ -93,6 +464,13 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   // ONE panel-level ontology-contract choice, shared by the ingest form, the document
   // ingest action and Recompilar. "" is the ABSENT option: it sends no body key at all.
   const [ontologyContract, setOntologyContract] = useState<"" | OntologyContract>("");
+  /**
+   * WHICH ROW HAS ITS SOURCE-UPDATE FORM OPEN (update-source-in-doc-row S7): one at a time.
+   *
+   * The panel holds only the CHOICE; the form's own state (the chosen file, the last submit) lives
+   * inside the row component that is mounted while its form is the open one.
+   */
+  const [updateOpenId, setUpdateOpenId] = useState<string | null>(null);
   // Included in a write's options only when a contract was chosen, so the default adds
   // no key anywhere (never null, never "persist").
   const contractChoice = ontologyContract ? { ontologyContract } : {};
@@ -317,6 +695,14 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
 
       <section className="jobs-panel__documents" aria-label={ingestText("documentsSectionLabel")}>
         <h3 className="jobs-panel__subtitle">{ingestText("uploadedHeading")}</h3>
+        {/*
+          THE «Actualizar fuente» MICRO-EXPLANATION (update-source-in-doc-row S1/S2): one visible
+          line beside the documents whose rows carry the action, on screen with nothing opened,
+          never a tooltip. It moved here with the act it explains.
+        */}
+        <p className="jobs-panel__hint" data-testid="entity-overrides-update-source-hint">
+          {ingestText("entityOverridesUpdateSourceHint")}
+        </p>
         {ingest.documents.length === 0 ? (
           <p className="jobs-panel__empty">{ingestText("noDocuments")}</p>
         ) : (
@@ -338,7 +724,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
               const recompileJobId = ingest.recompileJobIds[document.id];
               const recompileOutcome = ingest.recompileOutcomes[document.id];
               return (
-                <li key={document.id} className="document-list__row">
+                <li key={document.id} className="document-list__row" data-testid="document-list-row">
                   {mark && (
                     <span
                       className={`document-list__mark document-list__mark--${mark.state}`}
@@ -414,6 +800,26 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       ? ingestText("removing")
                       : ingestText("removeFromWiki")}
                   </button>
+                  {/*
+                    «ACTUALIZAR FUENTE», on THIS row (update-source-in-doc-row S1/S6/S7/S8).
+
+                    The act itself is unchanged — the same multipart PUT of one file to this
+                    document's own path under the Stack this row already writes into — and the
+                    form it opens is drawn INSIDE this `<li>`. The Recompilar handler above is
+                    deliberately untouched (S4/S8); this action only opens its own form.
+                  */}
+                  {stackId !== null && (
+                    <SourceUpdateAction
+                      client={ingest.client}
+                      stackId={stackId}
+                      documentId={document.id}
+                      filename={document.filename}
+                      open={updateOpenId === document.id}
+                      onToggle={() =>
+                        setUpdateOpenId((current) => (current === document.id ? null : document.id))
+                      }
+                    />
+                  )}
                   {/*
                     THE RESULT OF THAT RE-COMPILE, on the row it was asked from.
 

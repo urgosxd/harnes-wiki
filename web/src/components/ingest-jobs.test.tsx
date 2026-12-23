@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
 import { LINT_RUNS_TESTID } from "./lint-runs.tsx";
 import { ApiClient, ApiError, type DocumentIngestState, type ListedDocument } from "../lib/api.ts";
-import { ingestText } from "../lib/ingest-texts.ts";
+import { INGEST_TEXTS, entityOverridesUpdateWikiStateMessage, ingestText } from "../lib/ingest-texts.ts";
 import {
   noticeFor,
   noticeForOutcome,
@@ -3092,5 +3092,913 @@ describe("IngestJobsPanel: the ontology contract option", () => {
     const done = container.querySelector('[data-recompile-state="done"]') as HTMLElement;
     expect(done.textContent).toContain(ingestText("ontologyContractClause")(undefined).trim());
     expect(done.textContent).not.toContain("persist");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// «Actualizar fuente» lives on the DOCUMENT ROW (update-source-in-doc-row S1-S8)
+// ---------------------------------------------------------------------------
+
+/**
+ * WHAT THESE TESTS PIN
+ *
+ * «Actualizar fuente» moved out of the S6 panel and into each document row of this surface. What
+ * has to stay true is the CONTRACT the act always had, now that it is drawn inside the row:
+ *
+ *  - the action is PRESENT in the row and ABSENT from the S6 panel;
+ *  - one form at a time, drawn INSIDE that document's own `<li>`;
+ *  - the wire is the same act: one multipart PUT to the document's own path carrying `file` and
+ *    nothing else, and nothing leaves the browser without the confirmation step;
+ *  - a missing file refuses LOCALLY with zero requests;
+ *  - a refusal is drawn in the sentence of its own code, and a 200 in the shape it published;
+ *  - the per-state copy and the retired-edges notice survive the move.
+ */
+
+const UPDATE_STACK_ID = "0f8b1e42-1111-2222-3333-444455556666";
+const UPDATE_DOC_ID = "d1";
+const OTHER_UPDATE_DOC_ID = "d2";
+
+interface RowSeen {
+  method: string;
+  url: string;
+  body: string | undefined;
+  /** The multipart body a source-update PUT sends; absent for every JSON or GET request. */
+  form?: FormData;
+  contentType: string | undefined;
+}
+
+/** A real `ApiClient` over a recording transport: the row's own call is what is under test. */
+function rowTransport(answer: (request: RowSeen) => Response | Promise<Response>) {
+  const seen: RowSeen[] = [];
+  const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    const form = init?.body instanceof FormData ? init.body : undefined;
+    const request: RowSeen = {
+      method: init?.method ?? "GET",
+      url,
+      body: typeof init?.body === "string" ? init.body : undefined,
+      ...(form === undefined ? {} : { form }),
+      contentType: headers["content-type"],
+    };
+    seen.push(request);
+    return answer(request);
+  });
+  const client = new ApiClient({
+    baseUrl: "/api",
+    headers: () => ({}),
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+  });
+  return { client, seen };
+}
+
+/**
+ * The ingest panel with the documents the hook already listed, over the recording transport.
+ *
+ * The panel's incidental reads (the sibling contradiction and relationship panels) answer empty;
+ * every write goes to `onWrite`, so a stray write shows up in `seen` instead of slipping by.
+ */
+function renderRowPanel(options: {
+  documents?: readonly ListedDocument[];
+  onWrite?: (request: RowSeen) => Response | Promise<Response>;
+}) {
+  const surface = rowTransport((request) => {
+    if (request.method === "PUT") {
+      return options.onWrite
+        ? options.onWrite(request)
+        : jsonResponse({ detail: `unexpected ${request.method} ${request.url}` }, 500);
+    }
+    if (request.url.includes("/relationships")) return jsonResponse({ relationships: [] });
+    if (request.url.includes("/contradictions")) return jsonResponse([]);
+    return jsonResponse({});
+  });
+  render(
+    <IngestJobsPanel
+      ingest={fakeIngest({
+        stackId: UPDATE_STACK_ID,
+        resolvedStackId: UPDATE_STACK_ID,
+        stackIds: [UPDATE_STACK_ID],
+        client: surface.client,
+        documents: [...(options.documents ?? [listedDocument()])],
+      })}
+      onClose={() => {}}
+    />,
+  );
+  return surface;
+}
+
+/** The row of the document with this filename: the row is the unit the action moved into. */
+function rowOf(filename: string): HTMLElement {
+  const rows = screen.getAllByTestId("document-list-row");
+  const found = rows.find((row) => (row.textContent ?? "").includes(filename));
+  expect(found).toBeDefined();
+  return found as HTMLElement;
+}
+
+/** Opens the update form from that row's «Actualizar fuente» button and returns the form. */
+function openUpdateFormOn(row: HTMLElement): HTMLElement {
+  fireEvent.click(within(row).getByTestId("entity-overrides-update-source-open"));
+  return within(row).getByTestId("entity-overrides-document-shared-form");
+}
+
+/**
+ * A `File` living in `FormData`'s own realm, exactly like the browser gives us natively.
+ *
+ * Under this vitest/jsdom setup the global `FormData` is Node's while `new File(...)` is jsdom's,
+ * and `form.append("file", file)` would coerce a jsdom File to the string `"[object File]"`.
+ * Round-tripping one part through a scratch `FormData` reproduces the browser's single-realm
+ * relation, so the transport can be asserted for the file's name, type and bytes.
+ */
+async function shapeUpdateFile(
+  content = "# informe\n\ncontenido v2",
+  name = "informe-v2.md",
+  type = "text/markdown",
+): Promise<File> {
+  const seed = new FormData();
+  const blank = await new Response(content, { headers: { "content-type": type } }).blob();
+  seed.append("file", blank, name);
+  return seed.get("file") as unknown as File;
+}
+
+/** Hands the input the chosen file the way a reader's file picker does, then fires `change`. */
+function chooseUpdateFile(fileInput: HTMLInputElement, file: File): void {
+  Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+  fireEvent.change(fileInput);
+}
+
+function updateInput(container: HTMLElement, testId: string): HTMLInputElement {
+  return within(container).getByTestId(testId) as HTMLInputElement;
+}
+
+function updateResultFields(container: HTMLElement): Array<[string | null, string | null]> {
+  return [...container.querySelectorAll('[data-testid="entity-overrides-update-result-field"]')].map(
+    (node) => [node.getAttribute("data-field"), node.textContent],
+  );
+}
+
+function retiredEdgeEntries(container: HTMLElement): Array<Array<[string | null, string | null]>> {
+  return [...container.querySelectorAll('[data-testid="entity-overrides-update-retired-edge"]')].map(
+    (edge) =>
+      [...edge.querySelectorAll('[data-testid="entity-overrides-update-retired-edge-field"]')].map(
+        (node) => [node.getAttribute("data-field"), node.textContent],
+      ),
+  );
+}
+
+/**
+ * The S7 literal AS IT STOOD before S12-S14 superseded it, copied from the spec and not the key.
+ *
+ * It is pinned here only to prove it is GONE: the per-state copy replaced the single sentence, and
+ * its surviving clause (`la arista retirada deja de servirse en el grafo`) is now the always-visible
+ * retired-edges notice.
+ */
+const SUPERSEDED_HONEST_LITERAL =
+  "la arista retirada deja de servirse en el grafo; la prosa de la pagina se corrige por la via wiki";
+
+/** The surviving clause the notice keeps, verbatim from the spec. */
+const RETIRED_EDGES_NOTICE_LITERAL = "la arista retirada deja de servirse en el grafo";
+
+/** The four sentences the result's per-state copy fixes, copied from the spec and NOT the key. */
+const WIKI_UPDATED_LITERAL =
+  "actualizado; recompilá la página para regenerar la prosa con el botón «Recompilar»";
+const WIKI_NOT_LINKED_LITERAL =
+  "este documento no alimenta una página wiki; la prosa no se regenera desde acá";
+const WIKI_UNCHANGED_LITERAL = "sin cambios: el contenido es idéntico al actual";
+const WIKI_UNKNOWN_LITERAL =
+  "sin estado informado: la respuesta no dice si el documento alimenta una página wiki";
+
+/** The one write the source update is allowed to leave: one PUT to this document's own path. */
+const ONE_PUT = [
+  `PUT /api/stacks/${UPDATE_STACK_ID}/documents/${encodeURIComponent(UPDATE_DOC_ID)}`,
+];
+
+/** Every recorded call that is not a read, as `METHOD url`, so the count is visible. */
+function writeCalls(seen: readonly RowSeen[]): string[] {
+  return seen
+    .filter((entry) => entry.method !== "GET")
+    .map((entry) => `${entry.method} ${entry.url}`);
+}
+
+/** Any compile or ingest request at all: the surface must not trigger one from this act. */
+function compileCalls(seen: readonly RowSeen[]): RowSeen[] {
+  return seen.filter(
+    (entry) =>
+      entry.method === "POST" ||
+      entry.url.includes("/ingest/jobs") ||
+      entry.url.toLowerCase().includes("compile"),
+  );
+}
+
+/** Drives the confirmed source update from the row over a recording transport. */
+async function runConfirmedUpdate(
+  body: unknown,
+): Promise<{ form: HTMLElement; seen: RowSeen[] }> {
+  const { seen } = renderRowPanel({ onWrite: () => jsonResponse(body) });
+  const row = await screen.findByTestId("document-list-row");
+  expect(writeCalls(seen)).toEqual([]);
+  expect(compileCalls(seen)).toEqual([]);
+  const form = openUpdateFormOn(row);
+  expect(writeCalls(seen)).toEqual([]);
+
+  chooseUpdateFile(updateInput(form, "entity-overrides-update-file"), await shapeUpdateFile());
+  fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+  fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
+  return { form, seen };
+}
+
+describe("IngestJobsPanel: «Actualizar fuente» on the document row (S1/S2/S5/S6/S7/S8)", () => {
+  it("shows «Actualizar fuente» on the document row and NOT inside the S6 panel", async () => {
+    const { seen } = renderRowPanel({ documents: [listedDocument()] });
+
+    const row = await screen.findByTestId("document-list-row");
+    expect(row.className).toContain("document-list__row");
+    const button = within(row).getByTestId("entity-overrides-update-source-open");
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.className).toContain("button--small");
+    // The literal the action has always carried, on screen as it is.
+    expect(button.textContent).toBe("Actualizar fuente");
+    expect(button.textContent).toBe(ingestText("entityOverridesUpdateSource"));
+    // The accessible name carries the file, exactly like the sibling row actions.
+    expect(button.getAttribute("aria-label")).toBe(
+      ingestText("entityOverridesUpdateSourceLabel")("contrato.pdf"),
+    );
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+
+    // ABSENT from the S6 panel: no button, no form, and no document listing left there.
+    const s6 = screen.getByTestId("entity-overrides");
+    expect(within(s6).queryByTestId("entity-overrides-update-source-open")).toBeNull();
+    expect(within(s6).queryByTestId("entity-overrides-update-form")).toBeNull();
+    expect(within(s6).queryByTestId("entity-overrides-document-shared-form")).toBeNull();
+    expect(within(s6).queryByTestId("entity-overrides-documents")).toBeNull();
+    expect(within(s6).queryByTestId("entity-overrides-document-row")).toBeNull();
+    expect(s6.textContent).not.toContain("Actualizar fuente");
+
+    // The micro-explanation still rides on screen, once, beside the documents it explains.
+    const hint = screen.getByTestId("entity-overrides-update-source-hint");
+    expect(hint.textContent).toBe(
+      "reemplaza el contenido de este documento y retira las relaciones que ya no se sostienen",
+    );
+    expect(hint.textContent).toBe(ingestText("entityOverridesUpdateSourceHint"));
+    expect(screen.getAllByTestId("entity-overrides-update-source-hint")).toHaveLength(1);
+
+    // Nothing was clicked and nothing was opened: no write of any kind has left.
+    expect(writeCalls(seen)).toEqual([]);
+    expect(screen.queryByTestId("entity-overrides-update-form")).toBeNull();
+  });
+
+  it("opens ONE form INSIDE the clicked row, prefilled with that document, and only one at a time (S7)", async () => {
+    const other = listedDocument({ id: OTHER_UPDATE_DOC_ID, filename: "otro.md" });
+    const { seen } = renderRowPanel({
+      documents: [listedDocument(), other],
+      onWrite: () =>
+        jsonResponse({
+          documentId: OTHER_UPDATE_DOC_ID,
+          sourceHash: "e".repeat(64),
+          chunks: 2,
+          retiredEdges: [],
+          wikiSourceUpdated: true,
+          wikiSource: "updated",
+        }),
+    });
+
+    await waitFor(() => expect(screen.getAllByTestId("document-list-row")).toHaveLength(2));
+    const firstRow = rowOf("contrato.pdf");
+    const secondRow = rowOf("otro.md");
+
+    // «Actualizar fuente» is present in EVERY row with nothing opened or clicked.
+    expect(within(firstRow).getByTestId("entity-overrides-update-source-open").textContent).toBe(
+      "Actualizar fuente",
+    );
+    expect(within(secondRow).getByTestId("entity-overrides-update-source-open").textContent).toBe(
+      "Actualizar fuente",
+    );
+    // No form exists before a row opens it.
+    expect(screen.queryByTestId("entity-overrides-update-form")).toBeNull();
+
+    const before = seen.length;
+    const form = openUpdateFormOn(secondRow);
+
+    // Drawn INSIDE that document's own <li>, and nowhere else.
+    expect(secondRow.contains(form)).toBe(true);
+    expect(firstRow.contains(form)).toBe(false);
+    expect(screen.getAllByTestId("entity-overrides-document-shared-form")).toHaveLength(1);
+    expect(screen.getAllByTestId("entity-overrides-update-form")).toHaveLength(1);
+    expect(
+      within(secondRow).getByTestId("entity-overrides-update-source-open").getAttribute(
+        "aria-expanded",
+      ),
+    ).toBe("true");
+
+    // Prefilled with the CHOSEN document: filename · id.
+    expect(within(form).getByTestId("entity-overrides-shared-form-target").textContent).toBe(
+      `otro.md · ${OTHER_UPDATE_DOC_ID}`,
+    );
+
+    // ONE form at a time: opening the other row's form takes this one out of the DOM.
+    const otherForm = openUpdateFormOn(firstRow);
+    expect(secondRow.contains(otherForm)).toBe(false);
+    expect(firstRow.contains(otherForm)).toBe(true);
+    expect(screen.getAllByTestId("entity-overrides-update-form")).toHaveLength(1);
+    expect(within(otherForm).getByTestId("entity-overrides-shared-form-target").textContent).toBe(
+      `contrato.pdf · ${UPDATE_DOC_ID}`,
+    );
+    // Opening a form sent nothing.
+    expect(seen).toHaveLength(before);
+    expect(writeCalls(seen)).toEqual([]);
+  });
+
+  it("runs the full flow from the row: file -> confirm -> ONE multipart PUT -> outcome", async () => {
+    const sourceHash = "a".repeat(64);
+    const { client, seen } = rowTransport((request) => {
+      if (request.method === "PUT") {
+        return jsonResponse({
+          documentId: UPDATE_DOC_ID,
+          sourceHash,
+          chunks: 7,
+          retiredEdges: [
+            {
+              from: "ent-1",
+              to: "ent-2",
+              type: "depends_on",
+              polarity: "positive",
+              modality: "asserted",
+            },
+            { from: "ent-2", to: "ent-3", type: "mentions", polarity: null, modality: null },
+          ],
+          wikiSourceUpdated: true,
+          wikiSource: "updated",
+        });
+      }
+      if (request.url.includes("/relationships")) return jsonResponse({ relationships: [] });
+      if (request.url.includes("/contradictions")) return jsonResponse([]);
+      return jsonResponse({});
+    });
+    render(
+      <IngestJobsPanel
+        ingest={fakeIngest({
+          stackId: UPDATE_STACK_ID,
+          resolvedStackId: UPDATE_STACK_ID,
+          stackIds: [UPDATE_STACK_ID],
+          client,
+          documents: [listedDocument()],
+        })}
+        onClose={() => {}}
+      />,
+    );
+
+    const row = await screen.findByTestId("document-list-row");
+    const form = openUpdateFormOn(row);
+
+    const file = await shapeUpdateFile();
+    chooseUpdateFile(updateInput(form, "entity-overrides-update-file"), file);
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+
+    // The first submit only asks: nothing has left the browser yet.
+    const prompt = await within(form).findByTestId("entity-overrides-update-confirm-prompt");
+    expect(prompt.textContent).toBe(ingestText("entityOverridesUpdateConfirmPrompt"));
+    expect(prompt.textContent).toContain("REEMPLAZA");
+    expect(prompt.textContent).toContain("mismo id");
+    expect(prompt.textContent).toContain("RETIRA");
+    expect(prompt.textContent).toContain("irreversible");
+    expect(prompt.textContent).toContain("graph_events");
+    expect(writeCalls(seen)).toEqual([]);
+
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-confirm-button"));
+
+    await waitFor(() => expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(1));
+    const put = seen.find((entry) => entry.method === "PUT")!;
+    // The exact wire: the document's own path under the Stack this row writes into.
+    expect(put.url).toBe(`/api/stacks/${UPDATE_STACK_ID}/documents/${encodeURIComponent(UPDATE_DOC_ID)}`);
+    expect(put.body).toBeUndefined();
+    expect(put.contentType).toBeUndefined();
+    // Exactly ONE multipart field, named `file`: no `reason`, no `actor`.
+    expect([...put.form!.keys()]).toEqual(["file"]);
+    const sent = put.form!.get("file") as File;
+    expect(sent).toBe(file);
+    expect(sent.name).toBe("informe-v2.md");
+    expect(sent.type).toBe("text/markdown");
+    expect(await sent.text()).toBe("# informe\n\ncontenido v2");
+    expect(writeCalls(seen)).toEqual(ONE_PUT);
+
+    // THE OUTCOME, inside the same row: hash, chunks, every retired edge, the per-state line.
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    expect(updateResultFields(form)).toEqual([
+      ["sourceHash", `sourceHash: ${sourceHash}`],
+      ["chunks", "chunks: 7"],
+    ]);
+    expect(retiredEdgeEntries(form)).toEqual([
+      [
+        ["from", "from: ent-1"],
+        ["to", "to: ent-2"],
+        ["type", "type: depends_on"],
+        ["polarity", "polarity: positive"],
+        ["modality", "modality: asserted"],
+      ],
+      [
+        ["from", "from: ent-2"],
+        ["to", "to: ent-3"],
+        ["type", "type: mentions"],
+        ["polarity", "polarity: sin valor"],
+        ["modality", "modality: sin valor"],
+      ],
+    ]);
+    const outcome = within(form).getByTestId("entity-overrides-update-outcome");
+    expect(outcome.textContent).not.toContain("null");
+    expect(within(form).getByTestId("entity-overrides-update-wiki-state").textContent).toBe(
+      WIKI_UPDATED_LITERAL,
+    );
+    // The row still holds the form and the result: both live inside the <li>.
+    expect(row.contains(outcome)).toBe(true);
+    // No compile request of any shape travelled with this act.
+    expect(compileCalls(seen)).toEqual([]);
+  });
+
+  it("refuses a submit with no file locally and sends ZERO requests", async () => {
+    const { seen } = renderRowPanel({
+      documents: [listedDocument()],
+      onWrite: () => jsonResponse({ detail: "no debería llegar" }, 500),
+    });
+    const row = await screen.findByTestId("document-list-row");
+    const before = seen.length;
+    const form = openUpdateFormOn(row);
+
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+
+    await waitFor(() =>
+      expect(within(form).getByTestId("entity-overrides-update-validation").textContent).toBe(
+        ingestText("entityOverridesUpdateFileRequired"),
+      ),
+    );
+    expect(seen).toHaveLength(before);
+    expect(writeCalls(seen)).toEqual([]);
+    expect(within(form).queryByTestId("entity-overrides-update-confirm")).toBeNull();
+    expect(within(form).queryByTestId("entity-overrides-update-pending")).toBeNull();
+  });
+
+  it("renders the retired-edges notice as a visible paragraph, and the superseded literal is gone", async () => {
+    renderRowPanel({ documents: [listedDocument()] });
+    const row = await screen.findByTestId("document-list-row");
+    const form = openUpdateFormOn(row);
+
+    const notice = within(form).getByTestId("entity-overrides-update-retired-edges-notice");
+    expect(notice.tagName).toBe("P");
+    expect(notice.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
+    expect(notice.textContent).toBe(ingestText("entityOverridesUpdateRetiredEdgesNotice"));
+    // A visible paragraph, not a tooltip: no `title` carries the sentence instead.
+    expect(notice.getAttribute("title")).toBeNull();
+    // The old full S7 literal is gone from the form, and so are its element and its copy key.
+    expect(form.textContent).not.toContain(SUPERSEDED_HONEST_LITERAL);
+    expect(screen.queryByTestId("entity-overrides-update-honest-notice")).toBeNull();
+    expect("entityOverridesUpdateHonestNotice" in INGEST_TEXTS.es).toBe(false);
+    expect(SUPERSEDED_HONEST_LITERAL).toContain(RETIRED_EDGES_NOTICE_LITERAL);
+  });
+
+  it("cancels the confirmation without sending anything", async () => {
+    const { seen } = renderRowPanel({ documents: [listedDocument()] });
+    const row = await screen.findByTestId("document-list-row");
+    const before = seen.length;
+    const form = openUpdateFormOn(row);
+
+    chooseUpdateFile(updateInput(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    await within(form).findByTestId("entity-overrides-update-confirm");
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-cancel"));
+
+    await waitFor(() =>
+      expect(within(form).queryByTestId("entity-overrides-update-confirm")).toBeNull(),
+    );
+    expect(seen).toHaveLength(before);
+    expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(0);
+  });
+
+  it("closes the form with its own Cancelar control and sends nothing", async () => {
+    const { seen } = renderRowPanel({ documents: [listedDocument()] });
+    const row = await screen.findByTestId("document-list-row");
+    const before = seen.length;
+    const form = openUpdateFormOn(row);
+
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-form-close"));
+
+    await waitFor(() => expect(screen.queryByTestId("entity-overrides-update-form")).toBeNull());
+    expect(seen).toHaveLength(before);
+  });
+
+  it("shows the pending state while the PUT is in flight and the outcome once it answers", async () => {
+    let release: (response: Response) => void = () => {};
+    const deferred = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    renderRowPanel({ documents: [listedDocument()], onWrite: () => deferred });
+    const row = await screen.findByTestId("document-list-row");
+    const form = openUpdateFormOn(row);
+
+    chooseUpdateFile(updateInput(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
+
+    const pending = await within(form).findByTestId("entity-overrides-update-pending");
+    expect(pending.textContent).toBe(ingestText("entityOverridesUpdating"));
+    expect(
+      (within(form).getByTestId("entity-overrides-update-submit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(within(form).queryByTestId("entity-overrides-update-outcome")).toBeNull();
+
+    release(
+      jsonResponse({
+        documentId: UPDATE_DOC_ID,
+        sourceHash: "c".repeat(64),
+        chunks: 2,
+        retiredEdges: [],
+      }),
+    );
+
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    expect(within(form).queryByTestId("entity-overrides-update-pending")).toBeNull();
+    expect(
+      (within(form).getByTestId("entity-overrides-update-submit") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("renders a no-op idempotent 200 as a normal result: hash, chunks and 'sin aristas retiradas'", async () => {
+    const sourceHash = "d".repeat(64);
+    const { form } = await runConfirmedUpdate({
+      documentId: UPDATE_DOC_ID,
+      sourceHash,
+      chunks: 5,
+      retiredEdges: [],
+    });
+
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    expect(updateResultFields(form)).toEqual([
+      ["sourceHash", `sourceHash: ${sourceHash}`],
+      ["chunks", "chunks: 5"],
+    ]);
+    expect(retiredEdgeEntries(form)).toEqual([]);
+    const none = within(form).getByTestId("entity-overrides-update-no-retired-edges");
+    expect(none.textContent).toBe("sin aristas retiradas");
+    expect(within(form).queryByTestId("entity-overrides-update-error")).toBeNull();
+  });
+
+  interface ErrorCase {
+    readonly name: string;
+    readonly status: number;
+    readonly body: unknown;
+    readonly expected: string;
+    readonly mustContain?: readonly string[];
+  }
+
+  const errorCases: readonly ErrorCase[] = [
+    {
+      name: "409 extension_mismatch",
+      status: 409,
+      body: { detail: "file extension does not match", code: "extension_mismatch" },
+      expected: ingestText("entityOverridesUpdateErrorExtensionMismatch"),
+      mustContain: ["MISMA"],
+    },
+    {
+      name: "409 hash_conflict showing existingDocumentId",
+      status: 409,
+      body: {
+        detail: "content already exists",
+        code: "hash_conflict",
+        existingDocumentId: "doc-existing-7",
+      },
+      expected: ingestText("entityOverridesUpdateErrorHashConflict")("doc-existing-7"),
+      mustContain: ["doc-existing-7"],
+    },
+    {
+      name: "413 payload_too_large",
+      status: 413,
+      body: { detail: "payload too large", code: "payload_too_large" },
+      expected: ingestText("entityOverridesUpdateErrorPayloadTooLarge"),
+      mustContain: ["tamaño"],
+    },
+    {
+      name: "404 document_not_found",
+      status: 404,
+      body: { detail: "document not found", code: "document_not_found" },
+      expected: ingestText("entityOverridesUpdateErrorDocumentNotFound"),
+      mustContain: ["document_not_found"],
+    },
+    {
+      name: "404 stack_not_found",
+      status: 404,
+      body: { detail: "stack not found", code: "stack_not_found" },
+      expected: ingestText("entityOverridesUpdateErrorStackNotFound"),
+      mustContain: ["stack_not_found"],
+    },
+    {
+      name: "409 already_superseded",
+      status: 409,
+      body: { detail: "document already superseded", code: "already_superseded" },
+      expected: ingestText("entityOverridesUpdateErrorAlreadySuperseded"),
+      mustContain: ["already_superseded"],
+    },
+    {
+      name: "400 invalid_file",
+      status: 400,
+      body: { detail: "malformed form", code: "invalid_file" },
+      expected: ingestText("entityOverridesUpdateErrorInvalidFile"),
+    },
+    {
+      name: "422 invalid_file",
+      status: 422,
+      body: { detail: "missing file", code: "invalid_file" },
+      expected: ingestText("entityOverridesUpdateErrorInvalidFile"),
+    },
+    {
+      name: "422 pydantic array",
+      status: 422,
+      body: {
+        detail: [
+          {
+            type: "uuid_parsing",
+            loc: ["path", "documentId"],
+            msg: "Input should be a valid UUID",
+            input: "not-a-uuid",
+          },
+        ],
+      },
+      expected: ingestText("entityOverridesUpdateErrorValidation")(
+        "Input should be a valid UUID",
+      ),
+    },
+    {
+      name: "502 ingest_service_error",
+      status: 502,
+      body: { error: "ingest_service_error", message: "upstream unavailable" },
+      expected: ingestText("entityOverridesUpdateErrorIngestService"),
+      mustContain: ["ingest_service_error"],
+    },
+    {
+      name: "401 auth",
+      status: 401,
+      body: { detail: "not authenticated" },
+      expected: ingestText("entityOverridesUpdateErrorUnauthorized"),
+    },
+    {
+      name: "an unknown code falls back to the server's own message",
+      status: 500,
+      body: { detail: "boom inesperado" },
+      expected: ingestText("entityOverridesUpdateErrorUnknown")("boom inesperado"),
+      mustContain: ["boom inesperado"],
+    },
+  ];
+
+  for (const errorCase of errorCases) {
+    it(`renders a clear Spanish message for ${errorCase.name}`, async () => {
+      const { seen } = renderRowPanel({
+        documents: [listedDocument()],
+        onWrite: () => jsonResponse(errorCase.body, errorCase.status),
+      });
+      const row = await screen.findByTestId("document-list-row");
+      const form = openUpdateFormOn(row);
+
+      chooseUpdateFile(updateInput(form, "entity-overrides-update-file"), await shapeUpdateFile());
+      fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+      fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
+
+      const error = await within(form).findByTestId("entity-overrides-update-error");
+      expect(error.textContent).toBe(errorCase.expected);
+      for (const fragment of errorCase.mustContain ?? []) {
+        expect(error.textContent).toContain(fragment);
+      }
+      expect(within(form).queryByTestId("entity-overrides-update-outcome")).toBeNull();
+      // A refusal changed nothing, so nothing is re-read and no second write leaves.
+      expect(writeCalls(seen)).toEqual(ONE_PUT);
+    });
+  }
+
+  interface StateCase {
+    readonly name: string;
+    readonly body: unknown;
+    readonly literal: string;
+    readonly key:
+      | "entityOverridesUpdateWikiStateUpdated"
+      | "entityOverridesUpdateWikiStateNotLinked"
+      | "entityOverridesUpdateWikiStateUnchanged";
+  }
+
+  const stateCases: readonly StateCase[] = [
+    {
+      name: 'the wire token "updated"',
+      body: {
+        documentId: UPDATE_DOC_ID,
+        sourceHash: "1".repeat(64),
+        chunks: 3,
+        retiredEdges: [],
+        wikiSourceUpdated: true,
+        wikiSource: "updated",
+      },
+      literal: WIKI_UPDATED_LITERAL,
+      key: "entityOverridesUpdateWikiStateUpdated",
+    },
+    {
+      name: 'the wire token "not_linked"',
+      body: {
+        documentId: UPDATE_DOC_ID,
+        sourceHash: "2".repeat(64),
+        chunks: 2,
+        retiredEdges: [],
+        wikiSourceUpdated: false,
+        wikiSource: "not_linked",
+      },
+      literal: WIKI_NOT_LINKED_LITERAL,
+      key: "entityOverridesUpdateWikiStateNotLinked",
+    },
+    {
+      name: 'the wire token "unchanged"',
+      body: {
+        documentId: UPDATE_DOC_ID,
+        sourceHash: "3".repeat(64),
+        chunks: 5,
+        retiredEdges: [],
+        wikiSourceUpdated: false,
+        wikiSource: "unchanged",
+      },
+      literal: WIKI_UNCHANGED_LITERAL,
+      key: "entityOverridesUpdateWikiStateUnchanged",
+    },
+  ];
+
+  for (const stateCase of stateCases) {
+    it(`renders the ${stateCase.name} sentence after the result and sends no compile request`, async () => {
+      const { form, seen } = await runConfirmedUpdate(stateCase.body);
+
+      const line = await within(form).findByTestId("entity-overrides-update-wiki-state");
+      expect(line.textContent).toBe(stateCase.literal);
+      expect(ingestText(stateCase.key)).toBe(stateCase.literal);
+
+      // AFTER the 200: exactly ONE PUT, and no compile request of any shape.
+      expect(writeCalls(seen)).toEqual(ONE_PUT);
+      expect(compileCalls(seen)).toEqual([]);
+      expect(seen.filter((entry) => entry.method === "PUT")).toHaveLength(1);
+    });
+  }
+
+  interface FallbackCase {
+    readonly name: string;
+    readonly body: unknown;
+    readonly literal: string;
+  }
+
+  const fallbackCases: readonly FallbackCase[] = [
+    {
+      name: "the boolean fallback true (wikiSource absent)",
+      body: {
+        documentId: UPDATE_DOC_ID,
+        sourceHash: "4".repeat(64),
+        chunks: 3,
+        retiredEdges: [],
+        wikiSourceUpdated: true,
+      },
+      literal: WIKI_UPDATED_LITERAL,
+    },
+    {
+      name: "the boolean fallback false (wikiSource absent)",
+      body: {
+        documentId: UPDATE_DOC_ID,
+        sourceHash: "5".repeat(64),
+        chunks: 1,
+        retiredEdges: [],
+        wikiSourceUpdated: false,
+      },
+      literal: WIKI_NOT_LINKED_LITERAL,
+    },
+  ];
+
+  for (const fallbackCase of fallbackCases) {
+    it(`renders ${fallbackCase.name} and sends no compile request`, async () => {
+      const { form, seen } = await runConfirmedUpdate(fallbackCase.body);
+
+      const line = await within(form).findByTestId("entity-overrides-update-wiki-state");
+      expect(line.textContent).toBe(fallbackCase.literal);
+      expect(writeCalls(seen)).toEqual(ONE_PUT);
+      expect(compileCalls(seen)).toEqual([]);
+    });
+  }
+
+  it("shows the neutral unknown sentence when neither appended field is readable", async () => {
+    const { form, seen } = await runConfirmedUpdate({
+      documentId: UPDATE_DOC_ID,
+      sourceHash: "6".repeat(64),
+      chunks: 4,
+      retiredEdges: [],
+    });
+
+    const line = await within(form).findByTestId("entity-overrides-update-wiki-state");
+    expect(line.textContent).toBe(WIKI_UNKNOWN_LITERAL);
+    expect(ingestText("entityOverridesUpdateWikiStateUnknown")).toBe(WIKI_UNKNOWN_LITERAL);
+    expect(writeCalls(seen)).toEqual(ONE_PUT);
+    expect(compileCalls(seen)).toEqual([]);
+  });
+
+  it("never says «no alimenta una página» for unchanged, and never tells the reader to recompile", async () => {
+    const { form } = await runConfirmedUpdate({
+      documentId: UPDATE_DOC_ID,
+      sourceHash: "7".repeat(64),
+      chunks: 5,
+      retiredEdges: [],
+      wikiSourceUpdated: false,
+      wikiSource: "unchanged",
+    });
+
+    const line = await within(form).findByTestId("entity-overrides-update-wiki-state");
+    expect(line.textContent).toBe(WIKI_UNCHANGED_LITERAL);
+    expect(line.textContent).not.toContain("no alimenta una página");
+    expect(line.textContent).not.toContain("Recompilar");
+    expect(ingestText("entityOverridesUpdateWikiStateNotLinked")).not.toBe(
+      ingestText("entityOverridesUpdateWikiStateUnchanged"),
+    );
+  });
+
+  it("keeps the retired-edges notice visible before and after the result", async () => {
+    const { seen } = renderRowPanel({
+      documents: [listedDocument()],
+      onWrite: () =>
+        jsonResponse({
+          documentId: UPDATE_DOC_ID,
+          sourceHash: "8".repeat(64),
+          chunks: 1,
+          retiredEdges: [],
+          wikiSourceUpdated: true,
+          wikiSource: "updated",
+        }),
+    });
+    const row = await screen.findByTestId("document-list-row");
+    const form = openUpdateFormOn(row);
+
+    const noticeBefore = within(form).getByTestId("entity-overrides-update-retired-edges-notice");
+    expect(noticeBefore.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
+
+    chooseUpdateFile(updateInput(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
+
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    const noticeAfter = within(form).getByTestId("entity-overrides-update-retired-edges-notice");
+    expect(noticeAfter.textContent).toBe(RETIRED_EDGES_NOTICE_LITERAL);
+    // The per-state line sits AFTER the result, not in place of the retired-edges notice.
+    expect(await within(form).findByTestId("entity-overrides-update-wiki-state")).toBeDefined();
+    expect(writeCalls(seen)).toEqual(ONE_PUT);
+    expect(compileCalls(seen)).toEqual([]);
+  });
+
+  it("names the real per-document Recompilar control in the updated copy", () => {
+    expect(ingestText("recompileDocument")).toBe("Recompilar");
+    expect(WIKI_UPDATED_LITERAL).toContain(`«${ingestText("recompileDocument")}»`);
+  });
+
+  it("dispatches each wikiSource state through the texts module, never through the row", () => {
+    expect(entityOverridesUpdateWikiStateMessage("updated")).toBe(WIKI_UPDATED_LITERAL);
+    expect(entityOverridesUpdateWikiStateMessage("not_linked")).toBe(WIKI_NOT_LINKED_LITERAL);
+    expect(entityOverridesUpdateWikiStateMessage("unchanged")).toBe(WIKI_UNCHANGED_LITERAL);
+    expect(entityOverridesUpdateWikiStateMessage(undefined)).toBe(WIKI_UNKNOWN_LITERAL);
+  });
+
+  it("uses the row's resolved Stack (choice-first) for the update PUT (S6)", async () => {
+    const seen: Array<{ method: string; url: string; form?: FormData }> = [];
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      const form = init?.body instanceof FormData ? init.body : undefined;
+      seen.push({ method: init?.method ?? "GET", url, ...(form ? { form } : {}) });
+      if (url.includes("/relationships")) return jsonResponse({ relationships: [] });
+      if (url.includes("/contradictions")) return jsonResponse([]);
+      if (init?.method === "PUT")
+        return jsonResponse({
+          documentId: "d1",
+          sourceHash: "a".repeat(64),
+          chunks: 1,
+          retiredEdges: [],
+          wikiSource: "updated",
+        });
+      return jsonResponse({});
+    });
+    const client = new ApiClient({
+      baseUrl: "/api",
+      headers: () => ({}),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    render(
+      <IngestJobsPanel
+        ingest={fakeIngest({
+          stackId: "stack-link",
+          resolvedStackId: "stack-chosen",
+          stackIds: ["stack-link", "stack-chosen"],
+          client,
+          documents: [listedDocument()],
+        })}
+        onClose={() => {}}
+      />,
+    );
+    const row = await screen.findByTestId("document-list-row");
+    fireEvent.click(within(row).getByTestId("entity-overrides-update-source-open"));
+    const form = within(row).getByTestId("entity-overrides-update-form");
+    chooseUpdateFile(updateInput(form, "entity-overrides-update-file"), await shapeUpdateFile());
+    fireEvent.click(within(form).getByTestId("entity-overrides-update-submit"));
+    fireEvent.click(await within(form).findByTestId("entity-overrides-update-confirm-button"));
+    await waitFor(() => expect(seen.filter((e) => e.method === "PUT")).toHaveLength(1));
+    const put = seen.find((e) => e.method === "PUT")!;
+    expect(put.url).toBe("/api/stacks/stack-chosen/documents/d1");
+    expect([...(put.form?.keys() ?? [])]).toEqual(["file"]);
+    expect(seen.filter((e) => e.method !== "GET")).toHaveLength(1);
   });
 });

@@ -347,6 +347,7 @@ if (inCheckout) {
         "stack-in-prompt.md",
         "ui-improve.md",
         "ui-recompile.md",
+        "update-source-in-doc-row.md",
         "upstream-502-log.md",
         "urlparam-stackId.md",
         "users-with-tokens.md",

@@ -1,25 +1,24 @@
 /**
  * @file src/components/entity-overrides.tsx
- * @description The entity-override surface (S6/S7, restructured by s6-panel-ux): the Stack's
- * source-document listing with the «Actualizar fuente» action visible in every row, and — behind
- * an «Acciones avanzadas» disclosure that starts CLOSED — the Stack's relationship listing with
- * the «Retirar la relación» action.
+ * @description The entity-override surface (S6/S7, restructured by s6-panel-ux and narrowed again by
+ * update-source-in-doc-row): the Stack's relationship listing with the «Retirar la relación»
+ * action, behind an «Acciones avanzadas» disclosure that starts CLOSED.
  *
  * ## Why this is a sibling component and not a change inside `IngestJobView`
  *
  * `IngestJobView`'s contradictions block is INERT by design: it draws what one job's compile
  * reported and carries no control at all, and `ingest-lint-view.test.tsx` pins that absence.
- * Retiring an entity or updating a document source is a DIFFERENT surface, scoped to a STACK and
- * not to a job, so it lives here — a new component receiving the session's own client and the
- * link's Stack as REQUIRED props, mounted as a sibling of `ContradictionActions` beside the ingest
- * panels.
+ * Retiring a relationship is a DIFFERENT surface, scoped to a STACK and not to a job, so it lives
+ * here — a component receiving the session's own client and the link's Stack as REQUIRED props,
+ * mounted as a sibling of `ContradictionActions` beside the ingest panels.
  *
- * ## The default panel: documents first, «Actualizar fuente» in the row (S2/S5/S18)
+ * ## NO document listing here (update-source-in-doc-row S3/S9/S10)
  *
- * The documents section renders immediately after the panel heading, and every document row
- * carries its own «Actualizar fuente» button — visible without opening, toggling or searching for
- * anything. Its one-line micro-explanation (`entity-overrides-update-source-hint`) sits beside the
- * documents list and is on screen with the panel. Everything else lives behind the disclosure.
+ * «Actualizar fuente» and the document rows it acts on moved to the ingest panel's per-document
+ * row (`IngestJobsPanel.tsx`), next to «Ingestar», «Recompilar» and «Quitar del wiki». This panel
+ * therefore carries no document list, no document row and no document GET: the mount-time
+ * `GET /stacks/:stackId/documents` is gone. What stays is the disclosure and its relationships
+ * listing — a heading with content, never an empty one.
  *
  * ## «Acciones avanzadas»: an accessible disclosure that renders NOTHING while closed (S19/S22)
  *
@@ -32,20 +31,19 @@
  *
  * A row button only OPENS its list's single shared form and marks the chosen target; nothing is
  * created per row. The shared relationship form is prefilled with the chosen relationship
- * (`from -> to · type · estado`) and the shared document form with the chosen document
- * (`filename · id`), both drawn through `entity-overrides-shared-form-target`, and every action
- * field and state line of the old per-row forms keeps its own data-testid inside the shared form.
- * No `<form>` is ever nested in a row.
+ * (`from -> to · type · estado`) and drawn through `entity-overrides-shared-form-target`, and every
+ * action field and state line of the old per-row forms keeps its own data-testid inside the shared
+ * form. No `<form>` is ever nested in a row.
  *
  * ## No supersede UI in this panel (S23-S25/S27)
  *
- * This surface offers exactly two acts: «Actualizar fuente» on a document and «Retirar la
- * relación» on a relationship. There is no supersede button, form, `supersededBy` field or label
- * anywhere in it. The supersede transport methods (`ApiClient.supersedeRelationship`,
- * `ApiClient.supersedeDocument`) stay exported in `web/src/lib/api.ts` with their tests, reserved
- * for a future UI, and the BFF, backend and MCP routes stay untouched — they are simply no longer
- * offered here. The derived state still carries the `superseded` word: the wire can still report a
- * superseded row, and its badge is drawn as data with no action offered on it.
+ * This surface offers exactly one act: «Retirar la relación» on a relationship. There is no
+ * supersede button, form, `supersededBy` field or label anywhere in it. The supersede transport
+ * methods (`ApiClient.supersedeRelationship`, `ApiClient.supersedeDocument`) stay exported in
+ * `web/src/lib/api.ts` with their tests, reserved for a future UI, and the BFF, backend and MCP
+ * routes stay untouched — they are simply no longer offered here. The derived state still carries
+ * the `superseded` word: the wire can still report a superseded row, and its badge is drawn as data
+ * with no action offered on it.
  *
  * ## The wire names live in `relationships.ts`, never here (S12)
  *
@@ -56,20 +54,20 @@
  *
  * ## Availability is gated on the wire, never on a guess
  *
- * An action travels by the row's own identity, so the controls exist ONLY where the payload
- * published one: a relationship without a `relationshipId` or a document without an `id` renders
- * its row as data and nothing else. And an action is HIDDEN — not disabled — on a relationship row
- * that is already `retired` or `superseded`: those rows are the outcome of an act that already
- * happened, and offering the same act again would invite a request the server can only refuse.
+ * An action travels by the row's own identity, so the control exists ONLY where the payload
+ * published one: a relationship without a `relationshipId` renders its row as data and nothing
+ * else. And an action is HIDDEN — not disabled — on a relationship row that is already `retired`
+ * or `superseded`: those rows are the outcome of an act that already happened, and offering the
+ * same act again would invite a request the server can only refuse.
  *
  * ## Locally blank is never sent, and a retire is confirmed first
  *
- * Every act requires all of its fields non-blank after trimming (`reason` + `actor` for a retire;
- * a chosen `file` for a source update). The form checks that BEFORE anything leaves the browser:
- * a missing field shows the local sentence and issues NO request — letting the backend answer 422
- * would turn a field the reader forgot into a server refusal about the same form. Retiring is the
- * act that REMOVES the relationship from what is served, so it also has a confirmation step: the
- * first click only asks, and only the confirmation sends the request.
+ * Every act requires all of its fields non-blank after trimming (`reason` + `actor` for a retire).
+ * The form checks that BEFORE anything leaves the browser: a missing field shows the local
+ * sentence and issues NO request — letting the backend answer 422 would turn a field the reader
+ * forgot into a server refusal about the same form. Retiring is the act that REMOVES the
+ * relationship from what is served, so it also has a confirmation step: the first click only asks,
+ * and only the confirmation sends the request.
  *
  * ## `include_retired` starts at `false` and always travels explicitly (S12)
  *
@@ -95,37 +93,19 @@
  * A field the payload did not publish has no element here; an outcome line is the server's own
  * `message`, and a 404 or 409 keeps its `detail` sentence verbatim. Every visible sentence comes
  * from `ingestText` and lives in `web/src/lib/ingest-texts.ts` — the component hardcodes no copy
- * at all. The micro-explanations are visible one-line paragraphs with their own data-testid, not
- * tooltips: retiring is the act that removes the relationship from what is served, and updating a
- * source replaces the document's content and retires the edges the new content no longer supports.
- *
- * ## The source update (S6/S7/S13-S15): file required, confirmed, and a per-state copy
- *
- * The shared document form refuses locally — with ZERO requests — when no file was chosen, and its
- * confirmation step states what the act does before anything travels: it REPLACES the bytes at the
- * same id and RETIRES the edges the new content no longer supports, irreversibly (graph_events is
- * append-only). The 200 is drawn as data (sourceHash, chunks and the retired edges, or "sin
- * aristas retiradas"), the failure as the sentence of its own code.
- *
- * Two lines carry the copy the result earns: the surviving clause of the retired-edges notice is
- * ALWAYS visible inside the update form (the retired edges stop being served whatever happens),
- * and after a successful result the tri-state line is dispatched by `ingest-texts.ts` from the
- * result's own state — this component branches on no state token and decides no wording. The
- * surface sends NO compile request: the sentence names the existing `Recompilar` control, and the
- * reader presses it.
+ * at all. The micro-explanation is a visible one-line paragraph with its own data-testid, not a
+ * tooltip: retiring is the act that removes the relationship from what is served.
  */
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { ApiClient, ApiError } from "../lib/api.ts";
+import { ApiClient } from "../lib/api.ts";
 import {
   relationshipDisplayLabels,
   relationshipState,
-  type DocumentSourceUpdateResult,
   type RelationshipState,
-  type SourceDocument,
   type StackRelationship,
 } from "../lib/relationships.ts";
-import { entityOverridesUpdateWikiStateMessage, ingestText } from "../lib/ingest-texts.ts";
+import { ingestText } from "../lib/ingest-texts.ts";
 import { SpacedParts } from "./spaced-parts.tsx";
 
 /**
@@ -160,20 +140,6 @@ type RetireFormState =
   | { kind: "error"; message: string }
   | { kind: "outcome"; message: string };
 
-/**
- * The last submit of the source update in the shared document form.
- *
- * `confirm` is the step between the submit and the request: a file was chosen, the warning is on
- * screen and NOTHING has been sent yet. `outcome` carries the parsed 200 because the form draws
- * `sourceHash`, `chunks` and the retired edges rather than one sentence.
- */
-type SourceUpdateFormState =
-  | { kind: "invalid" }
-  | { kind: "confirm" }
-  | { kind: "pending" }
-  | { kind: "error"; message: string }
-  | { kind: "outcome"; result: DocumentSourceUpdateResult };
-
 /** The relationship the shared retire form is prefilled with. Nothing is chosen for anybody. */
 interface RetireTarget {
   readonly relationshipId: string;
@@ -181,12 +147,6 @@ interface RetireTarget {
   readonly to: string;
   readonly type: string | undefined;
   readonly state: RelationshipState;
-}
-
-/** The document the shared source-update form is prefilled with. */
-interface UpdateTarget {
-  readonly documentId: string;
-  readonly filename: string | undefined;
 }
 
 /** The retire form's two fields, as the reader has filled them so far. Nothing is prefilled. */
@@ -231,24 +191,6 @@ function searchable(value: string | null | undefined): readonly string[] {
 function refusalOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
-}
-
-/**
- * The source update's refusal, told in the sentence of its own code.
- *
- * `ApiError` carries the envelope's `code` and `existingDocumentId`, so the copy is chosen by the
- * text map and never by the component; an error that is not an `ApiError` keeps its own message.
- */
-function sourceUpdateRefusalOf(error: unknown): string {
-  if (error instanceof ApiError) {
-    return ingestText("entityOverridesUpdateError")(
-      error.status,
-      error.code,
-      error.existingDocumentId,
-      error.message,
-    );
-  }
-  return ingestText("entityOverridesUpdateErrorUnknown")(refusalOf(error));
 }
 
 /**
@@ -305,45 +247,6 @@ function RelationshipStateBadge({ state }: { state: RelationshipState }): ReactE
   );
 }
 
-/** One wire field of a document row. Same rule: what the payload did not publish is not drawn. */
-function DocumentField({ field, value }: { field: string; value: string }): ReactElement {
-  return (
-    <span
-      className="entity-overrides__field"
-      data-testid="entity-overrides-document-field"
-      data-field={field}
-    >
-      {ingestText("entityOverridesFieldRow")(field, value)}
-    </span>
-  );
-}
-
-/** One field of the source update's 200: `sourceHash` and `chunks` are the wire's own names. */
-function UpdateResultField({ field, value }: { field: string; value: string }): ReactElement {
-  return (
-    <span
-      className="entity-overrides__field"
-      data-testid="entity-overrides-update-result-field"
-      data-field={field}
-    >
-      {ingestText("entityOverridesFieldRow")(field, value)}
-    </span>
-  );
-}
-
-/** One field of a retired edge: `from`, `to`, `type`, `polarity` and `modality`, named as sent. */
-function RetiredEdgeField({ field, value }: { field: string; value: string }): ReactElement {
-  return (
-    <span
-      className="entity-overrides__field"
-      data-testid="entity-overrides-update-retired-edge-field"
-      data-field={field}
-    >
-      {ingestText("entityOverridesFieldRow")(field, value)}
-    </span>
-  );
-}
-
 export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
   /**
    * The `include_retired` choice (S12): `false` at mount, because the upstream default is `true`.
@@ -362,20 +265,13 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
   const [relationships, setRelationships] = useState<ListPhase<StackRelationship>>({
     kind: "loading",
   });
-  const [documents, setDocuments] = useState<ListPhase<SourceDocument>>({ kind: "loading" });
-  /** Bumped by a successful act of each listing, so what is on screen is what the server now holds. */
+  /** Bumped by a successful act of its listing, so what is on screen is what the server holds. */
   const [relationshipsReload, setRelationshipsReload] = useState(0);
-  const [documentsReload, setDocumentsReload] = useState(0);
 
   /** The ONE shared retire form: its target, its two fields and the last request it made. */
   const [retireTarget, setRetireTarget] = useState<RetireTarget | null>(null);
   const [retireDraft, setRetireDraft] = useState<RetireDraft>(EMPTY_RETIRE_DRAFT);
   const [retireState, setRetireState] = useState<RetireFormState | undefined>(undefined);
-
-  /** The ONE shared source-update form: its target, the chosen file and the last submit. */
-  const [updateTarget, setUpdateTarget] = useState<UpdateTarget | null>(null);
-  const [updateFile, setUpdateFile] = useState<File | null>(null);
-  const [updateState, setUpdateState] = useState<SourceUpdateFormState | undefined>(undefined);
 
   /**
    * The in-flight guard, as a ref and not as the rendered state.
@@ -407,22 +303,6 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
       cancelled = true;
     };
   }, [client, stackId, includeRetired, relationshipsReload]);
-
-  /* The document listing: on mount and after every successful act of its own. */
-  useEffect(() => {
-    let cancelled = false;
-    client.listStackDocuments(stackId).then(
-      (rows) => {
-        if (!cancelled) setDocuments({ kind: "ready", rows });
-      },
-      (error: unknown) => {
-        if (!cancelled) setDocuments({ kind: "error", message: refusalOf(error) });
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [client, stackId, documentsReload]);
 
   /**
    * One act, from the click to the outcome line.
@@ -521,63 +401,8 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
     );
   };
 
-  /** Opens the shared source-update form on the document a row's button chose. */
-  const openUpdateForm = (row: SourceDocument): void => {
-    if (row.id === undefined) return;
-    setUpdateTarget({ documentId: row.id, filename: row.filename });
-    setUpdateFile(null);
-    setUpdateState(undefined);
-  };
-
-  /** Closes the shared source-update form: the chosen file and the last outcome are gone. */
-  const closeUpdateForm = (): void => {
-    setUpdateTarget(null);
-    setUpdateFile(null);
-    setUpdateState(undefined);
-  };
-
-  /**
-   * The source update's first step: the required file, checked here, and then the confirmation.
-   *
-   * Nothing leaves the browser here. With no file chosen the form shows the local sentence and
-   * offers no confirmation to accept, so the transport is never reached without a file.
-   */
-  const askUpdateSource = (): void => {
-    if (updateTarget === null) return;
-    if (updateFile === null) {
-      setUpdateState({ kind: "invalid" });
-      return;
-    }
-    setUpdateState({ kind: "confirm" });
-  };
-
-  /** The confirmed source update: the only path that sends the PUT, guarded per chosen document. */
-  const updateSource = async (): Promise<void> => {
-    if (updateTarget === null) return;
-    const file = updateFile;
-    if (file === null) {
-      setUpdateState({ kind: "invalid" });
-      return;
-    }
-    const documentId = updateTarget.documentId;
-    const key = `update-source:${documentId}`;
-    if (inFlight.current.has(key)) return;
-    inFlight.current.add(key);
-    setUpdateState({ kind: "pending" });
-    try {
-      const result = await client.updateDocumentSource(stackId, documentId, file);
-      setUpdateState({ kind: "outcome", result });
-    } catch (error: unknown) {
-      setUpdateState({ kind: "error", message: sourceUpdateRefusalOf(error) });
-    } finally {
-      inFlight.current.delete(key);
-    }
-  };
-
   /** The shared retire form's pending flag: while its request is out, its controls are disabled. */
   const retirePending = retireState?.kind === "pending";
-  /** The shared update form's pending flag: while the PUT is out, its controls are disabled. */
-  const updatePending = updateState?.kind === "pending";
 
   /**
    * Every list control resets the page (S13/S29): a changed view starts again at the first 25 rows.
@@ -642,310 +467,6 @@ export function EntityOverrides({ client, stackId }: EntityOverridesProps) {
       aria-label={ingestText("entityOverridesTitle")}
     >
       <h3 className="jobs-panel__subtitle">{ingestText("entityOverridesTitle")}</h3>
-
-      {/*
-        THE DOCUMENT LISTING (S2/S5/S18): first, immediately after the heading, with «Actualizar
-        fuente» visible in every row. A document the listing did not return is not drawn.
-      */}
-      <section
-        className="entity-overrides__documents"
-        data-testid="entity-overrides-documents"
-        aria-label={ingestText("entityOverridesDocumentsTitle")}
-      >
-        <h4 className="entity-overrides__heading">{ingestText("entityOverridesDocumentsTitle")}</h4>
-
-        {/*
-          THE «Actualizar fuente» MICRO-EXPLANATION (S20/S26): one visible line beside the
-          documents actions, on screen with nothing opened, never a tooltip.
-        */}
-        <p className="jobs-panel__hint" data-testid="entity-overrides-update-source-hint">
-          {ingestText("entityOverridesUpdateSourceHint")}
-        </p>
-
-        {documents.kind === "loading" && (
-          <p className="jobs-panel__hint" data-testid="entity-overrides-documents-loading">
-            {ingestText("entityOverridesDocumentsLoading")}
-          </p>
-        )}
-
-        {documents.kind === "error" && (
-          <p
-            className="entity-overrides__notice"
-            role="status"
-            data-testid="entity-overrides-documents-load-error"
-          >
-            {ingestText("entityOverridesDocumentsLoadError")(documents.message)}
-          </p>
-        )}
-
-        {documents.kind === "ready" && documents.rows.length === 0 && (
-          <p className="jobs-panel__hint" data-testid="entity-overrides-documents-empty">
-            {ingestText("entityOverridesDocumentsEmpty")}
-          </p>
-        )}
-
-        {documents.kind === "ready" && documents.rows.length > 0 && (
-          <ul className="entity-overrides__rows">
-            {documents.rows.map((row, position) => {
-              const documentId = row.id;
-              return (
-                <li
-                  key={`${documentId ?? "sin-id"}-${position}`}
-                  className="entity-overrides__row"
-                  data-testid="entity-overrides-document-row"
-                >
-                  <SpacedParts as="p" className="entity-overrides__fields">
-                    {row.filename !== undefined && (
-                      <DocumentField
-                        field={ingestText("entityOverridesFilenameLabel")}
-                        value={row.filename}
-                      />
-                    )}
-                    {row.id !== undefined && (
-                      <DocumentField
-                        field={ingestText("entityOverridesDocumentIdLabel")}
-                        value={row.id}
-                      />
-                    )}
-                  </SpacedParts>
-
-                  {/*
-                    THE ROW'S ONE CONTROL: it only OPENS the shared form below the list. It is
-                    hidden — not disabled — on a document that published no id, because a source
-                    update travels by id.
-                  */}
-                  {documentId !== undefined && (
-                    <button
-                      type="button"
-                      className="button"
-                      data-testid="entity-overrides-update-source-open"
-                      aria-expanded={updateTarget?.documentId === documentId}
-                      onClick={() => openUpdateForm(row)}
-                    >
-                      {ingestText("entityOverridesUpdateSource")}
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
-        {/*
-          THE ONE SHARED SOURCE-UPDATE FORM (S5/S15): rendered once, below the list and outside
-          every row, and only when a row's «Actualizar fuente» button opened it. Its target line
-          names the chosen document, and every field and state line keeps its old data-testid.
-        */}
-        {updateTarget !== null && (
-          <div
-            key={updateTarget.documentId}
-            className="entity-overrides__shared-form"
-            data-testid="entity-overrides-document-shared-form"
-          >
-            <form
-              className="entity-overrides__form"
-              data-testid="entity-overrides-update-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                askUpdateSource();
-              }}
-            >
-              <h5 className="entity-overrides__heading">
-                {ingestText("entityOverridesUpdateSource")}
-              </h5>
-
-              <p className="jobs-panel__hint" data-testid="entity-overrides-shared-form-target">
-                {ingestText("entityOverridesSharedDocumentTarget")(
-                  updateTarget.filename ?? ingestText("entityOverridesUpdateEmptyValue"),
-                  updateTarget.documentId,
-                )}
-              </p>
-
-              {/*
-                THE RETIRED-EDGES NOTICE (S14): always visible inside the update form, never a
-                tooltip. It is the surviving clause of the S7 notice - whatever the result's
-                state, the retired edge stops being served.
-              */}
-              <p
-                className="entity-overrides__notice"
-                data-testid="entity-overrides-update-retired-edges-notice"
-              >
-                {ingestText("entityOverridesUpdateRetiredEdgesNotice")}
-              </p>
-
-              <label className="jobs-panel__field">
-                <span className="jobs-panel__label">
-                  {ingestText("entityOverridesUpdateFileLabel")}
-                </span>
-                <input
-                  type="file"
-                  className="jobs-panel__input"
-                  data-testid="entity-overrides-update-file"
-                  disabled={updatePending}
-                  onChange={(event) => setUpdateFile(event.target.files?.[0] ?? null)}
-                />
-              </label>
-
-              <button
-                type="submit"
-                className="button button--primary"
-                data-testid="entity-overrides-update-submit"
-                disabled={updatePending}
-              >
-                {updatePending
-                  ? ingestText("entityOverridesUpdating")
-                  : ingestText("entityOverridesUpdateSource")}
-              </button>
-
-              {updateState?.kind === "invalid" && (
-                <p
-                  className="entity-overrides__notice"
-                  role="status"
-                  data-testid="entity-overrides-update-validation"
-                >
-                  {ingestText("entityOverridesUpdateFileRequired")}
-                </p>
-              )}
-
-              {updateState?.kind === "confirm" && (
-                <div
-                  className="entity-overrides__confirm"
-                  data-testid="entity-overrides-update-confirm"
-                >
-                  <p role="status" data-testid="entity-overrides-update-confirm-prompt">
-                    {ingestText("entityOverridesUpdateConfirmPrompt")}
-                  </p>
-                  <button
-                    type="button"
-                    className="button button--primary"
-                    data-testid="entity-overrides-update-confirm-button"
-                    disabled={updatePending}
-                    onClick={() => void updateSource()}
-                  >
-                    {ingestText("entityOverridesUpdateConfirm")}
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
-                    data-testid="entity-overrides-update-cancel"
-                    disabled={updatePending}
-                    onClick={() => setUpdateState(undefined)}
-                  >
-                    {ingestText("entityOverridesUpdateCancel")}
-                  </button>
-                </div>
-              )}
-
-              {updateState?.kind === "pending" && (
-                <p
-                  className="entity-overrides__pending"
-                  role="status"
-                  data-testid="entity-overrides-update-pending"
-                >
-                  {ingestText("entityOverridesUpdating")}
-                </p>
-              )}
-
-              {updateState?.kind === "error" && (
-                <p
-                  className="entity-overrides__notice"
-                  role="status"
-                  data-testid="entity-overrides-update-error"
-                >
-                  {updateState.message}
-                </p>
-              )}
-
-              {updateState?.kind === "outcome" && (
-                <div
-                  className="entity-overrides__outcome"
-                  data-testid="entity-overrides-update-outcome"
-                >
-                  <SpacedParts as="p" className="entity-overrides__fields">
-                    <UpdateResultField
-                      field={ingestText("entityOverridesUpdateSourceHashLabel")}
-                      value={updateState.result.sourceHash}
-                    />
-                    <UpdateResultField
-                      field={ingestText("entityOverridesUpdateChunksLabel")}
-                      value={String(updateState.result.chunks)}
-                    />
-                  </SpacedParts>
-
-                  {updateState.result.retiredEdges.length === 0 ? (
-                    <p data-testid="entity-overrides-update-no-retired-edges">
-                      {ingestText("entityOverridesUpdateNoRetiredEdges")}
-                    </p>
-                  ) : (
-                    <div data-testid="entity-overrides-update-retired-edges">
-                      <p>{ingestText("entityOverridesUpdateRetiredEdgesLabel")}</p>
-                      <ul className="entity-overrides__rows">
-                        {updateState.result.retiredEdges.map((edge, position) => (
-                          <li
-                            key={`${edge.from}-${edge.to}-${edge.type}-${position}`}
-                            className="entity-overrides__row"
-                            data-testid="entity-overrides-update-retired-edge"
-                          >
-                            <SpacedParts as="p" className="entity-overrides__fields">
-                              <RetiredEdgeField
-                                field={ingestText("entityOverridesFromLabel")}
-                                value={edge.from}
-                              />
-                              <RetiredEdgeField
-                                field={ingestText("entityOverridesToLabel")}
-                                value={edge.to}
-                              />
-                              <RetiredEdgeField
-                                field={ingestText("entityOverridesTypeLabel")}
-                                value={edge.type}
-                              />
-                              <RetiredEdgeField
-                                field={ingestText("entityOverridesPolarityLabel")}
-                                value={
-                                  edge.polarity ?? ingestText("entityOverridesUpdateEmptyValue")
-                                }
-                              />
-                              <RetiredEdgeField
-                                field={ingestText("entityOverridesModalityLabel")}
-                                value={
-                                  edge.modality ?? ingestText("entityOverridesUpdateEmptyValue")
-                                }
-                              />
-                            </SpacedParts>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {/*
-                    THE PER-STATE SENTENCE (S14), shown AFTER the result. The wording is
-                    dispatched by `ingest-texts.ts` from the result's own state: this component
-                    branches on no state token and chooses no sentence.
-                  */}
-                  <p
-                    className="entity-overrides__outcome"
-                    role="status"
-                    data-testid="entity-overrides-update-wiki-state"
-                  >
-                    {entityOverridesUpdateWikiStateMessage(updateState.result.wikiSource)}
-                  </p>
-                </div>
-              )}
-
-              <button
-                type="button"
-                className="button"
-                data-testid="entity-overrides-update-form-close"
-                disabled={updatePending}
-                onClick={closeUpdateForm}
-              >
-                {ingestText("entityOverridesUpdateCancel")}
-              </button>
-            </form>
-          </div>
-        )}
-      </section>
 
       {/*
         «ACCIONES AVANZADAS» (S19/S22): an accessible disclosure, CLOSED by default. The content
