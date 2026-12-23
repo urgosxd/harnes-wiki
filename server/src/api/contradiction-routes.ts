@@ -67,6 +67,7 @@ import type {
   UpdateDocumentSourceInput,
 } from "../ingest/client.ts";
 import { MAX_UPLOAD_BYTES } from "./document-routes.ts";
+import { logUpstream502 } from "./upstream-502-log.ts";
 
 /**
  * The ten backend calls these routes need, and nothing else.
@@ -250,6 +251,7 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
       sendJson(res, upstream.status, upstream.body ?? {});
       return;
     }
+    logUpstream502({ status: upstream.status, body: upstream.body });
     throw new HttpError(502, "ingest_service_error", `the ingest service answered ${upstream.status}`);
   };
 

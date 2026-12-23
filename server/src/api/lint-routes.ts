@@ -46,6 +46,7 @@ import type { Router } from "../http/router.ts";
 import { HttpError, sendJson } from "../http/router.ts";
 import type { IngestClient } from "../ingest/client.ts";
 import { IngestServiceUnreachable } from "../ingest/client.ts";
+import { logUpstream502 } from "./upstream-502-log.ts";
 
 /**
  * The Stack this request names, as the browser stated it.
@@ -133,6 +134,7 @@ export function registerLintRoutes(router: Router, deps: LintRouteDeps): void {
       sendJson(ctx.res, upstream.status, upstream.body ?? {});
       return;
     }
+    logUpstream502({ status: upstream.status, body: upstream.body });
     throw new HttpError(502, "ingest_service_error", `the ingest service answered ${upstream.status}`);
   });
 }

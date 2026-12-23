@@ -149,3 +149,29 @@ delete and retry, the exact wording of `job_changed`, and the retry `stackId` qu
 S1's trace is a reading of the other repository, not a captured response, which is why the
 adapter forwards the retry payload untouched and reads the new id tolerantly rather than
 depending on a shape nobody here has seen.
+
+L5 (observability: the upstream 5xx that used to vanish, now one stderr line).
+
+Before this change a non-503 upstream 5xx on the ingest proxy (`upstream.status >= 500 &&
+upstream.status !== 503`) became `502 ingest_service_error` and its upstream body was discarded
+without logging anything. It now emits exactly one stderr line through the shared helper
+`server/src/api/upstream-502-log.ts`:
+
+`[ingest-upstream-502] status=<int> method=<METHOD|-> path=<path|-> bytes=<n> truncated=<true|false> body=<value>`
+
+`bytes` is the serialized body length in UTF-16 code units before sanitization; every C0/C1
+control character becomes a space so the record stays on one physical line, the FULL sanitized
+body is then redacted by the declared CLOSED credential surface R1-R5 in
+`odd/tasks/upstream-502-log.md` S4 (credential keys matched by substring — token, secret,
+password, passwd, api-key, api_key, apikey, authorization, credential, auth, cookie, session —
+across quoted/escaped/bracketed/unquoted shapes; Authorization scheme values keep the scheme
+word; bare Bearer tokens of 6+ token characters, bare JWTs and URL userinfo are redacted), and
+only after that is it cut at 2048 characters with the suffix
+`...[truncated N bytes]` (N = sanitized serialized length minus 2048). A binary/non-UTF8 body
+logs `body=[binary]` with only its byte count. These are the exact conventions of
+`odd/tasks/upstream-502-log.md`.
+
+What did NOT change: the client-visible response is still `502 ingest_service_error` with the same
+message, the passthrough condition (`upstream.status < 500 || upstream.status === 503`) still
+forwards the upstream body byte for byte with no log line, and the unreachable-host mapping is
+untouched.

@@ -28,6 +28,7 @@ import type { Router } from "../http/router.ts";
 import { HttpError, sendJson } from "../http/router.ts";
 import type { IngestClient } from "../ingest/client.ts";
 import { IngestServiceUnreachable, newJobId } from "../ingest/client.ts";
+import { logUpstream502 } from "./upstream-502-log.ts";
 
 /**
  * Turns an uploaded document into the reference the ingest service can read.
@@ -270,6 +271,7 @@ export function registerIngestRoutes(router: Router, deps: IngestRouteDeps): voi
       sendJson(res, upstream.status, upstream.body ?? {});
       return;
     }
+    logUpstream502({ status: upstream.status, body: upstream.body });
     throw new HttpError(
       502,
       "ingest_service_error",
@@ -417,6 +419,7 @@ export function registerIngestRoutes(router: Router, deps: IngestRouteDeps): voi
       sendJson(ctx.res, upstream.status, upstream.body ?? {});
       return;
     }
+    logUpstream502({ status: upstream.status, body: upstream.body });
     throw new HttpError(502, "ingest_service_error", `the ingest service answered ${upstream.status}`);
   });
 
