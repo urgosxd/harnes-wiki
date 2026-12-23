@@ -2,7 +2,7 @@
 
 Mover «Actualizar fuente» del panel S6 a la fila del documento en el panel de ingesta, y cambiar «Recompilar» para que use la ruta compile-only del backend en vez de re-ingestar.
 
-Status: in progress
+Status: done
 Branch: feat/update-source-in-doc-row
 Created: 2026-12-23
 Requester: Manager
@@ -43,9 +43,9 @@ S15 (riesgo residual, decision Lead). El adapter aplica su timeout configurado (
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Mover «Actualizar fuente» del panel S6 a la fila del documento en IngestJobsPanel, con tests jsdom y la feature doc + censo | S1-S10 | gentle-ai-worker | pending close-out |
-| T2 | Ruta BFF del compile del stack POST /stacks/:stackId/compile (upstream POST /api/compile?stackId=<stackId>) con tests de stub | S11, S13 | gentle-ai-worker | pending close-out |
-| T3 | «Recompilar» de la fila llama al compile-only y no a /ingest/jobs, con tests | S12-S14 | gentle-ai-worker | pending close-out |
+| T1 | Mover «Actualizar fuente» del panel S6 a la fila del documento en IngestJobsPanel, con tests jsdom y la feature doc + censo | S1-S10 | gentle-ai-worker | d3016c5bf6c4d556b88f7d0a98fec9429428fe2e |
+| T2 | Ruta BFF del compile del stack POST /stacks/:stackId/compile (upstream POST /api/compile?stackId=<stackId>) con tests de stub | S11, S13 | gentle-ai-worker | f6028b17941cefb34368c6d2112e8c01a66bd47c |
+| T3 | «Recompilar» de la fila llama al compile-only y no a /ingest/jobs, con tests | S12-S14 | gentle-ai-worker | 061875ad2f23b67c530d1a7747780796b868fc35 |
 
 ## Supersedes
 
@@ -102,7 +102,7 @@ Asserts cambiados (y por que):
 - `contradiction-actions.test.tsx` y `corpus-lint-panel.test.tsx`: se quita la entrada `GET /api/stacks/:stackId/documents` de la secuencia de GETs de montaje (solo conteo, S10).
 - `ingest-jobs.test.tsx`: se agrega el bloque `IngestJobsPanel: «Actualizar fuente» on the document row (S1/S2/S5/S6/S7/S8)` con los asserts migrados del flujo (presencia en la fila / ausencia en el S6, formulario dentro del `<li>` y uno a la vez, PUT exacto path/metodo/multipart con el file, validacion sin archivo con CERO requests, 12 casos de error, resultado con sourceHash/chunks/aristas retiradas, textos por `wikiSource` y dispatch tri-state, aviso de aristas retiradas, pending, cancelar y cerrar).
 
-Sin commits (lo hace el Lead). Commit: pending close-out.»
+Commit: d3016c5bf6c4d556b88f7d0a98fec9429428fe2e.»
 
 L4 (correccion del Manager al encargo del compile-only, verbatim). «CORRECCION AL ENCARGO DEL COMPILE-ONLY (contrato exacto del backend, recon/compile-only-contract) — aplica ANTES de cerrar/integrar:
 
@@ -135,7 +135,7 @@ Evidencia observada (T2, HEAD `d3016c5bf6c4d556b88f7d0a98fec9429428fe2e` + cambi
 
 Follow-up T2 (misma unit, sin commit): se agrego a `server/test/compile-stack-route.test.ts` el test probe «a client body sent to POST /stacks/:stackId/compile is NOT forwarded upstream (S11)», que manda un body JSON al BFF y afirma que upstream llega con `bodyBytes === 0`, `contentType === null`, path `/api/compile` y `?stackId=s1`; focal del archivo: `# tests 10`, `# pass 10`, `# fail 0`; `cd server && npm run typecheck`: exit 0.
 
-Sin commits (lo hace el Lead). Commit: pending close-out.»
+Commit: f6028b17941cefb34368c6d2112e8c01a66bd47c.»
 
 L7 (cierre de T3; S12, S13 web, S14 web y S15 cubiertos; S11 y S13 server ya en T2). «Recompilar» de la fila ya no crea un job. `web/src/lib/api.ts` suma `compileStack(stackId)`, que manda EXACTAMENTE `POST /api/stacks/<encodeURIComponent(stackId)>/compile` (el prefijo `/api` lo agrega nginx/vite) con `body: undefined` (SIN body, ni `{}`), SIN `content-type` y SIN `x-stack-id`; los unicos headers son los del propio cliente (`headers()` del `ApiClient`). Decision del mapper de errores: se REUTILIZO y ensancho el mapper privado existente `sourceUpdateErrorFrom` (no se agrego un mapper hermano; su doc ahora declara que lo comparten `updateDocumentSource` y `compileStack`), porque ya decodifica el envelope `409 {"error":{"code":"busy","message":"another compile is in progress"}}` como `ApiError` status 409, code `busy` y message verbatim, y conserva las reglas de 404 (`{detail,code}`), 422 (`detail[0].msg`), 503 (`{detail}`) y 502 (`{error:"ingest_service_error",message}`). Shape 200 asumido: `{...CompileResult, dimensions}`, leido tolerantemente por `readStackCompileResult`: `compiled` (boolean), `status` (string no vacio) y `dimensions.source` (`status`, `chunks`, `requests`) SOLO si el payload los publica; nada se inventa. `use-ingest.ts`: `recompileDocument` llama `client.compileStack(stackId)` con el Stack efectivo de siempre (choice-first, link fallback), sin `POST /ingest/jobs`, sin follow de job y sin `refreshList`; conserva `recompilingIds` y `recompileOutcomes`, elimina `recompileJobIds` y el outcome queda `{kind:"done",documentId,result}` | `{kind:"failed",documentId,message}` (sin jobId, sin snapshot seguido, sin ontologyContract); `documentRecompileText` despacha por kind y la guardia `Record` exhaustiva sigue compilando. Copy (`ingest-texts.ts`): se agregan `documentRecompileCompiled` («Recompilacion terminada: compilado.») y `documentRecompileDimensions` (`dimensions: source <status>, <n> chunks`), se reescriben `documentRecompileDone`/`documentRecompileFailed` para el compile sincronico (el 409 busy verbatim llega por `compileRefusalMessage`, que usa `serviceSaid` sin prefijar codigo), y se retiran las claves muertas del job (`documentRecompileStarted`, `documentRecompileRunning`, `documentRecompileNotSucceeded`, `ontologyContractClause`); `recompiling` («Recompilando…») ya existia y es el texto en vuelo. `IngestJobsPanel.tsx`: label «Recompilar», `aria-label` con filename, hooks `data-recompile-state` running/done/failed y `role` status/alert conservados; en vuelo muestra «Recompilando…»; el boton pasa solo `{stackId}` (sin `contractChoice`) y no manda ningun request a `/ingest/jobs` ni a `/documents/<id>/compile`; «Ingestar» y el selector de contrato de ontologia quedan intactos (sus tests siguen verdes).
 
@@ -152,4 +152,24 @@ Evidencia observada (T3, HEAD `f6028b17941cefb34368c6d2112e8c01a66bd47c` + worki
 
 Follow-up T3 (misma unit, sin commit): se agregaron los 4 probes de los verificadores dentro de las superficies permitidas (`web/src/lib/api.test.ts`: solo los headers propios del cliente en el compile body-less, reader tolerante que resuelve `{}` cuando `compiled`/`status`/`dimensions.source` no traen campo legible, y encoding del stackId en un segmento; `web/src/lib/use-ingest.test.ts`: `ontologyContract` ignorado en Recompilar, request body-less; `web/src/components/ingest-jobs.test.tsx`: el contrato elegido sigue llegando al POST de Ingestar de la fila mientras Recompilar de la misma fila queda body-less con dimensions renderizadas); focales `cd web && npx vitest run src/lib/api.test.ts src/lib/use-ingest.test.ts src/components/ingest-jobs.test.tsx`: `Test Files 4 passed (4)` (el filtro tambien matchea `use-ingest.test.tsx`), `Tests 304 passed (304)`; suite web `cd web && npm test`: `Test Files 34 passed (34)`, `Tests 1154 passed (1154)`, 0 fail; `cd web && npm run typecheck`: exit 0.
 
-Sin commits (lo hace el Lead). Commit: pending close-out.»
+Commit: 061875ad2f23b67c530d1a7747780796b868fc35.»
+
+L8 (cierre de la feature: verificacion independiente y close-out documental). Verificador independiente (`gentle-ai-verify`, no el implementador): verdict PASS, sin blockers, S1-S15 cumplidos con evidencia.
+
+Gates observados por ese verificador sobre el head de la rama:
+- `cd web && npm test` x2: las dos corridas 34 files / 1154 passed / 0 failed.
+- `cd web && npm run typecheck`: exit 0.
+- `cd server && npm run typecheck`: exit 0.
+- Focales de server (`compile-stack-route`, `document-source-update`, `contradiction-actions`, `upstream-502-log`, `ingest-controls`, `feature-doc`): 190 tests / 186 pass / 4 fail (los 4 fallos preexistentes de `feature-doc`).
+- Suite completa de server: 723 tests / 623 pass / 5 fail / 95 skipped. Los 5 fallos (los 4 de `feature-doc` + 1 cita rancia de `odd/tasks/ingest-lint-ui.md` en el test de citas) son identicos en la base `f45f4ae4f9d6eef2e0d42337c903fa6a7fc023eb` (711 / 611 / 5 / 95), asi que ninguno es nuevo.
+
+Riesgos residuales (abiertos, registrados, no cerrados):
+1. el document id de la fila viene de `GET /api/documents`, mientras que el antiguo panel S6 usaba `GET /stacks/:stackId/documents`: la equivalencia de identidad no esta probada contra un backend vivo.
+2. el shape 200 del compile `{...CompileResult, dimensions}` es asumido y se lee de forma tolerante.
+3. el compile sincronico esta acotado por `INGEST_API_TIMEOUT_MS` (10 s por defecto).
+
+Advisory no corregido en esta feature (solo se reporta): el copy del titulo del panel S6 `entityOverridesTitle` todavia dice «Acciones sobre relaciones y documentos» aunque la lista de documentos ya salio del panel.
+
+Probes de scratch del verificador deliberadamente NO commiteados: los tres deltas que cubrian ya estan pinneados por tests commiteados o por comportamiento compartido preexistente (que el acto no dispare ningun request KG por-documento esta afirmado en las suites web; el lector tolerante esta pinneado por el test commiteado de campos omitidos; y timeout -> 502 `ingest_service_timeout` viene del mapeo compartido preexistente de `forward()`, cubierto por otros tests de rutas).
+
+Commits finales de la feature: T1 `d3016c5bf6c4d556b88f7d0a98fec9429428fe2e`, T2 `f6028b17941cefb34368c6d2112e8c01a66bd47c`, T3 `061875ad2f23b67c530d1a7747780796b868fc35`, mas este commit de close-out documental (registrado como «this commit»: su SHA todavia no existe al escribirlo). Base: `f45f4ae4f9d6eef2e0d42337c903fa6a7fc023eb`; tres commits, 19 archivos, +2950/-2143.»
