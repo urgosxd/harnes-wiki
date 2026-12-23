@@ -7,7 +7,7 @@ for the new provisional backend fields. The backend contract is PROVISIONAL (bra
 feat/refute-claim, base 3dca1bd3): names may change, so the reading of the new fields is
 isolated in web/src/lib/contradictions.ts (tolerant readers) as the single adjustment point.
 
-Status: in progress
+Status: done
 Branch: feat/refute-claim-ui
 Created: 2026-12-23
 Requester: manager
@@ -50,7 +50,7 @@ S13 (contrato final del backend, verbatim). "VERIFICACION Y AJUSTE FINAL de la U
 | T4 | Refuted badge and evidence (documentId, affected and refuted relationships) in the finding listing | S7, S8, S9 | gentle-ai-worker | 09ee73702c67b54f3d41467f4ae83a7e0d65f283 |
 | T5 | Verification of the whole unit | S9, S11, S12 | gentle-ai-verify | verification-only: verdict S1-S12 MET (S4 out of scope, backend) at 09ee73702c67b54f3d41467f4ae83a7e0d65f283; probe commit 875da7cd068fdfe9f2316e992c0c86b24c8cc0d0 |
 | T6 | Close-out: fill real commit SHAs and record the verifier verdict | S10 | gentle-ai-worker | this close-out commit |
-| T7 | Verify the three UI read/write points against the FINAL backend contract, pin them with tests and adjust only the resolve-result status nullability | S13 | gentle-ai-worker | pending close-out |
+| T7 | Verify the three UI read/write points against the FINAL backend contract, pin them with tests and adjust only the resolve-result status nullability | S13 | gentle-ai-worker | f3c078079dbde05a542bdb43ded77a667772fcb8 |
 
 ## Log
 
@@ -387,3 +387,53 @@ passed / 4 failed (the 4 pre-existing failures only); focused server tests (`cd 
 test/ingest-dimensions-passthrough.test.ts`) 37/37. Slice boundary: T7 only — the one production
 reader widening, its pins and this S13/L8/T7 record; no other T# touched, no commit made.
 Commit: pending close-out.
+
+L9 (T7 close-out: work-unit commit, independent verifier verdict per S13 item and the unit gates).
+This entry closes T7 and with it the whole unit; the header moves back to `Status: done` because
+no pending row remains, T7's Commit cell now carries the real 40-char SHA, and no other T# row,
+S# or earlier Log entry (L1-L8) was rewritten. Slice boundary: docs-only close-out — no production
+code and no test changed in this commit.
+
+T7 work-unit commit: `f3c078079dbde05a542bdb43ded77a667772fcb8` (4 files: this feature document
+`odd/tasks/refute-claim-ui.md`, `web/src/lib/contradictions.ts`,
+`web/src/lib/contradictions.test.ts`, `web/src/components/contradiction-actions.test.tsx`; 265
+insertions, 3 deletions). The whole-unit verification confirmed only in-scope paths were touched
+(the four above, no untracked files) and that the census file `server/test/feature-doc.test.ts`
+is unchanged (`git hash-object` equals `git rev-parse HEAD:server/test/feature-doc.test.ts`).
+
+Independent `gentle-ai-verify` verdict for S13, per item:
+- item 1, body builder: MET. The six non-refuted statuses keep their pre-existing pins at
+  `web/src/components/contradiction-actions.test.tsx:265` (loop over `EXISTING_RESOLVE_STATUSES`)
+  and `:298` (`Object.keys(body)` equals `["status"]`), and the two refuted bodies are pinned at
+  `:1171` and `:1217`.
+- item 2, error details shown verbatim: MET. Seven refusals are pinned through one table-driven
+  loop, each asserting the exact server `detail` rendered as the refusal text.
+- item 3, resolve response reader: MET. Was the only real gap — a published `status: null` was
+  dropped by `textField`, now read with `nullableTextField` like `resolvedAt`; RED->GREEN is
+  reproducible on the committed code (`npx vitest run src/lib/contradictions.test.ts` against the
+  restored HEAD reader: 1 failed | 31 passed, `status: null` missing from the read).
+- item 4, DTO `documentId: null`: MET. No `documentId` row is rendered and no field value is a
+  literal `null` or `undefined`.
+- item 5, refute effect plus HIGH reminder: MET on the UI side (the HIGH reminder row is present
+  and pinned). The backend effect itself is out of scope for this UI branch, same as S4 in T5.
+
+Gates observed by the independent `gentle-ai-verify` run, in a scratch copy of the worktree (with
+`HOME`, `TMPDIR` and `NODE_COMPILE_CACHE` inside the scratch dir): `cd web && npm test` run 2 ->
+34 files / 1144 passed / 0 failed (exit 0). Run 1 in that cold scratch copy exited 1 with 6
+"Test timed out" failures and one `[vitest-pool]: Timeout starting forks runner.` error caused by
+a cold transform cache (`transform 498.17s`) — no assertion failed, and the same command in the
+worktree passed 34 files / 1144 passed / 0 failed twice (the writer's runs). `cd web && npm run
+typecheck` exit 0; `cd server && npm run typecheck` exit 0; feature-doc (`cd server && node
+--experimental-strip-types --test test/feature-doc.test.ts`) 76 tests / 72 passed / 4 failed with
+the same four pre-existing failure names at baseline (verified by running the same command on a
+`git archive` copy of `HEAD~1`); focused server tests (`test/contradiction-actions.test.ts` +
+`test/ingest-dimensions-passthrough.test.ts`) 37/37.
+
+FAILED: only the 4 pre-existing feature-doc failures (chat-mermaid-codeblocks.md pending
+disagreement, its missing census entry, the three legacy documents without header/Tasks, the
+legacy exemption array mismatch) — none caused by this unit. SKIPPED: none. UNPROVEN: the backend
+effect of S13 item 5 (out of scope on this UI branch).
+
+Loose end (outside the repository, not committed): the verifier left scratch dir
+`/tmp/verify-refute-final-C6JbOb` and ship left `/tmp/staged.diff`, `/tmp/worktree.diff`,
+`/tmp/commitmsg.txt`, `/tmp/rawmsg.txt`. Commit: this close-out commit.
