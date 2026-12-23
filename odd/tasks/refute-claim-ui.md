@@ -7,7 +7,7 @@ for the new provisional backend fields. The backend contract is PROVISIONAL (bra
 feat/refute-claim, base 3dca1bd3): names may change, so the reading of the new fields is
 isolated in web/src/lib/contradictions.ts (tolerant readers) as the single adjustment point.
 
-Status: in progress
+Status: done
 Branch: feat/refute-claim-ui
 Created: 2026-12-23
 Requester: manager
@@ -42,12 +42,12 @@ S12 (reporte, verbatim). "Reporta: commits 40-char, diff stat, RED/GREEN crudo, 
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Create this feature document and register it in the feature-doc census; seed ignored node_modules from the primary clone for the gates | S10, S11 | gentle-ai-worker | pending close-out |
-| T2 | Types and tolerant readers for the provisional refuted contract plus the refuted ApiClient resolve body | S1, S2, S3, S4, S5, S8 | gentle-ai-worker | pending close-out |
-| T3 | Refuted action form in ContradictionActions with local non-blank validation, refutedBy subset selector, result notice and texts | S6, S8, S9 | gentle-ai-worker | pending close-out |
-| T4 | Refuted badge and evidence (documentId, affected and refuted relationships) in the finding listing | S7, S8, S9 | gentle-ai-worker | pending close-out |
-| T5 | Verification of the whole unit | S9, S11, S12 | gentle-ai-verify | pending close-out |
-| T6 | Close-out: fill real commit SHAs and record the verifier verdict | S10 | gentle-ai-worker | pending close-out |
+| T1 | Create this feature document and register it in the feature-doc census; seed ignored node_modules from the primary clone for the gates | S10, S11 | gentle-ai-worker | 54c593599dcc52dbfcf8af58cabaa988384a1938 |
+| T2 | Types and tolerant readers for the provisional refuted contract plus the refuted ApiClient resolve body | S1, S2, S3, S4, S5, S8 | gentle-ai-worker | 97e9d846135a7e5d622095747a405d12697d5e8f |
+| T3 | Refuted action form in ContradictionActions with local non-blank validation, refutedBy subset selector, result notice and texts | S6, S8, S9 | gentle-ai-worker | 078514620facad50628ceac7f5be4b010bb63756 |
+| T4 | Refuted badge and evidence (documentId, affected and refuted relationships) in the finding listing | S7, S8, S9 | gentle-ai-worker | 09ee73702c67b54f3d41467f4ae83a7e0d65f283 |
+| T5 | Verification of the whole unit | S9, S11, S12 | gentle-ai-verify | verification-only: verdict S1-S12 MET (S4 out of scope, backend) at 09ee73702c67b54f3d41467f4ae83a7e0d65f283; probe commit 875da7cd068fdfe9f2316e992c0c86b24c8cc0d0 |
+| T6 | Close-out: fill real commit SHAs and record the verifier verdict | S10 | gentle-ai-worker | this close-out commit |
 
 ## Log
 
@@ -243,3 +243,57 @@ typecheck` clean. Scope: no production code changed, and no T# row was touched (
 verification-only and carries no row edit here). Slice boundary: this follow-up belongs to the T5
 verification work unit and closes no new task; the T6 close-out (real SHAs and the verifier verdict)
 remains pending. Commit: pending close-out.
+
+L7 (T6 close-out: real SHAs, verifier verdict per S# and the unit gates). This entry closes T6
+and with it the whole unit; no other T# row, Spec or earlier Log entry was rewritten. The
+close-out document edit itself (header Status, the five Commit cells, this entry) is the T6
+commit. Slice boundary: T6 only — it records the closed work units below and changes no
+production code and no test.
+
+Work units and their commits: T1 `54c593599dcc52dbfcf8af58cabaa988384a1938` (this feature
+document plus its census line in `server/test/feature-doc.test.ts`, and the ignored
+`node_modules` seeds); T2 `97e9d846135a7e5d622095747a405d12697d5e8f` (types and tolerant
+readers in `web/src/lib/contradictions.ts`, the refuted resolve body in `web/src/lib/api.ts`);
+T3 `078514620facad50628ceac7f5be4b010bb63756` (the refuted action form in
+`web/src/components/contradiction-actions.tsx` plus its `ingest-texts.ts` keys); T4
+`09ee73702c67b54f3d41467f4ae83a7e0d65f283` (the refuted badge and the three evidence rows in
+the finding listing); T5 probe follow-up `875da7cd068fdfe9f2316e992c0c86b24c8cc0d0` (the
+independent verifier's durable probe test).
+
+T5 verdict, from the independent `gentle-ai-verify` run at head
+`09ee73702c67b54f3d41467f4ae83a7e0d65f283`: S1 MET, S2 MET, S3 MET, S4 OUT OF SCOPE, S5 MET,
+S6 MET, S7 MET, S8 MET, S9 MET, S10 MET, S11 MET, S12 MET. Scope notes attached to that
+verdict: S4 ("Efecto: misma tx status='refuted' + resolved_at + EdgeRetired por arista +
+ResolutionRecorded; el HIGH block NO se autocierra") is a BACKEND effect and no server code was
+changed in this unit, so it is out of scope here rather than unsatisfied; S3 ("GET
+/stacks/:stackId/contradictions: cada finding gana documentId, affectedRelationshipIds (todas),
+refutedRelationshipIds (subconjunto retirado)") is met on the UI side only — the transport
+and the readers that consume those fields — while the backend route that would publish them
+belongs to the feat/refute-claim unit. S7 is met under the Spec's own wording "y/o donde se
+muestren", per decision D1 recorded in L5: the badge and the evidence live in the STACK FINDING
+LISTING rows of `ContradictionActions`, and `DimensionContradictions` in
+`web/src/components/IngestJobView.tsx` is untouched.
+
+Observed gates (from the verifier's run at `09ee73702c67b54f3d41467f4ae83a7e0d65f283` and
+re-confirmed for the probe follow-up): `cd web && npm test` x2 -> 33 files / 1125 passed / 0
+failed both times; after the probe file landed, `cd web && npm test` -> 34 files / 1133 passed
+/ 0 failed; `cd web && npm run typecheck` exit 0; `cd server && npm run typecheck` exit 0;
+feature-doc (`cd server && node --experimental-strip-types --test test/feature-doc.test.ts`)
+76 tests / 72 passed / 4 failed with the baseline 74/70/4's identical failure names (the
+document-plus-census-line change moved the totals by two tests, the four pre-existing failures
+unchanged); focused server tests `test/contradiction-actions.test.ts` +
+`test/ingest-dimensions-passthrough.test.ts` 37/37. FAILED: the 4 pre-existing feature-doc
+failures only (chat-mermaid-codeblocks.md pending disagreement, its missing census entry, the
+three legacy documents without header/Tasks, the legacy exemption array mismatch) — none of
+them caused by this unit. SKIPPED: none. UNPROVEN: none.
+
+Residual dependency and provisional-contract isolation (S1). The backend route described by
+the provisional contract did not exist in this worktree (branch feat/refute-claim, base
+3dca1bd3, is a separate unit), so every test drives the flow against STUBBED transports and no
+end-to-end call was proven here. The names of the three new finding fields (`documentId`,
+`affectedRelationshipIds`, `refutedRelationshipIds`), of the status literal `"refuted"` and of
+the resolve-result key `refutedRelationshipIds` are isolated in `web/src/lib/contradictions.ts`
+(readers tolerant per D2); if the backend renames them, that module is the single adjustment
+point for the READING side. The DISPLAY literals — the field names rendered as the evidence
+row labels in `web/src/components/contradiction-actions.tsx` — are not read through that
+module and would need the same rename by hand. Commit: this close-out commit.
