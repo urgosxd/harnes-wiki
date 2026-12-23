@@ -2,7 +2,7 @@
 
 Cierre de los dos riesgos residuales de update-source-in-doc-row: resolver el espacio de ids del document id entre el store del BFF y el upstream, y darle al compile sincronico su propio timeout configurable.
 
-Status: in progress
+Status: done
 Branch: fix/document-id-space-and-compile-timeout
 Created: 2026-12-23
 Requester: Manager
@@ -37,9 +37,9 @@ S12 (ODD, gates y alcance). Feature doc nueva odd/tasks/document-id-space-and-co
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Resolver el espacio de ids en el PUT del BFF: mapeo id BFF -> id upstream por listing, passthrough del id upstream, rechazos 409 sin PUT upstream; tests server + feature doc nueva y censo | S1-S7, S12 | gentle-ai-worker | pending close-out |
-| T2 | Timeout propio del compile: COMPILE_API_TIMEOUT_MS (default 180000) usado solo por compileStack; tests y docs de env | S8-S10, S12 | gentle-ai-worker | pending close-out |
-| T3 | entityOverridesTitle -> «Acciones sobre relaciones» con test del label | S11, S12 | gentle-ai-worker | pending close-out |
+| T1 | Resolver el espacio de ids en el PUT del BFF: mapeo id BFF -> id upstream por listing, passthrough del id upstream, rechazos 409 sin PUT upstream; tests server + feature doc nueva y censo | S1-S7, S12 | gentle-ai-worker | 5c1d87b6b28df210bec39a77227b353107d279b1 |
+| T2 | Timeout propio del compile: COMPILE_API_TIMEOUT_MS (default 180000) usado solo por compileStack; tests y docs de env | S8-S10, S12 | gentle-ai-worker | cb449e0ebabf41210812fbd0a3589a20ba14ba96 |
+| T3 | entityOverridesTitle -> «Acciones sobre relaciones» con test del label | S11, S12 | gentle-ai-worker | dbf61f9843d9f223fbddc0acbcb6172530d14014 |
 
 ## Supersedes
 
@@ -121,3 +121,20 @@ Evidencia observada:
 Provision de node_modules: `web/node_modules` no existia en el worktree; se creo como directorio real ignorado con symlinks por entrada hacia `/home/urgosxd/Desktop/ofk/AgentDocumentor/web/node_modules` (264 entradas, precedente de `update-source-in-doc-row.md` L3); `git status --short` no muestra node_modules ni scratch.
 
 Riesgos/limites: `entityOverridesDocumentsTitle` y las demas claves de documentos quedan sin uso (fuera de alcance, S11 solo pide reportarlas); el comentario de `entityOverridesAdvancedToggle` que menciona «the documents list» no se toco por estar fuera de la superficie permitida (solo el comentario de seccion adyacente al valor cambiado).
+
+L5 (cierre de feature; cubre S1-S12: verificacion independiente PASS). Verificador independiente (gentle-ai-verify, no el implementador): verdict PASS, sin blockers, S1-S12 cumplidos con evidencia.
+
+Gates observados por ese verificador sobre el head dbf61f9843d9f223fbddc0acbcb6172530d14014:
+- `cd server && npm run typecheck`: exit 0.
+- Focales de server (document-id-resolution, document-source-update, config, compile-timeout, compile-stack-route, feature-doc): 162 tests / 158 pass / 4 fail (los 4 preexistentes de feature-doc).
+- Suite completa de server: head 770 tests / 670 pass / 5 fail / 95 skipped; base 1176989094f459b101e464b79ac78c588e91855a 723 / 623 / 5 / 95; los MISMOS 5 nombres de fallo (la cita rancia de `odd/tasks/ingest-lint-ui.md` y los 4 estructurales preexistentes de feature-doc): paridad exacta, cero fallas nuevas.
+- `cd web && npm test` x2: las dos corridas 34 files / 1155 passed / 0 failed; `cd web && npm run typecheck`: exit 0.
+- `test/feature-doc.test.ts`: 82 tests / 78 pass / 4 fail (los 4 preexistentes).
+
+Advisories no bloqueantes del verificador: (1) algunas citas de linea de S1 quedaron desfasadas respecto del codigo (la sustancia es correcta); (2) un listing upstream 2xx distinto de 200 se reenvia verbatim sin resolver (el contrato real responde 200, no reproducible con el upstream real); (3) los 4 fallos preexistentes de feature-doc siguen en paridad con la base.
+
+No hubo probes durables nuevos: cada caso de las sondas del verificador mapea a tests ya commiteados.
+
+Commits: T1 5c1d87b6b28df210bec39a77227b353107d279b1, T2 cb449e0ebabf41210812fbd0a3589a20ba14ba96, T3 dbf61f9843d9f223fbddc0acbcb6172530d14014, mas este commit de close-out documental (registrado como "this commit": su SHA todavia no existe al escribirlo). Base 1176989094f459b101e464b79ac78c588e91855a; 3 commits de implementacion + este close-out; en base..HEAD previo al close-out: 18 archivos, +1599/-21.
+
+Nota de alcance y scratch: checkout primario intacto, sin push ni amend, nada en llm-wiki-compiler ni core/par/evidence; `server/node_modules` y `web/node_modules` provisionados como directorios ignorados con symlinks por entrada hacia `/home/urgosxd/Desktop/ofk/AgentDocumentor/{server,web}/node_modules`, no commiteados.
