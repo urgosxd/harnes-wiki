@@ -39,7 +39,7 @@ S12 (ODD, gates y alcance). Feature doc nueva odd/tasks/document-id-space-and-co
 | --- | --- | --- | --- | --- |
 | T1 | Resolver el espacio de ids en el PUT del BFF: mapeo id BFF -> id upstream por listing, passthrough del id upstream, rechazos 409 sin PUT upstream; tests server + feature doc nueva y censo | S1-S7, S12 | gentle-ai-worker | pending close-out |
 | T2 | Timeout propio del compile: COMPILE_API_TIMEOUT_MS (default 180000) usado solo por compileStack; tests y docs de env | S8-S10, S12 | gentle-ai-worker | pending close-out |
-| T3 | entityOverridesTitle -> «Acciones sobre relaciones» con test del label | S11, S12 | gentle-ai-worker | pending |
+| T3 | entityOverridesTitle -> «Acciones sobre relaciones» con test del label | S11, S12 | gentle-ai-worker | pending close-out |
 
 ## Supersedes
 
@@ -103,3 +103,21 @@ Evidencia observada:
 Riesgos/limites: el primer intento de tests de deadline con 50 ms mostro flakiness bajo la suite completa en paralelo (el deadline podia vencer antes de que el stub registrara el request); se subio el margen a 200 ms y se quitaron asserts de path en los casos que vencen a proposito (el path ya lo cubren `compile-stack-route.test.ts` y el caso exitoso). El log scratch de la suite quedo en `/tmp/agentdoc-suite-*.log` fuera del worktree.
 
 Follow-up (probes durables del verificador independiente): se agregaron dos tests — en `server/test/config.test.ts` el rechazo de toda forma no finita o no positiva (`-0`, `Infinity`, `-Infinity`, `1e309`, `1.5e3x`) con `ConfigError` que cita el valor ofensivo y la aceptacion de `1500.5` como positivo finito, y en `server/test/compile-timeout.test.ts` la sonda no-compile (`getJob` con `timeoutMs` 5000 y `compileTimeoutMs` 200 contra un stub que demora 300 ms) esperando 200. Observado: `cd server && node --experimental-strip-types --test test/config.test.ts test/compile-timeout.test.ts` -> tests 17, suites 1, pass 17, fail 0, skipped 0; `cd server && npm run typecheck` -> exit 0.
+
+L4 (cierre de T3; cubre S11 y la parte web de S12; sin commit todavia — el commit de esta unit lo hace el Lead y por eso la fila T3 dice `pending close-out`; frontera del slice: solo la copy del label del panel S6 y su test, sin tocar la resolucion de ids de T1 ni el timeout del compile de T2).
+
+Que se hizo: `web/src/lib/ingest-texts.ts` cambia solo el valor de `entityOverridesTitle` de «Acciones sobre relaciones y documentos» a «Acciones sobre relaciones» (el panel ya no lista documentos); se actualizo tambien el comentario de seccion adyacente que seguia anunciando «the relationship and document listings» a «the relationship listing». La clave `entityOverridesDocumentsTitle` («Documentos de este Stack») NO se elimino: queda muerta y fuera de alcance, solo se reporta. `web/src/components/entity-overrides.test.tsx` suma el bloque `EntityOverrides: the panel heading (S11)` que afirma el literal «Acciones sobre relaciones» en el `h3` del panel y en el `aria-label` de la region, afirma `ingestText("entityOverridesTitle")` igual a ese literal, y afirma que el literal viejo «Acciones sobre relaciones y documentos» ya no aparece en el DOM.
+
+Convention: skill `agentdocumentor-context` aplicado antes de tocar el repo; reglas durables usadas: los textos de UI viven solo en `INGEST_TEXTS` y se consumen via `ingestText(...)` (el test afirma literal y clave, nunca duplica el texto en el componente), el cambio de copy se limita a la clave nombrada sin tocar otras copias ni borrar claves muertas, y los tests de componente van por la interfaz publica (region, `aria-label`, heading) con el `surface()`/`ApiClient` real existente.
+
+Evidencia observada:
+- RED (focal, antes de implementar): `cd web && npx vitest run src/components/entity-overrides.test.tsx` -> Test Files 1 failed (1), Tests 1 failed | 38 passed (39); el fallo es el test nuevo: `expected 'Acciones sobre relaciones y documentos' to be 'Acciones sobre relaciones'`.
+- GREEN (focal): mismo comando -> Test Files 1 passed (1), Tests 39 passed (39).
+- `cd web && npm test` (corrida 1): Test Files 34 passed (34), Tests 1155 passed (1155).
+- `cd web && npm test` (corrida 2): Test Files 34 passed (34), Tests 1155 passed (1155). El baseline de L1 era 34 files / 1154 pass / 0 fail; el +1 es el test nuevo de S11, sin fallas.
+- `cd web && npm run typecheck`: exit 0.
+- `cd server && node --experimental-strip-types --test test/feature-doc.test.ts`: tests 82, pass 78, fail 4; los 4 son los preexistentes de la base (chat-mermaid-codeblocks pendiente/header, censo con docs legacy, reglas estructurales legacy, exencion legacy), sin fallas nuevas.
+
+Provision de node_modules: `web/node_modules` no existia en el worktree; se creo como directorio real ignorado con symlinks por entrada hacia `/home/urgosxd/Desktop/ofk/AgentDocumentor/web/node_modules` (264 entradas, precedente de `update-source-in-doc-row.md` L3); `git status --short` no muestra node_modules ni scratch.
+
+Riesgos/limites: `entityOverridesDocumentsTitle` y las demas claves de documentos quedan sin uso (fuera de alcance, S11 solo pide reportarlas); el comentario de `entityOverridesAdvancedToggle` que menciona «the documents list» no se toco por estar fuera de la superficie permitida (solo el comentario de seccion adyacente al valor cambiado).

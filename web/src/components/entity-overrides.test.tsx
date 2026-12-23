@@ -1235,6 +1235,30 @@ describe("EntityOverrides: the default panel and the «Acciones avanzadas» disc
 });
 
 // ---------------------------------------------------------------------------
+// 5b. The panel heading names only relationships (S11)
+// ---------------------------------------------------------------------------
+
+describe("EntityOverrides: the panel heading (S11)", () => {
+  it("reads «Acciones sobre relaciones»: the panel no longer lists documents", async () => {
+    const { client, seen } = surface({ relationships: [rel()] });
+    render(<EntityOverrides client={client} stackId={STACK_ID} />);
+    await waitFor(() => expect(seen).toHaveLength(1));
+
+    const region = screen.getByTestId("entity-overrides");
+    const heading = within(region).getByRole("heading", { level: 3 });
+
+    expect(heading.textContent).toBe("Acciones sobre relaciones");
+    expect(region.getAttribute("aria-label")).toBe("Acciones sobre relaciones");
+    expect(ingestText("entityOverridesTitle")).toBe("Acciones sobre relaciones");
+
+    // The old heading claimed documents, which this panel no longer lists.
+    expect(heading.textContent).not.toBe("Acciones sobre relaciones y documentos");
+    expect(region.getAttribute("aria-label")).not.toBe("Acciones sobre relaciones y documentos");
+    expect(document.body.innerHTML).not.toContain("Acciones sobre relaciones y documentos");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 6. No supersede UI anywhere
 // ---------------------------------------------------------------------------
 

@@ -1548,10 +1548,10 @@ export const INGEST_TEXTS = {
       `La respuesta no se pudo completar. El servidor dijo: ${said}`,
 
     // -----------------------------------------------------------------------
-    // THE ENTITY OVERRIDE ACTIONS: the relationship and document listings (S6)
+    // THE ENTITY OVERRIDE ACTIONS: the relationship listing (S6)
 
     /** The section's own heading, and the accessible name of the region it draws. */
-    entityOverridesTitle: "Acciones sobre relaciones y documentos",
+    entityOverridesTitle: "Acciones sobre relaciones",
     /** The relationship listing's own heading, and its accessible name. */
     entityOverridesRelationshipsTitle: "Relaciones de este Stack",
     /** The document listing's own heading, and its accessible name. */
