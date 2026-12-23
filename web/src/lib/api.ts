@@ -132,6 +132,31 @@ export interface ConversationDetail extends Conversation {
   messages: Message[];
 }
 
+/**
+ * `dimensions.source`, the report the stack compile publishes for the source dimension.
+ *
+ * Every field is OPTIONAL: this build reads only what the payload publishes and leaves an
+ * omitted field out instead of inventing it.
+ */
+export interface StackCompileSource {
+  status?: string;
+  chunks?: number;
+  requests?: number;
+}
+
+/**
+ * What `POST /stacks/:stackId/compile` answers: the assumed 200 `{...CompileResult, dimensions}`.
+ *
+ * Tolerant by design: `compiled`, `status` and `source` (read from `dimensions.source`) are
+ * published only when the payload carried them. The compile is synchronous and mints no job,
+ * so there is no job id and nothing to follow here.
+ */
+export interface StackCompileResult {
+  compiled?: boolean;
+  status?: string;
+  source?: StackCompileSource;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -900,6 +925,31 @@ export class ApiClient {
   }
 
   /**
+   * Re-compile the Stack's wiki prose from the content already stored (update-source-in-doc-row
+   * S12/S14).
+   *
+   * `POST /stacks/:stackId/compile` is OUR BFF route (the `/api` prefix is added by nginx/vite);
+   * the server proxies it to the host's synchronous `POST /api/compile?stackId=<stackId>`. The
+   * Stack travels as ONE encoded path segment — no `x-stack-id` header on the `/stacks/*` family.
+   *
+   * NO BODY AT ALL, not even `{}`: `json` with `undefined` sends neither a payload nor a
+   * `content-type`. The 200 `{...CompileResult, dimensions}` is read through
+   * `readStackCompileResult`, and refusals go through the same envelope mapper the source update
+   * uses: `409 {"error":{"code":"busy","message":...}}` reaches the caller as `ApiError` with
+   * status 409, code `busy` and the message verbatim; 404, 422, 503 and 502 keep their decoding.
+   */
+  async compileStack(stackId: string): Promise<StackCompileResult> {
+    const body = await this.json<unknown>(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/compile`,
+      undefined,
+      undefined,
+      (response) => this.sourceUpdateErrorFrom(response),
+    );
+    return readStackCompileResult(body);
+  }
+
+  /**
    * One request.
    *
    * `rawBody` exists for uploads: a File must be sent as bytes, not JSON. It is a
@@ -1080,13 +1130,17 @@ export class ApiClient {
   }
 
   /**
-   * An error from the document source update call (S5), told in the backend's own words.
+   * An error from the document source update call (S5) AND the stack compile (S12/S14), told in the
+   * backend's own words.
    *
-   * This one call answers the KG envelope extended additively — `{detail, code}`, plus
-   * `existingDocumentId` on a `409 hash_conflict` — so `detailErrorFrom`'s mapping is not enough:
+   * Both calls answer the KG envelope extended additively — `{detail, code}`, plus
+   * `existingDocumentId` on a `409 hash_conflict` — and/or the ingest envelope
+   * `{error:{code,message}}` / `{error, message}`, so `detailErrorFrom`'s mapping is not enough:
    * that mapper drops `code` (`code === undefined` is pinned by its own callers' tests), and the UI
-   * maps codes to its own copy. This is therefore a NEW mapper used by this call only;
-   * `detailErrorFrom` and `errorFrom` stay byte-identical for every route that already shares them.
+   * maps codes to its own copy. It started as the source update's private mapper and is now SHARED
+   * by exactly these two calls (widened, not duplicated, because the compile's `409 busy` and its
+   * 404/422/503/502 refusals decode through the same rules); `detailErrorFrom` and `errorFrom` stay
+   * byte-identical for every other route that already shares them.
    *
    * The code comes from the envelope first. When the envelope carries none, the unambiguous
    * statuses still name their documented code (`413 payload_too_large`, `400 invalid_file`,
@@ -1224,6 +1278,42 @@ function newJobIdFrom(body: unknown): string | null {
     if (typeof value === "string" && value.trim() !== "") return value.trim();
   }
   return null;
+}
+
+/** Whether a parsed JSON value is a plain object, for tolerant readers. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Read the stack compile's 200 `{...CompileResult, dimensions}` tolerantly.
+ *
+ * Only fields the payload actually published are copied: `compiled` when it is a boolean,
+ * `status` when it is a non-blank string, and `dimensions.source` (its `status`, `chunks` and
+ * `requests`) when it is an object carrying at least one readable field. Nothing is invented and
+ * an unreadable or absent key simply stays out of the result.
+ */
+function readStackCompileResult(body: unknown): StackCompileResult {
+  const result: StackCompileResult = {};
+  if (!isRecord(body)) return result;
+  if (typeof body.compiled === "boolean") result.compiled = body.compiled;
+  if (typeof body.status === "string" && body.status.trim() !== "") result.status = body.status;
+  const dimensions = isRecord(body.dimensions) ? body.dimensions : undefined;
+  const source = dimensions && isRecord(dimensions.source) ? dimensions.source : undefined;
+  if (source) {
+    const readSource: StackCompileSource = {};
+    if (typeof source.status === "string" && source.status.trim() !== "") {
+      readSource.status = source.status;
+    }
+    if (typeof source.chunks === "number" && Number.isFinite(source.chunks)) {
+      readSource.chunks = source.chunks;
+    }
+    if (typeof source.requests === "number" && Number.isFinite(source.requests)) {
+      readSource.requests = source.requests;
+    }
+    if (Object.keys(readSource).length > 0) result.source = readSource;
+  }
+  return result;
 }
 
 /** Derive a conversation title from its first message, as chat products do. */

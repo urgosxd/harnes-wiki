@@ -1577,23 +1577,6 @@ describe("useIngest: the ontology contract travels in the write body (S7)", () =
     await waitFor(() => expect(view.result.current.following).toBe(false));
   });
 
-  it("sends ontologyContract: strict from recompileDocument (Recompilar)", async () => {
-    const { posts, view } = await renderIngest("A");
-
-    await act(async () => {
-      await view.result.current.recompileDocument("d1", { ontologyContract: "strict" });
-    });
-
-    expect(posts()).toHaveLength(1);
-    expect(posts()[0]!.body).toEqual({
-      documentId: "d1",
-      compile: true,
-      stackId: "A",
-      ontologyContract: "strict",
-    });
-    await waitFor(() => expect(view.result.current.following).toBe(false));
-  });
-
   it("copies the effective contract from the 202 into the synthesised activeJob", async () => {
     const seen: Recorded[] = [];
     let releasePoll: (response: Response) => void = () => {};
@@ -1643,5 +1626,190 @@ describe("useIngest: the ontology contract travels in the write body (S7)", () =
       releasePoll(json({ ...SETTLED_JOB, id: "job_202_contract", ontologyContract: "open" }));
     });
     await waitFor(() => expect(view.result.current.activeJob?.ontologyContract).toBe("open"));
+  });
+});
+
+/**
+ * «Recompilar» IS THE SYNC STACK COMPILE NOW (update-source-in-doc-row S12/S13/S14).
+ *
+ * One body-less POST to the BFF's stack compile route and NOTHING else: no
+ * `POST /ingest/jobs`, no job to follow, no KG per-document compile. The outcome is what the
+ * 200 answered (tolerantly) and a refusal is the backend's own words, verbatim.
+ */
+describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", () => {
+  interface CompileCall {
+    method: string;
+    url: string;
+    init: RequestInit;
+  }
+
+  function recordingHarness(
+    answer?: (call: CompileCall) => Response | undefined,
+  ) {
+    const seen: CompileCall[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const call: CompileCall = {
+        method: init?.method ?? "GET",
+        url: String(url),
+        init: init ?? {},
+      };
+      seen.push(call);
+      const custom = answer?.(call);
+      if (custom) return custom;
+      if (call.method === "GET" && call.url.endsWith("/stacks")) {
+        return json({ stackIds: ["A"] });
+      }
+      if (call.method === "GET" && call.url.endsWith("/documents")) {
+        return json({ documents: [] });
+      }
+      return json({ jobs: [] });
+    }) as unknown as typeof fetch;
+    const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
+    return { seen, client };
+  }
+
+  async function renderCompile(
+    answer?: (call: CompileCall) => Response | undefined,
+    stackId: string | null = "A",
+  ) {
+    const h = recordingHarness(answer);
+    const view = renderHook(() => useIngest({ client: h.client, stackId }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+    return { ...h, view };
+  }
+
+  it("sends ONE body-less POST to /api/stacks/<stackId>/compile and touches no /ingest/jobs", async () => {
+    const { seen, view } = await renderCompile((call) =>
+      call.method === "POST" && call.url.includes("/compile")
+        ? json({
+            compiled: true,
+            status: "done",
+            dimensions: { source: { status: "done", chunks: 7 } },
+          })
+        : undefined,
+    );
+    const before = seen.length;
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1", { stackId: "B" });
+    });
+
+    const afterClick = seen.slice(before);
+    expect(afterClick).toHaveLength(1);
+    const [compile] = afterClick;
+    expect(compile!.method).toBe("POST");
+    expect(compile!.url).toBe("/api/stacks/B/compile");
+    expect(compile!.init.body).toBeUndefined();
+    const headers = (compile!.init.headers ?? {}) as Record<string, string>;
+    expect(headers["content-type"]).toBeUndefined();
+    expect(headers["x-stack-id"]).toBeUndefined();
+    expect(afterClick.some((call) => call.url.includes("/ingest/jobs"))).toBe(false);
+    expect(afterClick.some((call) => call.url.includes("/documents/"))).toBe(false);
+    expect(view.result.current.recompilingIds.has("d1")).toBe(false);
+    expect(view.result.current.recompileOutcomes["d1"]).toEqual({
+      kind: "done",
+      documentId: "d1",
+      result: { compiled: true, status: "done", source: { status: "done", chunks: 7 } },
+    });
+  });
+
+  it("falls back to the link's Stack when the call chooses none", async () => {
+    const { seen, view } = await renderCompile((call) =>
+      call.method === "POST" && call.url.includes("/compile")
+        ? json({ compiled: true, dimensions: {} })
+        : undefined,
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    expect(
+      seen.filter((call) => call.method === "POST").map((call) => call.url),
+    ).toEqual(["/api/stacks/A/compile"]);
+  });
+
+  it("sends nothing and reports the unresolved Stack notice when no Stack is named", async () => {
+    const { seen, view } = await renderCompile(undefined, null);
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    expect(seen.filter((call) => !call.url.endsWith("/stacks"))).toEqual([]);
+    expect(view.result.current.pollNotice).toEqual({
+      kind: "error",
+      message: ingestText("unresolvedStackIdNotice"),
+    });
+    expect(view.result.current.recompileOutcomes["d1"]).toBeUndefined();
+    expect(view.result.current.recompilingIds.has("d1")).toBe(false);
+  });
+
+  it("records 409 busy verbatim, with no job id and no follow", async () => {
+    const { seen, view } = await renderCompile((call) =>
+      call.method === "POST" && call.url.includes("/compile")
+        ? json({ error: { code: "busy", message: "another compile is in progress" } }, 409)
+        : undefined,
+    );
+    const before = seen.length;
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    expect(view.result.current.recompileOutcomes["d1"]).toEqual({
+      kind: "failed",
+      documentId: "d1",
+      message: "another compile is in progress",
+    });
+    expect(seen.slice(before).some((call) => call.url.includes("/ingest/jobs"))).toBe(false);
+    expect(view.result.current.recompilingIds.has("d1")).toBe(false);
+  });
+
+  it("records 404 and 422 in the backend's own sentence", async () => {
+    const cases: Array<{ status: number; body: unknown; message: string }> = [
+      {
+        status: 404,
+        body: { detail: "Stack 'A' not found", code: "stack_not_found" },
+        message: "Stack 'A' not found",
+      },
+      { status: 422, body: { detail: [{ msg: "bad" }] }, message: "bad" },
+    ];
+    for (const entry of cases) {
+      const { view } = await renderCompile((call) =>
+        call.method === "POST" && call.url.includes("/compile")
+          ? json(entry.body, entry.status)
+          : undefined,
+      );
+      await act(async () => {
+        await view.result.current.recompileDocument("d1");
+      });
+      expect(view.result.current.recompileOutcomes["d1"]).toEqual({
+        kind: "failed",
+        documentId: "d1",
+        message: entry.message,
+      });
+    }
+  });
+
+  it("clears the previous verdict as soon as a new run is asked for", async () => {
+    let failNext = true;
+    const { view } = await renderCompile((call) => {
+      if (call.method !== "POST" || !call.url.includes("/compile")) return undefined;
+      return failNext
+        ? json({ error: { code: "busy", message: "another compile is in progress" } }, 409)
+        : json({ compiled: true, dimensions: {} });
+    });
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+    expect(view.result.current.recompileOutcomes["d1"]?.kind).toBe("failed");
+
+    failNext = false;
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+    expect(view.result.current.recompileOutcomes["d1"]?.kind).toBe("done");
   });
 });

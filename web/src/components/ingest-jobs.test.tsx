@@ -1231,7 +1231,6 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     ingestDocument: vi.fn(async () => {}),
     recompileDocument: vi.fn(async () => {}),
     recompilingIds: new Set<string>(),
-    recompileJobIds: {},
     recompileOutcomes: {},
     documentsNotice: null,
     jobs: [],
@@ -2655,35 +2654,17 @@ describe("IngestJobsPanel: it announces itself as live while it is open", () => 
 /**
  * RE-COMPILE ONE DOCUMENT FROM ITS ROW, driven through the REAL hook and the REAL client.
  *
- * What a reader of this surface depends on is the pair the assignment names: the STATE
- * (idle/running/done/failed) and the RESULT (what the backend returned). Both live on the
- * wire, so the transport is the only thing stubbed here: the POST body is the one the client
- * actually serialized, the polling is the hook's own follow, and the row's words come from
- * the texts module.
+ * «Recompilar» is the SYNC stack compile now (update-source-in-doc-row S12/S13/S14): ONE
+ * body-less POST to the BFF's `POST /stacks/:stackId/compile`, whose upstream is the host's
+ * `POST /api/compile?stackId=<stackId>`. No `POST /ingest/jobs`, no job to follow and no KG
+ * per-document compile. The transport is the only thing stubbed here, so the path, method,
+ * headers and (absent) body are the ones the client actually sent.
  *
  * The re-compile button is addressed by the accessible name the panel gives it
  * (`recompileDocumentLabel`), never by re-typed Spanish.
  */
 describe("IngestJobsPanel: re-compile a document from its row", () => {
-  const RECOMPILE_JOB_ID = "job_recompile_ui";
-  const RECOMPILE_PATH = "/api/ingest/jobs";
-
-  const runningSnapshot: IngestJob = job({
-    id: RECOMPILE_JOB_ID,
-    ingest: { status: "succeeded", stage: "journaling", attempts: [] },
-    compile: { status: "running", stage: "extraction", progress: null },
-  });
-
-  const settledSnapshot: IngestJob = job({
-    id: RECOMPILE_JOB_ID,
-    ingest: { status: "succeeded", stage: "journaling", attempts: [] },
-    compile: {
-      status: "succeeded",
-      stage: "finalize",
-      progress: null,
-      detail: { chunks: 12, requests: 4 },
-    },
-  });
+  const COMPILE_PATH = "/api/stacks/A/compile";
 
   /** The row's own re-compile control, named the way assistive tech names it. */
   const recompileButton = () =>
@@ -2696,23 +2677,22 @@ describe("IngestJobsPanel: re-compile a document from its row", () => {
     return container.querySelector(`[data-recompile-state="${state}"]`);
   }
 
-  const jobPosts = (seen: Wire[]) =>
-    seen.filter((wire) => wire.method === "POST" && wire.url === RECOMPILE_PATH);
+  const compilePosts = (seen: Wire[]) =>
+    seen.filter((wire) => wire.method === "POST" && wire.url === COMPILE_PATH);
 
   /**
-   * A transport holding one uploaded document.
+   * A transport holding one uploaded document and a HELD compile answer.
    *
-   * `refusal` gets first refusal on every request, which is how the rejection case answers
-   * the POST the way the server answers an unknown Stack. The first poll answers a RUNNING
-   * job and the second is held open on a promise the test releases, so "running" and
-   * "settled" are each observed deterministically instead of racing a timer.
+   * `compileAnswer` gets first refusal on the compile POST, which is how the refusal cases
+   * answer 409/404/422/502. When it answers nothing, the 200 is held open on a promise the
+   * test releases, so the in-flight state and the settled one are each observed
+   * deterministically instead of racing a timer.
    */
-  function scenarioClient(refusal?: (wire: Wire) => Response | undefined) {
+  function scenarioClient(compileAnswer?: (wire: Wire) => Response | undefined) {
     const seen: Wire[] = [];
-    let polls = 0;
-    let releaseSecondPoll: (response: Response) => void = () => {};
-    const secondPoll = new Promise<Response>((resolve) => {
-      releaseSecondPoll = resolve;
+    let releaseCompile: (response: Response) => void = () => {};
+    const pendingCompile = new Promise<Response>((resolve) => {
+      releaseCompile = resolve;
     });
     const fetchImpl = (async (url: string, init?: RequestInit) => {
       const href = String(url);
@@ -2728,101 +2708,114 @@ describe("IngestJobsPanel: re-compile a document from its row", () => {
       };
       seen.push(wire);
 
-      const refused = refusal?.(wire);
-      if (refused) return refused;
-
       if (method === "GET" && href.endsWith("/documents")) {
         return jsonResponse({ documents: [listedDocument()] });
       }
-      if (method === "POST" && href === RECOMPILE_PATH) {
-        return jsonResponse(
-          {
-            jobId: RECOMPILE_JOB_ID,
-            status: "queued",
-            stage: "queued",
-            ingest: { status: "queued", attempts: [] },
-            compile: { status: "queued", progress: null },
-          },
-          202,
-        );
+      if (method === "POST" && href.includes("/compile")) {
+        const custom = compileAnswer?.(wire);
+        if (custom) return custom;
+        return pendingCompile;
       }
-      if (method === "GET" && href.includes(`/ingest/jobs/${RECOMPILE_JOB_ID}`)) {
-        polls += 1;
-        return polls === 1 ? jsonResponse(runningSnapshot) : secondPoll;
+      if (method === "GET" && href.endsWith("/stacks")) {
+        return jsonResponse({ stackIds: ["A"] });
       }
       return jsonResponse({ jobs: [] });
     }) as unknown as typeof fetch;
 
     const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
-    return { client, seen, releaseSecondPoll: (response: Response) => releaseSecondPoll(response) };
+    return { client, seen, releaseCompile: (response: Response) => releaseCompile(response) };
   }
 
-  it("happy path: ONE POST, then running with the job id, then done with the job's own result", async () => {
-    const { client, seen, releaseSecondPoll } = scenarioClient();
+  it("happy path: ONE body-less POST to /api/stacks/<stackId>/compile, in-flight «Recompilando…», then the 200 result with its dimensions", async () => {
+    const { client, seen, releaseCompile } = scenarioClient();
     const { container } = render(<StackPanel client={client} stackId="A" />);
+    const button = await recompileButton();
+    const before = seen.length;
 
-    fireEvent.click(await recompileButton());
+    fireEvent.click(button);
 
-    // ONE write, with the body the server route reads: the document, an explicit compile,
-    // and the Stack this panel is writing into.
-    await waitFor(() => expect(jobPosts(seen)).toHaveLength(1));
-    expect(jobPosts(seen)[0]!.body).toEqual({ documentId: "d1", compile: true, stackId: "A" });
-    // No second spelling of the Stack in the query, and no DELETE anywhere.
-    expect(jobPosts(seen)[0]!.url).not.toContain("?");
-    expect(seen.some((wire) => wire.method === "DELETE")).toBe(false);
+    // ONE write after the click, and it is the stack compile: the Stack in the path, NO body
+    // at all (not even `{}`), no content-type, and nothing else — no job created, no follow,
+    // no KG per-document compile.
+    await waitFor(() => expect(compilePosts(seen)).toHaveLength(1));
+    const afterClick = seen.slice(before);
+    expect(afterClick).toHaveLength(1);
+    const [compile] = compilePosts(seen);
+    expect(compile!.url).toBe(COMPILE_PATH);
+    expect(compile!.method).toBe("POST");
+    expect(compile!.body).toBeUndefined();
+    expect(compile!.headers["content-type"]).toBeUndefined();
+    expect(compile!.headers["x-stack-id"]).toBeUndefined();
+    expect(afterClick.some((wire) => wire.url.includes("/ingest/jobs"))).toBe(false);
+    expect(afterClick.some((wire) => wire.url.includes("/documents/"))).toBe(false);
 
-    // RUNNING: the row says so, names the accepted job, and its own control is out.
+    // IN FLIGHT: the row says «Recompilando…» and its own control is out.
     const running = await waitFor(() => {
       const node = rowState(container, "running");
       expect(node).not.toBeNull();
       return node as HTMLElement;
     });
-    expect(running.textContent).toContain(RECOMPILE_JOB_ID);
-    const button = screen.getByRole("button", {
-      name: ingestText("recompileDocumentLabel")("contrato.pdf"),
-    }) as HTMLButtonElement;
+    expect(running.textContent).toBe(ingestText("recompiling"));
+    expect(running.textContent).toBe("Recompilando…");
     expect(button.disabled).toBe(true);
 
-    // DONE: the poll the hook started for THIS job settles, and the row shows the result
-    // the job returned — its id, the compile status and the counts the payload published.
-    releaseSecondPoll(jsonResponse(settledSnapshot));
+    // DONE: the synchronous 200 answers {compiled, status, dimensions.source} and the row
+    // shows the compiled result plus the published dimensions summary — never a job id.
+    releaseCompile(
+      jsonResponse({
+        compiled: true,
+        status: "done",
+        dimensions: { source: { status: "done", chunks: 7 } },
+      }),
+    );
 
     const done = await waitFor(() => {
       const node = rowState(container, "done");
       expect(node).not.toBeNull();
       return node as HTMLElement;
     });
-    expect(done.textContent).toContain(RECOMPILE_JOB_ID);
-    expect(done.textContent).toContain("succeeded");
-    expect(done.textContent).toContain(ingestText("detailChunks")(12));
-    expect(done.textContent).toContain(ingestText("detailRequests")(4));
+    expect(done.getAttribute("role")).toBe("status");
+    expect(done.textContent).toContain("compilado");
+    expect(done.textContent).toContain("source done");
+    expect(done.textContent).toContain(ingestText("chunkCountWord")(7));
     expect(rowState(container, "running")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(
-      (screen.getByRole("button", {
-        name: ingestText("recompileDocumentLabel")("contrato.pdf"),
-      }) as HTMLButtonElement).disabled,
-    ).toBe(false);
-
-    // THE FOLLOWED JOB'S OWN VIEW: the recompile result reflects in the job detail the panel
-    // already had, not in a second findings subsystem.
-    const compileColumn = screen.getByTestId("dimension-compile");
-    expect(compileColumn.textContent).toContain("succeeded");
-    expect(compileColumn.textContent).toContain(ingestText("detailChunks")(12));
-
-    // Exactly ONE follow of the accepted job, in the Stack it was created in.
-    const polls = seen.filter(
-      (wire) => wire.method === "GET" && wire.url.includes(`/ingest/jobs/${RECOMPILE_JOB_ID}`),
-    );
-    expect(polls.length).toBeGreaterThan(0);
-    for (const poll of polls) expect(poll.url).toBe(`/api/ingest/jobs/${RECOMPILE_JOB_ID}?stackId=A`);
+    expect(button.disabled).toBe(false);
   });
 
-  it("rejection path: a refused POST shows the backend's own words in an alert and follows no job", async () => {
-    const SAID = 'no Stack "A" exists. Ask the service for its Stacks and use one of those.';
+  it("409 busy is shown verbatim in an alert, with no job created and no follow", async () => {
+    const BUSY = "another compile is in progress";
     const { client, seen } = scenarioClient((wire) =>
-      wire.method === "POST" && wire.url === RECOMPILE_PATH
-        ? jsonResponse({ error: { code: "unknown_stack", message: SAID } }, 400)
+      wire.method === "POST" && wire.url === COMPILE_PATH
+        ? jsonResponse({ error: { code: "busy", message: BUSY } }, 409)
+        : undefined,
+    );
+    const { container } = render(<StackPanel client={client} stackId="A" />);
+    const button = await recompileButton();
+    const before = seen.length;
+
+    fireEvent.click(button);
+
+    const failure = await waitFor(() => {
+      const node = rowState(container, "failed");
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(failure.getAttribute("role")).toBe("alert");
+    expect(failure.textContent).toContain(BUSY);
+    expect(rowState(container, "done")).toBeNull();
+    const afterClick = seen.slice(before);
+    expect(afterClick.filter((wire) => wire.method === "POST")).toHaveLength(1);
+    expect(afterClick.some((wire) => wire.url.includes("/ingest/jobs"))).toBe(false);
+    expect(afterClick.some((wire) => wire.url.includes("/documents/"))).toBe(false);
+    expect(button.disabled).toBe(false);
+  });
+
+  it("404 shows the backend's own sentence in an alert", async () => {
+    const SAID = "Stack 'A' not found";
+    const { client } = scenarioClient((wire) =>
+      wire.method === "POST" && wire.url === COMPILE_PATH
+        ? jsonResponse({ detail: SAID, code: "stack_not_found" }, 404)
         : undefined,
     );
     const { container } = render(<StackPanel client={client} stackId="A" />);
@@ -2834,31 +2827,62 @@ describe("IngestJobsPanel: re-compile a document from its row", () => {
       expect(node).not.toBeNull();
       return node as HTMLElement;
     });
-    // The backend's sentence, verbatim, in the element assistive tech announces.
     expect(failure.getAttribute("role")).toBe("alert");
     expect(failure.textContent).toContain(SAID);
-    // A refusal is not a job: nothing was followed, and no verdict claims a compile ran.
-    expect(rowState(container, "done")).toBeNull();
-    expect(
-      seen.some(
-        (wire) => wire.method === "GET" && wire.url.includes(`/ingest/jobs/${RECOMPILE_JOB_ID}`),
-      ),
-    ).toBe(false);
-    // And the control is available again, so the operator can fix the Stack and retry.
-    expect(
-      (screen.getByRole("button", {
-        name: ingestText("recompileDocumentLabel")("contrato.pdf"),
-      }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+  });
+
+  it("422 shows the backend's own sentence in an alert", async () => {
+    const SAID = "bad";
+    const { client } = scenarioClient((wire) =>
+      wire.method === "POST" && wire.url === COMPILE_PATH
+        ? jsonResponse(
+            { detail: [{ type: "string_type", loc: ["query", "stackId"], msg: SAID }] },
+            422,
+          )
+        : undefined,
+    );
+    const { container } = render(<StackPanel client={client} stackId="A" />);
+
+    fireEvent.click(await recompileButton());
+
+    const failure = await waitFor(() => {
+      const node = rowState(container, "failed");
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(failure.getAttribute("role")).toBe("alert");
+    expect(failure.textContent).toContain(SAID);
+  });
+
+  it("a 502 from the BFF shows its message in an alert", async () => {
+    const SAID = "the ingest service answered 500";
+    const { client } = scenarioClient((wire) =>
+      wire.method === "POST" && wire.url === COMPILE_PATH
+        ? jsonResponse({ error: "ingest_service_error", message: SAID }, 502)
+        : undefined,
+    );
+    const { container } = render(<StackPanel client={client} stackId="A" />);
+
+    fireEvent.click(await recompileButton());
+
+    const failure = await waitFor(() => {
+      const node = rowState(container, "failed");
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(failure.getAttribute("role")).toBe("alert");
+    expect(failure.textContent).toContain(SAID);
   });
 });
 
 /**
  * THE ONTOLOGY CONTRACT CHOICE (S7).
  *
- * ONE panel-level control decides the contract for the ingest form and for Recompilar;
- * the default (absent) sends NOTHING at all, and the screen shows the EFFECTIVE contract
- * the payload reported, never the one requested.
+ * ONE panel-level control decides the contract for the ingest form and the document-ingest
+ * action; the default (absent) sends NOTHING at all, and the screen shows the EFFECTIVE
+ * contract the payload reported, never the one requested. «Recompilar» is the sync stack
+ * compile now and takes NO body, so it carries no contract (update-source-in-doc-row S14
+ * supersedes the Recompilar half of ontology-contract-strict-r2 S7).
  */
 describe("IngestJobsPanel: the ontology contract option", () => {
   const contractSelect = () =>
@@ -2870,18 +2894,6 @@ describe("IngestJobsPanel: the ontology contract option", () => {
     });
     fireEvent.click(screen.getByText(ingestText("startIngest")));
   };
-
-  const recompileButton = () =>
-    screen.findByRole("button", {
-      name: ingestText("recompileDocumentLabel")("contrato.pdf"),
-    });
-
-  const withDocument = () =>
-    stackingClient(({ method, url }) =>
-      method === "GET" && url.endsWith("/documents")
-        ? jsonResponse({ documents: [listedDocument()] })
-        : undefined,
-    );
 
   it("offers absent (default), strict and open — no explicit persist", () => {
     const { client } = stackingClient(() => undefined);
@@ -2912,20 +2924,69 @@ describe("IngestJobsPanel: the ontology contract option", () => {
     });
   });
 
-  it("sends ontologyContract: strict from the Recompilar request path", async () => {
-    const { client, posts } = withDocument();
-    render(<StackPanel client={client} stackId="A" />);
+  it("keeps the chosen contract on the row's Ingestar POST while the same row's Recompilar stays body-less (S13/S14)", async () => {
+    const { client, seen, posts } = stackingClient(({ method, url }) => {
+      if (method === "GET" && url.endsWith("/documents")) {
+        return jsonResponse({ documents: [listedDocument()] });
+      }
+      if (method === "POST" && url === "/api/stacks/A/compile") {
+        return jsonResponse({
+          compiled: true,
+          status: "done",
+          dimensions: { source: { status: "done", chunks: 7 } },
+        });
+      }
+      return undefined;
+    });
+    const { container } = render(<StackPanel client={client} stackId="A" />);
 
     fireEvent.change(contractSelect(), { target: { value: "strict" } });
-    fireEvent.click(await recompileButton());
+    const ingestButton = await screen.findByRole("button", {
+      name: ingestText("ingestDocument"),
+    });
+    fireEvent.click(ingestButton);
 
-    await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.body).toEqual({
+    await waitFor(() =>
+      expect(posts().some((wire) => wire.url.endsWith("/ingest/jobs"))).toBe(true),
+    );
+    const jobPost = posts().find((wire) => wire.url.endsWith("/ingest/jobs"))!;
+    expect(jobPost.body).toEqual({
       documentId: "d1",
       compile: true,
       stackId: "A",
       ontologyContract: "strict",
     });
+
+    // Let the accepted job's follow settle, then observe only the Recompilar click.
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    const before = seen.length;
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: ingestText("recompileDocumentLabel")("contrato.pdf"),
+      }),
+    );
+
+    const done = await waitFor(() => {
+      const node = container.querySelector('[data-recompile-state="done"]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    const afterClick = seen.slice(before);
+    const compilePosts = afterClick.filter(
+      (wire) => wire.method === "POST" && wire.url === "/api/stacks/A/compile",
+    );
+    expect(compilePosts).toHaveLength(1);
+    expect(compilePosts[0]!.body).toBeUndefined();
+    expect(compilePosts[0]!.headers["content-type"]).toBeUndefined();
+    expect(compilePosts[0]!.headers["x-stack-id"]).toBeUndefined();
+    expect(
+      afterClick.some(
+        (wire) => wire.method === "POST" && wire.url.includes("/ingest/jobs"),
+      ),
+    ).toBe(false);
+    expect(afterClick.some((wire) => wire.url.includes("/documents/"))).toBe(false);
+    expect(done.textContent).toContain("source done");
+    expect(done.textContent).toContain(ingestText("chunkCountWord")(7));
   });
 
   it("with the default selection the form body carries no ontologyContract key at all", async () => {
@@ -2933,16 +2994,6 @@ describe("IngestJobsPanel: the ontology contract option", () => {
     render(<StackPanel client={client} stackId="A" />);
 
     submitSource("https://example.com/a");
-
-    await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]!.body).not.toHaveProperty("ontologyContract");
-  });
-
-  it("with the default selection the Recompilar body carries no ontologyContract key at all", async () => {
-    const { client, posts } = withDocument();
-    render(<StackPanel client={client} stackId="A" />);
-
-    fireEvent.click(await recompileButton());
 
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]!.body).not.toHaveProperty("ontologyContract");
@@ -2978,80 +3029,6 @@ describe("IngestJobsPanel: the ontology contract option", () => {
     expect(shown.textContent).not.toContain("strict");
   });
 
-  function effectiveRecompileClient(snapshot: IngestJob) {
-    return stackingClient(({ method, url }) => {
-      if (method === "GET" && url.endsWith("/documents")) {
-        return jsonResponse({ documents: [listedDocument()] });
-      }
-      if (method === "POST" && url.endsWith("/ingest/jobs")) {
-        return jsonResponse(
-          {
-            jobId: snapshot.id,
-            status: "queued",
-            stage: "queued",
-            ingest: { status: "queued", attempts: [] },
-            compile: { status: "queued", progress: null },
-            ontologyContract: "open",
-          },
-          202,
-        );
-      }
-      if (method === "GET" && url.includes(`/ingest/jobs/${snapshot.id}`)) {
-        return jsonResponse(snapshot);
-      }
-      return undefined;
-    });
-  }
-
-  it("a Recompilar that settles done shows the EFFECTIVE contract from the followed snapshot", async () => {
-    const snapshot: IngestJob = {
-      ...SETTLED_JOB,
-      id: "job_recompile_effective",
-      ontologyContract: "open",
-    };
-    const { client } = effectiveRecompileClient(snapshot);
-    const { container } = render(<StackPanel client={client} stackId="A" />);
-
-    fireEvent.change(contractSelect(), { target: { value: "strict" } });
-    fireEvent.click(await recompileButton());
-
-    const done = await waitFor(() => {
-      const node = container.querySelector('[data-recompile-state="done"]');
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(done.textContent).toContain(ingestText("ontologyContractClause")("open").trim());
-    expect(done.textContent).not.toContain("strict");
-  });
-
-  it("a Recompilar that settles failed shows the EFFECTIVE contract from the followed snapshot", async () => {
-    const snapshot: IngestJob = {
-      ...SETTLED_JOB,
-      id: "job_recompile_failed_effective",
-      compile: {
-        status: "failed",
-        stage: "extraction",
-        progress: null,
-        error: "compile blew up",
-      },
-      ontologyContract: "open",
-    };
-    const { client } = effectiveRecompileClient(snapshot);
-    const { container } = render(<StackPanel client={client} stackId="A" />);
-
-    fireEvent.change(contractSelect(), { target: { value: "strict" } });
-    fireEvent.click(await recompileButton());
-
-    const failed = await waitFor(() => {
-      const node = container.querySelector('[data-recompile-state="failed"]');
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(failed.getAttribute("role")).toBe("alert");
-    expect(failed.textContent).toContain(ingestText("ontologyContractClause")("open").trim());
-    expect(failed.textContent).not.toContain("strict");
-  });
-
   it("a legacy row whose payload omits ontologyContract states the absence and invents no value", () => {
     const legacy = job({
       ingest: { status: "succeeded", attempts: [] },
@@ -3071,28 +3048,6 @@ describe("IngestJobsPanel: the ontology contract option", () => {
     expect(shown.textContent).not.toContain("strict");
   });
 
-  it("a legacy Recompilar outcome without ontologyContract states the absence", () => {
-    const outcome = {
-      kind: "done" as const,
-      documentId: "d1",
-      jobId: "job_legacy_done",
-      ingestStatus: "succeeded" as const,
-      compileStatus: "succeeded" as const,
-    };
-    const { container } = render(
-      <IngestJobsPanel
-        ingest={fakeIngest({
-          documents: [listedDocument()],
-          recompileOutcomes: { d1: outcome },
-        })}
-        onClose={() => {}}
-      />,
-    );
-
-    const done = container.querySelector('[data-recompile-state="done"]') as HTMLElement;
-    expect(done.textContent).toContain(ingestText("ontologyContractClause")(undefined).trim());
-    expect(done.textContent).not.toContain("persist");
-  });
 });
 
 // ---------------------------------------------------------------------------

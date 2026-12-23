@@ -1973,3 +1973,201 @@ describe("document source update: the appended wiki-source fields (S12/S13)", ()
     });
   });
 });
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * «Recompilar» calls OUR BFF's stack compile route — `POST /stacks/:stackId/compile` — instead
+ * of creating an ingest job (update-source-in-doc-row S12/S14). The facts that can break
+ * silently are all on the wire:
+ *
+ *  - the Stack travels in the path as ONE percent-encoded segment, never as `x-stack-id`;
+ *  - NO body at all (not even `{}`) and no `content-type`;
+ *  - the assumed 200 `{...CompileResult, dimensions}` is read tolerantly, publishing
+ *    `dimensions.source` when present and never inventing a field the payload omitted;
+ *  - a `409 busy` envelope reaches the caller with status 409, code `busy` and the message
+ *    verbatim, while 404, 422, 503 and 502 keep the decoding the source update already uses.
+ */
+describe("stack compile (update-source-in-doc-row S12/S14)", () => {
+  const reply = (status: number, body: unknown): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  async function caught(promise: Promise<unknown>): Promise<ApiError> {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof ApiError) return error;
+      throw error;
+    }
+    throw new Error("expected the call to reject");
+  }
+
+  it("POSTs /stacks/<encoded stackId>/compile with NO body, no content-type and no x-stack-id", async () => {
+    const seen: Array<[string, RequestInit]> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push([url, init ?? {}]);
+      return reply(200, {
+        compiled: true,
+        status: "done",
+        dimensions: { source: { status: "done", chunks: 7 } },
+      });
+    });
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await api.compileStack("stack/1 2");
+
+    expect(seen).toHaveLength(1);
+    const [url, init] = seen[0]!;
+    expect(url).toBe("/api/stacks/stack%2F1%202/compile");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    expect(headers["content-type"]).toBeUndefined();
+    expect(headers["x-stack-id"]).toBeUndefined();
+  });
+
+  it("reads the 200 {...CompileResult, dimensions} answer, publishing dimensions.source when present", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        compiled: true,
+        status: "done",
+        dimensions: { source: { status: "done", chunks: 7, requests: 2 } },
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.compileStack("s1")).resolves.toEqual({
+      compiled: true,
+      status: "done",
+      source: { status: "done", chunks: 7, requests: 2 },
+    });
+  });
+
+  it("tolerates a 200 that omits compiled, status and dimensions — never inventing fields", async () => {
+    const fetchMock = vi.fn(async () => reply(200, {}));
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.compileStack("s1")).resolves.toEqual({});
+  });
+
+  it("decodes 409 busy with status 409, code 'busy' and the message verbatim", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(409, { error: { code: "busy", message: "another compile is in progress" } }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    const error = await caught(api.compileStack("s1"));
+    expect(error).toMatchObject({
+      status: 409,
+      code: "busy",
+      message: "another compile is in progress",
+    });
+  });
+
+  it("keeps the existing decoding for 404, 422, 503 and 502", async () => {
+    const cases: Array<{
+      status: number;
+      body: unknown;
+      code: string | undefined;
+      message: string;
+    }> = [
+      {
+        status: 404,
+        body: { detail: "Stack 's1' not found", code: "stack_not_found" },
+        code: "stack_not_found",
+        message: "Stack 's1' not found",
+      },
+      {
+        status: 422,
+        body: { detail: [{ type: "string_type", loc: ["query", "stackId"], msg: "bad" }] },
+        code: undefined,
+        message: "bad",
+      },
+      {
+        status: 503,
+        body: { detail: "the compile service is restarting" },
+        code: undefined,
+        message: "the compile service is restarting",
+      },
+      {
+        status: 502,
+        body: { error: "ingest_service_error", message: "the ingest service answered 500" },
+        code: "ingest_service_error",
+        message: "the ingest service answered 500",
+      },
+    ];
+    for (const entry of cases) {
+      const fetchMock = vi.fn(async () => reply(entry.status, entry.body));
+      const api = client(fetchMock as unknown as typeof fetch);
+      const error = await caught(api.compileStack("s1"));
+      expect(error.status).toBe(entry.status);
+      expect(error.code).toBe(entry.code);
+      expect(error.message).toBe(entry.message);
+    }
+  });
+});
+
+describe("probe T3: compileStack carries only the client's own headers (S12/S13/S14)", () => {
+  it("sends no content-type, no x-stack-id and no x-api-key on the body-less compile", async () => {
+    const seen: Array<[string, RequestInit]> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push([url, init ?? {}]);
+      return new Response(JSON.stringify({ compiled: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const api = new ApiClient({
+      headers: () => ({ authorization: "Bearer t" }),
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    await api.compileStack("A");
+    const [url, init] = seen[0]!;
+    expect(url).toBe("/api/stacks/A/compile");
+    expect(init.body).toBeUndefined();
+    expect(init.headers).toEqual({ authorization: "Bearer t" });
+  });
+
+  it("resolves {} when compiled, status and dimensions.source carry no readable field (S14)", async () => {
+    const seen: Array<[string, RequestInit]> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push([url, init ?? {}]);
+      return new Response(
+        JSON.stringify({
+          compiled: "true",
+          status: "  ",
+          dimensions: { source: { status: "", chunks: null, requests: "2" } },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    const api = new ApiClient({
+      headers: () => ({}),
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    await expect(api.compileStack("A")).resolves.toEqual({});
+  });
+
+  it("percent-encodes the stack id into one path segment (S14)", async () => {
+    const seen: Array<[string, RequestInit]> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push([url, init ?? {}]);
+      return new Response(JSON.stringify({ compiled: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const api = new ApiClient({
+      headers: () => ({}),
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    await api.compileStack("stack/1 2");
+
+    expect(seen[0]![0]).toBe("/api/stacks/stack%2F1%202/compile");
+  });
+});

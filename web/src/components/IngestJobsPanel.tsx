@@ -461,8 +461,9 @@ function SourceUpdateAction({
 export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   const [source, setSource] = useState("");
   const [compile, setCompile] = useState(true);
-  // ONE panel-level ontology-contract choice, shared by the ingest form, the document
-  // ingest action and Recompilar. "" is the ABSENT option: it sends no body key at all.
+  // ONE panel-level ontology-contract choice, shared by the ingest form and the document
+  // ingest action. "" is the ABSENT option: it sends no body key at all. «Recompilar» is the
+  // sync stack compile now and takes NO body, so it carries no contract.
   const [ontologyContract, setOntologyContract] = useState<"" | OntologyContract>("");
   /**
    * WHICH ROW HAS ITS SOURCE-UPDATE FORM OPEN (update-source-in-doc-row S7): one at a time.
@@ -542,8 +543,9 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
 
   /*
     The ontology-contract control. ONE control on the panel, not one per row: the chosen
-    contract applies to every write on this surface (the ingest form, the document ingest
-    action and Recompilar). The absent option is the default and sends nothing.
+    contract applies to the body-carrying writes on this surface (the ingest form and the
+    document ingest action). «Recompilar» takes no body, so it carries none. The absent
+    option is the default and sends nothing.
   */
   const ontologyContractField = (
     <label className="jobs-panel__field">
@@ -712,16 +714,15 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
               // all describe the same three-state answer.
               const mark = documentMark(document);
               /**
-               * THIS row's re-compile, in the four states the assignment names.
+               * THIS row's re-compile, in the three states the sync compile can produce.
                *
                * Read from the hook and never decided here: a run in flight (`recompilingIds`)
-               * wins, because the row is waiting on a job that has not settled yet; otherwise
-               * the settled outcome speaks for itself through `documentRecompileText`, whose
-               * kind selects the sentence. A failure is an ALERT; a run in progress and a
-               * finished one are status, because neither interrupts the reader.
+               * wins, because the single request has not answered yet; otherwise the settled
+               * outcome speaks for itself through `documentRecompileText`, whose kind selects
+               * the sentence. A failure is an ALERT; a run in progress and a finished one are
+               * status, because neither interrupts the reader.
                */
               const recompiling = ingest.recompilingIds.has(document.id);
-              const recompileJobId = ingest.recompileJobIds[document.id];
               const recompileOutcome = ingest.recompileOutcomes[document.id];
               return (
                 <li key={document.id} className="document-list__row" data-testid="document-list-row">
@@ -754,10 +755,11 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                     {ingestText("ingestDocument")}
                   </button>
                   {/*
-                    RE-COMPILE THIS DOCUMENT. Its own verb, its own request and its own
-                    per-row marker: it asks the existing consumer route for a new job that
-                    re-ingests this document's source and compiles it, which is why the
-                    copy names a re-compile and never promises a compile-only run.
+                    RE-COMPILE THE STACK'S WIKI PROSE FROM THE CONTENT ALREADY STORED
+                    (update-source-in-doc-row S12/S13/S14). Its own verb and its own per-row
+                    marker: ONE body-less POST to `POST /stacks/:stackId/compile`, NEVER a
+                    `POST /ingest/jobs` and NEVER the KG per-document compile, so nothing
+                    re-ingests and no contract travels (the route takes no body).
 
                     Disabled per row while THAT document's run is in flight, the same rule
                     the retraction and the job controls follow: one click is one request.
@@ -771,7 +773,6 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                     onClick={() =>
                       void ingest.recompileDocument(document.id, {
                         stackId: stackId ?? undefined,
-                        ...contractChoice,
                       })
                     }
                   >
@@ -823,11 +824,10 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                   {/*
                     THE RESULT OF THAT RE-COMPILE, on the row it was asked from.
 
-                    The job id is shown as soon as the acceptance carries one (`recompileJobIds`),
-                    so a reader waiting on a running job knows WHICH job they are waiting for.
-                    Once it settles, the kind selects the sentence (`documentRecompileText`) and
-                    the element announces: `alert` for a failure, because that is the one the
-                    reader has to act on, and `status` for the rest.
+                    The synchronous compile mints no job, so in flight the row only says
+                    «Recompilando…». Once it settles, the kind selects the sentence
+                    (`documentRecompileText`) and the element announces: `alert` for a failure,
+                    because that is the one the reader has to act on, and `status` for the rest.
                   */}
                   {recompiling ? (
                     <span
@@ -835,9 +835,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       role="status"
                       data-recompile-state="running"
                     >
-                      {recompileJobId
-                        ? ingestText("documentRecompileRunning")(recompileJobId)
-                        : ingestText("documentRecompileStarted")}
+                      {ingestText("recompiling")}
                     </span>
                   ) : recompileOutcome ? (
                     <span
