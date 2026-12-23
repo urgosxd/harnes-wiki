@@ -89,6 +89,12 @@ export interface IngestClientOptions {
    * rather than hanging behind a socket that will never answer.
    */
   timeoutMs?: number;
+  /**
+   * Deadline in milliseconds for `compileStack` alone. Absent -> the general `timeoutMs`
+   * applies, so existing callers keep their current behaviour. The synchronous stack
+   * compile can legitimately outlive the read deadline that suits a job snapshot.
+   */
+  compileTimeoutMs?: number;
   /** Injection seam for tests. */
   fetchImpl?: typeof fetch;
 }
@@ -270,12 +276,15 @@ export interface UpdateDocumentSourceInput {
 export class IngestClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  /** The compile deadline, falling back to the general one when no caller set it. */
+  private readonly compileTimeoutMs: number;
   private readonly doFetch: typeof fetch;
 
   constructor(options: IngestClientOptions) {
     // Trailing slashes would produce `//ingest/...`; the origin is the whole address.
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? 10_000;
+    this.compileTimeoutMs = options.compileTimeoutMs ?? this.timeoutMs;
     this.doFetch = options.fetchImpl ?? fetch.bind(globalThis);
   }
 
@@ -424,7 +433,13 @@ export class IngestClient {
    * it never forwards a browser header and never injects one.
    */
   async compileStack(stackId: string): Promise<UpstreamResponse> {
-    return this.request("POST", `/api/compile${stackQuery(stackId)}`);
+    return this.request(
+      "POST",
+      `/api/compile${stackQuery(stackId)}`,
+      undefined,
+      undefined,
+      this.compileTimeoutMs,
+    );
   }
 
   /** Read one job snapshot. 404 (unknown id) and 503 (no tracking) are distinct. */
@@ -632,6 +647,7 @@ export class IngestClient {
     path: string,
     body?: unknown,
     raw?: { bytes: Uint8Array; contentType: string | undefined },
+    timeoutMs: number = this.timeoutMs,
   ): Promise<UpstreamResponse> {
     // The URL is the ONLY source of the Host header. Nothing from the incoming
     // browser request is consulted here: no Host, no Origin, no cookies.
@@ -657,7 +673,7 @@ export class IngestClient {
         method,
         headers,
         ...(payload === undefined ? {} : { body: payload }),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       // A timeout and a refused connection are different operator problems, so
@@ -666,7 +682,7 @@ export class IngestClient {
       if (name === "TimeoutError" || name === "AbortError") {
         throw new IngestServiceUnreachable(
           "timeout",
-          `the ingest service did not answer within ${this.timeoutMs}ms at ${this.baseUrl}`,
+          `the ingest service did not answer within ${timeoutMs}ms at ${this.baseUrl}`,
         );
       }
       throw new IngestServiceUnreachable(

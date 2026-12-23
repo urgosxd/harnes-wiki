@@ -346,7 +346,11 @@ async function main(): Promise<void> {
   // address is configured the routes still answer 503 with their own code, which
   // tells the client "not configured" instead of "no such job".
   const ingest = config.ingestApi
-    ? new IngestClient({ baseUrl: config.ingestApi.baseUrl, timeoutMs: config.ingestApi.timeoutMs })
+    ? new IngestClient({
+        baseUrl: config.ingestApi.baseUrl,
+        timeoutMs: config.ingestApi.timeoutMs,
+        compileTimeoutMs: config.compileApiTimeoutMs,
+      })
     : undefined;
 
   // Uploads. The capability URL is only meaningful when the ingest service can

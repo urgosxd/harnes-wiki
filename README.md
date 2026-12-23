@@ -99,6 +99,7 @@ Never commit provider credentials.
 | `DATABASE_URL` | Postgres connection string. |
 | `INGEST_API_BASE_URL` | Origin of the external ingest service, e.g. `http://host:4173`. Empty answers `503 ingest_not_configured`. |
 | `INGEST_API_TIMEOUT_MS` | Deadline for one job read. Default `10000`. |
+| `COMPILE_API_TIMEOUT_MS` | Deadline for one synchronous stack compile (`POST /stacks/:stackId/compile`), used only by `compileStack`. Default `180000` (180 s), separate from `INGEST_API_TIMEOUT_MS` because a full Stack compile can outlive a 10 s read. A value that is not a positive number FAILS the boot rather than falling back. |
 | `SOURCE_RETRACTION_ENABLED` | Lets `POST /documents/:id/retract` call the ingest service's `DELETE /stacks/<stackId>/sources/<identity>`, which deletes the compiled source and recompiles without it. Default **off**: the endpoint then answers `503 source_retraction_unavailable` naming this variable, with no upstream call. |
 | `MCP_REQUEST_TIMEOUT_MS` | Deadline for one MCP tool request, e.g. `query_wiki`. Default `120000` (120 s); the MCP client library's own default is 30 s, which timed out on a large Stack. A value that is not a positive number FAILS the boot rather than falling back. |
 | `PUBLIC_BASE_URL` | Origin the ingest service reaches THIS server at, e.g. `http://server:8080`. Empty still allows uploads and plain references, but not ingest-by-document. |

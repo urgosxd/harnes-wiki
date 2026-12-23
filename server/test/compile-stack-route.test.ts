@@ -70,6 +70,8 @@ class StubHost {
   port = 0;
   /** The literal answer the next upstream request receives. */
   next: { status: number; text: string } = { status: 200, text: "{}" };
+  /** Delay every answer by this many milliseconds, so a deadline can be observed. */
+  delayMs = 0;
 
   async start(): Promise<void> {
     this.server = createServer(async (req, res) => {
@@ -98,8 +100,15 @@ class StubHost {
         xStackId: header("x-stack-id"),
       });
 
-      res.writeHead(this.next.status, { "content-type": "application/json" });
-      res.end(this.next.text);
+      if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
+      if (!res.writableEnded && !res.destroyed) {
+        try {
+          res.writeHead(this.next.status, { "content-type": "application/json" });
+          res.end(this.next.text);
+        } catch {
+          // The client already aborted the socket; nothing to answer.
+        }
+      }
     });
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
     this.port = (this.server.address() as AddressInfo).port;
@@ -329,6 +338,29 @@ describe("the stack compile proxy (host POST /api/compile?stackId=)", () => {
     assert.equal(res.status, 401);
     assert.match(await res.text(), /"error":"unauthorized"/);
     assert.equal(host.seen.length, before, "an unauthenticated call never reaches the service");
+  });
+
+  test("a compile that outlives its compile deadline becomes 502 ingest_service_timeout", async () => {
+    const slow = new StubHost();
+    await slow.start();
+    slow.next = { status: 200, text: '{"compiled":true,"dimensions":{}}' };
+    slow.delayMs = 1_000;
+    const started = await startProxy(
+      new IngestClient({ baseUrl: slow.baseUrl, timeoutMs: 5_000, compileTimeoutMs: 200 }),
+    );
+    try {
+      const res = await fetch(`${started.baseUrl}/stacks/s1/compile`, {
+        method: "POST",
+        headers,
+      });
+      assert.equal(res.status, 502, "an expired compile deadline is a 502, not a hang");
+      const body = (await res.json()) as { error?: string; message?: string };
+      assert.equal(body.error, "ingest_service_timeout");
+      assert.match(body.message ?? "", /within 200ms/);
+    } finally {
+      started.server.close();
+      await slow.close();
+    }
   });
 
   test("a client body sent to POST /stacks/:stackId/compile is NOT forwarded upstream (S11)", async () => {

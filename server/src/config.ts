@@ -61,6 +61,15 @@ export interface Config {
    */
   mcpRequestTimeoutMs: number;
   /**
+   * Deadline for ONE synchronous stack compile (`compileStack`), in milliseconds.
+   *
+   * Separate from `ingestApi.timeoutMs` on purpose: the compile regenerates the whole
+   * Stack synchronously and can legitimately outlive the 10 s read deadline that suits a
+   * job snapshot. Parsed independently of `INGEST_API_BASE_URL`, so a misconfigured value
+   * fails the boot whether or not the service is configured.
+   */
+  compileApiTimeoutMs: number;
+  /**
    * Absolute origin THIS server is reachable at FROM the ingest service, e.g.
    * `http://server:8080`.
    *
@@ -123,6 +132,33 @@ export function parseMcpRequestTimeoutMs(raw: string | undefined): number {
   const timeoutMs = Number(value);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new ConfigError(`MCP_REQUEST_TIMEOUT_MS must be a positive number, got "${value}"`);
+  }
+  return timeoutMs;
+}
+
+/**
+ * The synchronous stack compile deadline when nothing is configured.
+ *
+ * 180 s: a full Stack compile is not a snapshot read, and the 10 s general ingest default
+ * measured too short for it. A DEFAULT rather than a constant, changeable from the
+ * environment, and exported so the adapter's fallback and the config share one number.
+ */
+export const DEFAULT_COMPILE_API_TIMEOUT_MS = 180_000;
+
+/**
+ * Read the stack compile deadline from the environment.
+ *
+ * Same rules as `parseMcpRequestTimeoutMs`: unset, empty and whitespace-only mean "use the
+ * default"; anything else must be a positive finite number, and an invalid value FAILS the
+ * boot quoting the offending value instead of silently falling back.
+ */
+export function parseCompileApiTimeoutMs(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (!value) return DEFAULT_COMPILE_API_TIMEOUT_MS;
+
+  const timeoutMs = Number(value);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new ConfigError(`COMPILE_API_TIMEOUT_MS must be a positive number, got "${value}"`);
   }
   return timeoutMs;
 }
@@ -262,6 +298,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }),
     sourceRetractionEnabled: flag("SOURCE_RETRACTION_ENABLED", false),
     mcpRequestTimeoutMs: parseMcpRequestTimeoutMs(env.MCP_REQUEST_TIMEOUT_MS),
+    compileApiTimeoutMs: parseCompileApiTimeoutMs(env.COMPILE_API_TIMEOUT_MS),
     publicBaseUrl: parsePublicBaseUrl(env.PUBLIC_BASE_URL),
     // Pi resolves user-scope resources from $HOME/.agents, so the agents directory
     // sits beside the skills one the image ships. An explicit path wins, which is
