@@ -2,7 +2,7 @@
 
 A single «Recompilar todo» action in the web client that re-compiles the whole stack step by step with per-step state and result, plus the BFF proxies for the stack-wide `compile-kg` and `lint-kg` routes the KG service now offers.
 
-Status: in progress
+Status: complete
 Branch: feat/recompile-todo
 Base: main = 0312ccd57bd749b5787d94b1312a4a39ec5a59f4
 Created: 2026-12-26
@@ -67,10 +67,10 @@ The contract agreed between Managers: what the CONSUMER (this repository, AgentD
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Feature document `odd/tasks/recompile-todo.md` with its `## Pair` contract and its census entry in `server/test/feature-doc.test.ts` | S10 | gentle-ai-worker | pending close-out |
-| T2 | BFF proxies `POST /stacks/:stackId/compile-kg` and `POST /stacks/:stackId/lint-kg`, `RECOMPILE_KG_TIMEOUT_MS` config plus compose/README docs and stub tests | S1, S2, S3, S4, S5 | gentle-ai-worker | pending close-out |
-| T3 | Web «Recompilar todo» sequence with per-step state and result, findings refresh and `assessment` handling, with jsdom tests | S5, S6, S7, S8 | gentle-ai-worker | pending close-out |
-| T4 | Final gates: web `npm test` twice plus `npm run typecheck`, server typecheck, focal tests and the full suite with failure-name parity against 0312ccd5 | S9 | gentle-ai-verify | pending |
+| T1 | Feature document `odd/tasks/recompile-todo.md` with its `## Pair` contract and its census entry in `server/test/feature-doc.test.ts` | S10 | gentle-ai-worker | 35281043ecf87c0651a49600087f2e9a3926b523 |
+| T2 | BFF proxies `POST /stacks/:stackId/compile-kg` and `POST /stacks/:stackId/lint-kg`, `RECOMPILE_KG_TIMEOUT_MS` config plus compose/README docs and stub tests | S1, S2, S3, S4, S5 | gentle-ai-worker | b2cbd86d2d1148bac61133ba7347589680385b02 |
+| T3 | Web «Recompilar todo» sequence with per-step state and result, findings refresh and `assessment` handling, with jsdom tests | S5, S6, S7, S8 | gentle-ai-worker | 1771de21c996f52e843276cbcb6649081d672fe3 |
+| T4 | Final gates: web `npm test` twice plus `npm run typecheck`, server typecheck, focal tests and the full suite with failure-name parity against 0312ccd5 | S9 | gentle-ai-verify | no blockers; verified head 1771de21c996f52e843276cbcb6649081d672fe3 |
 
 ## Log
 
@@ -163,3 +163,19 @@ Evidence observed:
 - Scratch files left outside the worktree: `/tmp/t3-red.log`, `/tmp/t3-green.log`, `/tmp/t3-full-1.log`, `/tmp/t3-full-2.log`, `/tmp/t3-typecheck.log`, `/tmp/t3-feature-doc.log`.
 - Verifier follow-up: the Pair bullet about the findings refresh was reworded to match S7 (refresh on `succeeded`, notice and no refresh on `failed`), and the existing `classifies busy by the error CODE` case in `web/src/lib/use-ingest.test.ts` gained the explicit wire assertions for the non-busy `409` (`writes(seen)` equals the four-step order and the three later steps settled `ok`), pinning that the abort is driven by the code allow-list and not by the status.
 - No commit made.
+
+L6 (T4 evidence and feature close-out, gentle-ai-worker; slice boundary: the T4 row closure — its verdict cell — the document header and this entry, nothing else; the branch commits `35281043ecf87c0651a49600087f2e9a3926b523`, `b2cbd86d2d1148bac61133ba7347589680385b02`, `1771de21c996f52e843276cbcb6649081d672fe3` already exist on `feat/recompile-todo` and this close-out itself is a docs-only commit touching `odd/tasks/recompile-todo.md` alone — no source, no tests, no config, no Spec):
+
+The independent feature-close verifier returned NO blockers for the whole feature, verified at head `1771de21c996f52e843276cbcb6649081d672fe3`. Per-S# verdict: S2 MET, S3 MET, S4 MET, S5 MET, S6 MET, S7 MET, S8 MET, S9 MET, S10 MET — and S1 MET on the consumer side only, because S1 specifies the KG service routes in another repository (`llm-wiki-compiler`), so the backend half is unverifiable from this repository; the consumer's against-that-contract side (the two proxies, the additive `assessment` reader, `409 busy` propagation) is what was checked here.
+
+Gates observed by the verifier, verbatim commands and counts:
+- `cd web && npm test` run 1 -> exit 0, `Test Files 35 passed (35)`, `Tests 1173 passed (1173)`.
+- `cd web && npm test` run 2 -> exit 0, `Test Files 35 passed (35)`, `Tests 1173 passed (1173)` (identical to run 1: no flake, and the baseline was 35 files / 1165 pass / 0 fail so the delta is +8 tests and no new file).
+- `cd web && npm run typecheck` -> exit 0.
+- `cd server && npm run typecheck` -> exit 0.
+- Server focal set (`test/compile-kg-route.test.ts`, `test/config.test.ts`, `test/compile-stack-route.test.ts`, `test/upstream-502-log.test.ts`) -> exit 0, 74 tests / 74 pass / 0 fail.
+- `cd server && node --experimental-strip-types --test test/*.test.ts` -> exit 1, `# tests 859 / # pass 759 / # fail 5 / # skipped 95`. The 5 failing test names are the pre-existing ones and are IDENTICAL at base `0312ccd5` (base export: `# tests 833 / # pass 733 / # fail 5 / # skipped 95`): `every citation in the feature document resolves to a real, non-empty line`, `chat-mermaid-codeblocks.md: the rows and the header agree about what is pending`, `every task-shaped table is evaluated, so a new shape cannot slip in unread`, `every feature document satisfies the structural rules it is subject to`, `the declared legacy exemption is exactly the corpus, in both directions`. The 95 skips are gated on a Postgres database, on Pi model credentials and on the git checkout, and a skip is not a pass. Verification only: T4 is therefore recorded with the verdict and the verified head instead of a commit, as a verification-only task.
+
+The branch commits this document cites: `35281043ecf87c0651a49600087f2e9a3926b523` (T1, docs), `b2cbd86d2d1148bac61133ba7347589680385b02` (T2, server), `1771de21c996f52e843276cbcb6649081d672fe3` (T3, web). The T1-T3 cells now carry those SHAs and T4 carries `no blockers; verified head 1771de21c996f52e843276cbcb6649081d672fe3`; the header reads `Status: complete`.
+
+Engram mirror note: `pending` — this worker does not mirror; the Lead owns the Engram mirror of this document, so its state is unconfirmed from here.
