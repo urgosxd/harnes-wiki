@@ -121,6 +121,13 @@ services:
       # legitimately outlive a 10 s read. The fallback matches the server's own default;
       # a value that is not a positive number FAILS the boot.
       COMPILE_API_TIMEOUT_MS: ${COMPILE_API_TIMEOUT_MS:-180000}
+      # Deadline for ONE stack-wide KG recompile (`POST /stacks/:stackId/compile-kg`), in
+      # milliseconds. Separate from COMPILE_API_TIMEOUT_MS because it runs the KG compile
+      # phase for EVERY live document of the Stack inside one synchronous request. Forwarded
+      # explicitly because `deploy/env.prod.example` sets it: only what this block names
+      # reaches the container. The fallback matches the server's own default; a value that is
+      # not a positive number FAILS the boot.
+      RECOMPILE_KG_TIMEOUT_MS: ${RECOMPILE_KG_TIMEOUT_MS:-300000}
       # Deadline for ONE MCP tool request, in milliseconds. A tool that outlives it comes
       # back to the model as a tool error, not a failed turn. The fallback matches the
       # server's own default; the server logs the effective value once at startup.

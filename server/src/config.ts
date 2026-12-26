@@ -75,6 +75,17 @@ export interface Config {
    */
   compileApiTimeoutMs: number;
   /**
+   * Deadline for ONE stack-wide KG recompile (`POST /stacks/:stackId/compile-kg`), in
+   * milliseconds.
+   *
+   * Separate from `ingestApi.timeoutMs` and from `compileApiTimeoutMs` on purpose: the
+   * stack-wide KG compile runs the KG phase for every live document of the Stack inside
+   * ONE synchronous request, so it legitimately outlives both the 10 s read deadline and
+   * the wiki compile deadline. Parsed independently of `INGEST_API_BASE_URL`, so a
+   * misconfigured value fails the boot whether or not the service is configured.
+   */
+  recompileKgTimeoutMs: number;
+  /**
    * Absolute origin THIS server is reachable at FROM the ingest service, e.g.
    * `http://server:8080`.
    *
@@ -176,6 +187,34 @@ export function parseCompileApiTimeoutMs(raw: string | undefined): number {
   const timeoutMs = Number(value);
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new ConfigError(`COMPILE_API_TIMEOUT_MS must be a positive number, got "${value}"`);
+  }
+  return timeoutMs;
+}
+
+/**
+ * The stack-wide KG recompile deadline when nothing is configured.
+ *
+ * 300 s: one request runs the KG compile phase for EVERY live document of the Stack
+ * sequentially, so it is strictly heavier than the wiki stack compile (180 s). A DEFAULT
+ * rather than a constant, changeable from the environment, and exported so the adapter's
+ * fallback and the config share one number.
+ */
+export const DEFAULT_RECOMPILE_KG_TIMEOUT_MS = 300_000;
+
+/**
+ * Read the stack-wide KG recompile deadline from the environment.
+ *
+ * Same rules as `parseCompileApiTimeoutMs`: unset, empty and whitespace-only mean "use the
+ * default"; anything else must be a positive finite number, and an invalid value FAILS the
+ * boot quoting the offending value instead of silently falling back.
+ */
+export function parseRecompileKgTimeoutMs(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (!value) return DEFAULT_RECOMPILE_KG_TIMEOUT_MS;
+
+  const timeoutMs = Number(value);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new ConfigError(`RECOMPILE_KG_TIMEOUT_MS must be a positive number, got "${value}"`);
   }
   return timeoutMs;
 }
@@ -317,6 +356,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     grantAllTools: parseGrantAllTools(env.MCP_GRANT_ALL_TOOLS),
     mcpRequestTimeoutMs: parseMcpRequestTimeoutMs(env.MCP_REQUEST_TIMEOUT_MS),
     compileApiTimeoutMs: parseCompileApiTimeoutMs(env.COMPILE_API_TIMEOUT_MS),
+    recompileKgTimeoutMs: parseRecompileKgTimeoutMs(env.RECOMPILE_KG_TIMEOUT_MS),
     publicBaseUrl: parsePublicBaseUrl(env.PUBLIC_BASE_URL),
     // Pi resolves user-scope resources from $HOME/.agents, so the agents directory
     // sits beside the skills one the image ships. An explicit path wins, which is

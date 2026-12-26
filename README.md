@@ -63,6 +63,8 @@ deployment that deliberately has no accounts. The web client does not support th
 | `GET` | `/ingest/jobs/:id` | One job snapshot; the poller's only read |
 | `GET` | `/stacks` | The Stack ids the service lists, so a client can offer a choice. Read-only |
 | `POST` | `/stacks/:stackId/compile` | Regenerate the wiki prose for the Stack synchronously from the content already stored: upstream `POST /api/compile?stackId=<stackId>` with no body and no API key; `200 {...CompileResult, dimensions}`, `409 busy` and other 4xx/503 verbatim, any other 5xx → `502 ingest_service_error` |
+| `POST` | `/stacks/:stackId/compile-kg` | Recompile the KG for every live document of the Stack synchronously: upstream `POST /stacks/:stackId/compile-kg` with no body and no API key, using its own `RECOMPILE_KG_TIMEOUT_MS` deadline; `200`, `409 busy` and other 4xx/503 verbatim, any other 5xx → `502 ingest_service_error` |
+| `POST` | `/stacks/:stackId/lint-kg` | Run the KG lint for the Stack synchronously: upstream `POST /stacks/:stackId/lint` with no body and no API key, using the general `INGEST_API_TIMEOUT_MS` deadline; passthrough follows the same rule as above |
 
 `POST /conversations/:id/turns` **requires** an `Idempotency-Key` header. Responses:
 
@@ -100,6 +102,7 @@ Never commit provider credentials.
 | `INGEST_API_BASE_URL` | Origin of the external ingest service, e.g. `http://host:4173`. Empty answers `503 ingest_not_configured`. |
 | `INGEST_API_TIMEOUT_MS` | Deadline for one job read. Default `10000`. |
 | `COMPILE_API_TIMEOUT_MS` | Deadline for one synchronous stack compile (`POST /stacks/:stackId/compile`), used only by `compileStack`. Default `180000` (180 s), separate from `INGEST_API_TIMEOUT_MS` because a full Stack compile can outlive a 10 s read. A value that is not a positive number FAILS the boot rather than falling back. |
+| `RECOMPILE_KG_TIMEOUT_MS` | Deadline for one stack-wide KG recompile (`POST /stacks/:stackId/compile-kg`), used only by `compileStackKg`. Default `300000` (300 s), separate from both `INGEST_API_TIMEOUT_MS` and `COMPILE_API_TIMEOUT_MS` because that call runs the KG compile phase for every live document of the Stack inside one synchronous request. `POST /stacks/:stackId/lint-kg` keeps the general `INGEST_API_TIMEOUT_MS`. A value that is not a positive number FAILS the boot rather than falling back. |
 | `SOURCE_RETRACTION_ENABLED` | Lets `POST /documents/:id/retract` call the ingest service's `DELETE /stacks/<stackId>/sources/<identity>`, which deletes the compiled source and recompiles without it. Default **off**: the endpoint then answers `503 source_retraction_unavailable` naming this variable, with no upstream call. |
 | `MCP_REQUEST_TIMEOUT_MS` | Deadline for one MCP tool request, e.g. `query_wiki`. Default `120000` (120 s); the MCP client library's own default is 30 s, which timed out on a large Stack. A value that is not a positive number FAILS the boot rather than falling back. |
 | `PUBLIC_BASE_URL` | Origin the ingest service reaches THIS server at, e.g. `http://server:8080`. Empty still allows uploads and plain references, but not ingest-by-document. |

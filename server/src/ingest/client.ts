@@ -95,6 +95,14 @@ export interface IngestClientOptions {
    * compile can legitimately outlive the read deadline that suits a job snapshot.
    */
   compileTimeoutMs?: number;
+  /**
+   * Deadline in milliseconds for `compileStackKg` alone, the stack-wide KG recompile.
+   * Absent -> the general `timeoutMs` applies, so existing callers keep their current
+   * behaviour. That call runs the KG phase for every live document of the Stack inside ONE
+   * synchronous request, so it legitimately outlives both the read deadline and the wiki
+   * stack compile deadline; no other method (not even `lintStackKg`) uses it.
+   */
+  recompileKgTimeoutMs?: number;
   /** Injection seam for tests. */
   fetchImpl?: typeof fetch;
 }
@@ -278,6 +286,8 @@ export class IngestClient {
   private readonly timeoutMs: number;
   /** The compile deadline, falling back to the general one when no caller set it. */
   private readonly compileTimeoutMs: number;
+  /** The stack-wide KG recompile deadline, falling back to the general one. */
+  private readonly recompileKgTimeoutMs: number;
   private readonly doFetch: typeof fetch;
 
   constructor(options: IngestClientOptions) {
@@ -285,6 +295,7 @@ export class IngestClient {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? 10_000;
     this.compileTimeoutMs = options.compileTimeoutMs ?? this.timeoutMs;
+    this.recompileKgTimeoutMs = options.recompileKgTimeoutMs ?? this.timeoutMs;
     this.doFetch = options.fetchImpl ?? fetch.bind(globalThis);
   }
 
@@ -440,6 +451,43 @@ export class IngestClient {
       undefined,
       this.compileTimeoutMs,
     );
+  }
+
+  /**
+   * Recompile the KG for EVERY live document of one Stack, SYNCHRONOUSLY.
+   *
+   * `POST /stacks/:stackId/compile-kg` is the KG service's own Stack resource, so the Stack
+   * id is ONE percent-encoded PATH segment like every other `/stacks/*` call here — not part
+   * of the `?stackId=` family the ingest job API uses.
+   *
+   * No request body is passed on purpose: `request()` then sends neither a payload nor a
+   * `content-type`, which is the contract's "SIN body". It also sends no `Origin`, no `Host`
+   * of its own and no API key, which is what the service's origin policy admits from a
+   * server-to-server call.
+   *
+   * This is the ONE caller of `recompileKgTimeoutMs`: a stack-wide KG compile runs per
+   * document, sequentially, inside one response, so it can outlive every other deadline.
+   */
+  async compileStackKg(stackId: string): Promise<UpstreamResponse> {
+    return this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/compile-kg`,
+      undefined,
+      undefined,
+      this.recompileKgTimeoutMs,
+    );
+  }
+
+  /**
+   * Run the KG lint for one Stack, SYNCHRONOUSLY.
+   *
+   * `POST /stacks/:stackId/lint`, addressed with the Stack id as ONE percent-encoded path
+   * segment, no body and no `content-type`. It keeps the general `timeoutMs`: the contract
+   * gives the lint no deadline of its own, and the recompile deadline belongs to the
+   * stack-wide compile alone.
+   */
+  async lintStackKg(stackId: string): Promise<UpstreamResponse> {
+    return this.request("POST", `/stacks/${encodeURIComponent(stackId)}/lint`);
   }
 
   /** Read one job snapshot. 404 (unknown id) and 503 (no tracking) are distinct. */

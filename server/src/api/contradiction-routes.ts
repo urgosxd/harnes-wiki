@@ -4,8 +4,9 @@
  * contradiction acts (R1-R8): findings, contradiction blocks, relationship supersede/retire
  * and document supersede — plus the two read-only entity-override listings (S6): the Stack's
  * relationships and its documents, the CONTRATO 1 source replacement
- * (`PUT /stacks/:stackId/documents/:documentId`), and the HOST stack compile
- * (`POST /stacks/:stackId/compile`).
+ * (`PUT /stacks/:stackId/documents/:documentId`), the HOST stack compile
+ * (`POST /stacks/:stackId/compile`) and the two KG service proxies the stack-wide recompile
+ * drives: `POST /stacks/:stackId/compile-kg` and `POST /stacks/:stackId/lint-kg`.
  *
  * ## Why this is a proxy at all
  *
@@ -90,7 +91,7 @@ import {
 import { logUpstream502 } from "./upstream-502-log.ts";
 
 /**
- * The twelve backend calls these routes need, and nothing else.
+ * The fifteen backend calls these routes need, and nothing else.
  *
  * Narrower than `IngestClient` on purpose, the way `RetractionClient` is in
  * `api/document-retraction.ts`: these routes acquire no opinion about ingest jobs or Stack
@@ -165,6 +166,17 @@ export interface ContradictionClient {
    * synchronously from the stored sources, no body and no API key.
    */
   compileStack(stackId: string): Promise<UpstreamResponse>;
+  /**
+   * Stack-wide KG recompile: `POST /stacks/:stackId/compile-kg` — the KG compile phase for
+   * every live document of the Stack, synchronously, no body and no API key. Carries its own
+   * deadline in the adapter (`recompileKgTimeoutMs`), never one chosen here.
+   */
+  compileStackKg(stackId: string): Promise<UpstreamResponse>;
+  /**
+   * KG lint for the whole Stack: `POST /stacks/:stackId/lint` — no body and no API key. One
+   * path segment of difference on this side (`lint-kg`), none upstream.
+   */
+  lintStackKg(stackId: string): Promise<UpstreamResponse>;
 }
 
 /**
@@ -337,6 +349,25 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
     // and a client body is ignored rather than forwarded. The upstream path is the host's
     // `/api/compile?stackId=`, NOT the KG per-document route, which never compiles prose.
     await forward(ctx.res, (c) => c.compileStack(stackId));
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stack-wide KG recompile — the KG compile phase for EVERY live document
+  // ---------------------------------------------------------------------------
+
+  router.post("/stacks/:stackId/compile-kg", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    // No body is read: the contract takes none, and a client body is ignored rather than
+    // forwarded. The status rule, the `[ingest-upstream-502]` record and the
+    // `503 ingest_not_configured` guard all come from `forward()`, like every other act.
+    await forward(ctx.res, (c) => c.compileStackKg(stackId));
+  });
+
+  router.post("/stacks/:stackId/lint-kg", async (ctx) => {
+    const stackId = ctx.params.stackId ?? "";
+    // The BFF path says `lint-kg`; the KG service's own route is `/stacks/:stackId/lint`,
+    // and that translation lives in the adapter's `lintStackKg`, not here. No body is read.
+    await forward(ctx.res, (c) => c.lintStackKg(stackId));
   });
 
   // ---------------------------------------------------------------------------

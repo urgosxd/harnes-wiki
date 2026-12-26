@@ -65,6 +65,11 @@ services:
       # legitimately outlive a 10 s read. Interpolated so an `.env` value is honored; the
       # fallback matches the server's own default.
       COMPILE_API_TIMEOUT_MS: ${COMPILE_API_TIMEOUT_MS:-180000}
+      # Deadline for ONE stack-wide KG recompile (`POST /stacks/:stackId/compile-kg`), in
+      # milliseconds. Separate from COMPILE_API_TIMEOUT_MS because it runs the KG compile
+      # phase for EVERY live document of the Stack inside one synchronous request. Interpolated
+      # so an `.env` value is honored; the fallback matches the server's own default.
+      RECOMPILE_KG_TIMEOUT_MS: ${RECOMPILE_KG_TIMEOUT_MS:-300000}
       # Deadline for ONE MCP tool request, in milliseconds. The MCP client library's own
       # default is 30 s, measured too short for `query_wiki` on a large Stack. Interpolated
       # so an `.env` value is honored; the fallback matches the server's own default.

@@ -212,6 +212,7 @@ async function main(): Promise<void> {
         baseUrl: config.ingestApi.baseUrl,
         timeoutMs: config.ingestApi.timeoutMs,
         compileTimeoutMs: config.compileApiTimeoutMs,
+        recompileKgTimeoutMs: config.recompileKgTimeoutMs,
       })
     : undefined;
 

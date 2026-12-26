@@ -4,7 +4,9 @@ import {
   loadConfig,
   ConfigError,
   DEFAULT_COMPILE_API_TIMEOUT_MS,
+  DEFAULT_RECOMPILE_KG_TIMEOUT_MS,
   parseCompileApiTimeoutMs,
+  parseRecompileKgTimeoutMs,
 } from "../src/config.ts";
 
 const base = {
@@ -129,4 +131,74 @@ test("COMPILE_API_TIMEOUT_MS is parsed even without INGEST_API_BASE_URL", () => 
   const cfg = loadConfig({ ...base, COMPILE_API_TIMEOUT_MS: "  90000 " });
   assert.equal(cfg.ingestApi, undefined, "no ingest service is configured");
   assert.equal(cfg.compileApiTimeoutMs, 90_000, "the compile deadline is independent of ingest");
+});
+
+// ---------------------------------------------------------------------------
+// RECOMPILE_KG_TIMEOUT_MS (S2)
+// ---------------------------------------------------------------------------
+
+test("the recompile KG timeout defaults to 300 s when unset or blank", () => {
+  assert.equal(DEFAULT_RECOMPILE_KG_TIMEOUT_MS, 300_000);
+  assert.equal(loadConfig({ ...base }).recompileKgTimeoutMs, 300_000);
+  for (const blank of ["", "   "]) {
+    assert.equal(
+      loadConfig({ ...base, RECOMPILE_KG_TIMEOUT_MS: blank }).recompileKgTimeoutMs,
+      300_000,
+      `blank ${JSON.stringify(blank)} means unset`,
+    );
+    assert.equal(parseRecompileKgTimeoutMs(blank), 300_000);
+  }
+});
+
+test("RECOMPILE_KG_TIMEOUT_MS sets the recompile deadline, trimmed", () => {
+  assert.equal(
+    loadConfig({ ...base, RECOMPILE_KG_TIMEOUT_MS: "600000" }).recompileKgTimeoutMs,
+    600_000,
+  );
+  assert.equal(
+    loadConfig({ ...base, RECOMPILE_KG_TIMEOUT_MS: "  600000  " }).recompileKgTimeoutMs,
+    600_000,
+  );
+});
+
+test("an invalid RECOMPILE_KG_TIMEOUT_MS is refused, never silently defaulted", () => {
+  for (const value of ["abc", "180s", "0", "-1", "NaN", "Infinity"]) {
+    assert.throws(
+      () => loadConfig({ ...base, RECOMPILE_KG_TIMEOUT_MS: value }),
+      (error: unknown) => {
+        assert.ok(error instanceof ConfigError, `${value}: must be a ConfigError`);
+        assert.match(error.message, /RECOMPILE_KG_TIMEOUT_MS must be a positive number/);
+        assert.ok(
+          error.message.includes(`"${value}"`),
+          `${value}: the message must quote the offending value, got "${error.message}"`,
+        );
+        return true;
+      },
+    );
+  }
+});
+
+test("RECOMPILE_KG_TIMEOUT_MS rejects every non-finite or non-positive form, including -0 and Infinity", () => {
+  for (const bad of ["-0", "Infinity", "-Infinity", "1e309", "1.5e3x"]) {
+    assert.throws(
+      () => parseRecompileKgTimeoutMs(bad),
+      (error: unknown) => {
+        assert.ok(error instanceof ConfigError, `${bad}: must be a ConfigError`);
+        assert.match(error.message, /RECOMPILE_KG_TIMEOUT_MS must be a positive number/);
+        assert.ok(
+          error.message.includes(`"${bad}"`),
+          `${bad}: the message must quote the offending value, got "${error.message}"`,
+        );
+        return true;
+      },
+    );
+  }
+  // A fractional positive number is still a positive finite number, not an error.
+  assert.equal(parseRecompileKgTimeoutMs("1500.5"), 1500.5);
+});
+
+test("RECOMPILE_KG_TIMEOUT_MS is parsed even without INGEST_API_BASE_URL", () => {
+  const cfg = loadConfig({ ...base, RECOMPILE_KG_TIMEOUT_MS: "  90000 " });
+  assert.equal(cfg.ingestApi, undefined, "no ingest service is configured");
+  assert.equal(cfg.recompileKgTimeoutMs, 90_000, "the recompile deadline is independent of ingest");
 });
