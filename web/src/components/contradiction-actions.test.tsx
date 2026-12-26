@@ -971,6 +971,7 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     recompileDocument: vi.fn(async () => {}),
     recompilingIds: new Set<string>(),
     recompileOutcomes: {},
+    recompileSettled: 0,
     documentsNotice: null,
     jobs: [],
     activeJob: null,
@@ -1031,6 +1032,49 @@ describe("ContradictionActions: mounted beside the panels of the ingest surface"
 
     expect(screen.queryByTestId("contradiction-actions")).toBeNull();
     expect(seen).toHaveLength(0);
+  });
+});
+
+/**
+ * THE ADDITIVE REFRESH TOKEN (recompile-todo S7).
+ *
+ * The panel still owns its own listing, its own error state and its own one read on mount. A
+ * surface that CHANGES the findings elsewhere (the «Recompilar todo» sequence, a source update
+ * whose assessment succeeded) hands it a counter instead of a second fetch: the counter moving is
+ * the only thing that re-lists, and a mount with no counter is byte-for-byte the old behavior.
+ */
+describe("ContradictionActions: the additive refresh token (S7)", () => {
+  const listingReads = (seen: readonly Seen[]) =>
+    seen.filter(
+      (entry) =>
+        entry.method === "GET" && entry.url === `/api/stacks/${STACK_ID}/contradictions`,
+    );
+
+  it("asks once on mount and re-lists exactly once when the token moves", async () => {
+    const { client, seen } = transport(() => json([mediumFinding()]));
+    const view = render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    await waitFor(() => expect(listingReads(seen)).toHaveLength(1));
+
+    view.rerender(<ContradictionActions client={client} stackId={STACK_ID} refreshToken={1} />);
+
+    await waitFor(() => expect(listingReads(seen)).toHaveLength(2));
+    // The same Stack and the same path: the token adds a read, it changes no request.
+    expect(seen.map((entry) => `${entry.method} ${entry.url}`)).toEqual([
+      `GET /api/stacks/${STACK_ID}/contradictions`,
+      `GET /api/stacks/${STACK_ID}/contradictions`,
+    ]);
+  });
+
+  it("re-rendering with the SAME token re-lists nothing", async () => {
+    const { client, seen } = transport(() => json([mediumFinding()]));
+    const view = render(<ContradictionActions client={client} stackId={STACK_ID} refreshToken={3} />);
+
+    await waitFor(() => expect(listingReads(seen)).toHaveLength(1));
+
+    view.rerender(<ContradictionActions client={client} stackId={STACK_ID} refreshToken={3} />);
+
+    expect(listingReads(seen)).toHaveLength(1);
   });
 });
 

@@ -202,6 +202,33 @@ export interface DocumentSourceUpdateResult {
   readonly wikiSource?: DocumentSourceWikiState;
   /** The flag as the wire sent it; ABSENT when it was absent or not a boolean. */
   readonly wikiSourceUpdated?: boolean;
+  /**
+   * The assessment the update ran afterwards (recompile-todo S1), read tolerantly.
+   *
+   * ADDITIVE and OPTIONAL: a response from a deployment that does not run an assessment carries no
+   * key here at all, and nothing in this build invents one. A `failed` assessment still arrives on
+   * a 200 — the source WAS updated — and it is the surface's job to say so.
+   */
+  readonly assessment?: DocumentSourceAssessment;
+}
+
+/** The closed vocabulary of the source update's `assessment.status` (recompile-todo S1). */
+const ASSESSMENT_STATES = ["succeeded", "failed"] as const;
+
+/** The status word an assessment reports. */
+export type DocumentSourceAssessmentStatus = (typeof ASSESSMENT_STATES)[number];
+
+/**
+ * The additive `assessment` of a class-II source update, as the response published it.
+ *
+ * `status` is always present because an assessment without a readable status is not one this
+ * build can read: the whole key stays off instead. `findingsCreated` and `error` are kept only
+ * when they were readable too.
+ */
+export interface DocumentSourceAssessment {
+  readonly status: DocumentSourceAssessmentStatus;
+  readonly findingsCreated?: number;
+  readonly error?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -614,6 +641,32 @@ export function readDocumentSourceUpdateResult(value: unknown): DocumentSourceUp
     result.wikiSourceUpdated = wikiSourceUpdated;
   }
 
+  const assessment = readAssessment(fields["assessment"]);
+  if (assessment !== undefined) result.assessment = assessment;
+
   return result;
+}
+
+/**
+ * Read the additive `assessment` of the class-II source update's 200 (recompile-todo S1).
+ *
+ * Tolerant like every other reader here: a key is written ONLY when it could be read. An absent
+ * `assessment`, one that is not an object, or one whose `status` is not a token this build names
+ * answers `undefined`, so the surface shows no notice and re-lists nothing instead of acting on a
+ * verdict nobody reported. `findingsCreated` and `error` are copied only when readable.
+ */
+function readAssessment(value: unknown): DocumentSourceAssessment | undefined {
+  const fields = asFields(value);
+  if (fields === undefined) return undefined;
+  const status = enumField(fields, "status", ASSESSMENT_STATES);
+  if (status === undefined) return undefined;
+  const assessment: {
+    -readonly [K in keyof DocumentSourceAssessment]: DocumentSourceAssessment[K];
+  } = { status };
+  const findingsCreated = numberField(fields, "findingsCreated");
+  if (findingsCreated !== undefined) assessment.findingsCreated = findingsCreated;
+  const error = textField(fields, "error");
+  if (error !== undefined) assessment.error = error;
+  return assessment;
 }
 

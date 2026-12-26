@@ -195,58 +195,107 @@ export function documentOutcomeText(outcome: DocumentRemovalOutcome): string {
 }
 
 /**
- * What happened to one document's RE-COMPILE, as the row draws it.
+ * The FOUR steps one «Recompilar todo» click runs, in the order it runs them (recompile-todo S6).
  *
- * A SEPARATE union from `DocumentRemovalOutcome`, never an overload of it: removing a document
- * and re-compiling one are two different verbs with different results, and one shape shared by
- * both would let a retraction's sentence be handed a compile's result. Like the removal
- * outcome, the `kind` is the ONLY thing the sentence is selected by — a caller that lands
- * `done` cannot pick a failure's wording.
- *
- * `done` carries the sync stack compile's own answer, read tolerantly from the 200
- * `{...CompileResult, dimensions}` (no job id, no followed snapshot, no ontology contract:
- * the compile route mints none of those). `failed` carries the backend's own error text.
+ * The tokens are internal keys, not wire values: each one names the client call it performs, and
+ * the visible name of each step comes from the texts module through `RECOMPILE_STEP_LABEL` below.
  */
-export type DocumentRecompileOutcome =
-  | {
-      kind: "done";
-      documentId: string;
-      /** The compile's 200 fields, published only when the payload carried them. */
-      result: StackCompileResult;
-    }
-  | {
-      kind: "failed";
-      documentId: string;
-      message: string;
-    };
+export type RecompileStep = "wiki" | "kg" | "lintKg" | "lintCorpus";
 
 /**
- * One sentence per re-compile outcome kind, in the texts module and nowhere else.
+ * What ONE step of a «Recompilar todo» run settled as.
  *
- * `Record<DocumentRecompileOutcome["kind"], …>` is the guard: a new kind without a sentence
- * does not typecheck, and no branch here can answer with another kind's words.
+ * A discriminated union on `kind`, and `kind` is the ONLY thing a sentence is selected by: a
+ * caller that lands `failed` cannot pick a success's wording. The three kinds are the three facts a
+ * step can report:
+ *
+ *  - `ok` — the call answered 2xx. Only the wiki compile publishes a payload (`result`), read
+ *    tolerantly like before; the other three carry none;
+ *  - `failed` — any refusal or transport failure that is not the lock, in the backend's own words;
+ *  - `busy` — the ONE refusal the sequence treats as a stop signal: `409` whose error `code` is in
+ *    `RECOMPILE_BUSY_CODES`. It is classified by the CODE allow-list, never by the message text.
  */
-const DOCUMENT_RECOMPILE_TEXT: Readonly<{
-  [K in DocumentRecompileOutcome["kind"]]: (
-    outcome: Extract<DocumentRecompileOutcome, { kind: K }>,
-  ) => string;
-}> = {
-  done: (outcome) =>
-    ingestText("documentRecompileDone")({
-      status: outcome.result.source?.status,
-      chunks: outcome.result.source?.chunks,
-    }),
-  failed: (outcome) => ingestText("documentRecompileFailed")(outcome.message),
+export type RecompileStepOutcome =
+  | { kind: "ok"; step: RecompileStep; result?: StackCompileResult }
+  | { kind: "failed"; step: RecompileStep; message: string }
+  | { kind: "busy"; step: RecompileStep; message: string };
+
+/**
+ * THE FOUR STEPS' OWN NAMES, read from the texts module through an exhaustive table.
+ *
+ * `Record<RecompileStep, string>` is the guard: a step added to the union without a name in the
+ * texts module does not typecheck.
+ */
+const RECOMPILE_STEP_LABEL: Readonly<Record<RecompileStep, string>> = {
+  wiki: ingestText("recompileStepWiki"),
+  kg: ingestText("recompileStepKg"),
+  lintKg: ingestText("recompileStepLintKg"),
+  lintCorpus: ingestText("recompileStepLintCorpus"),
 };
 
-/** What the panel says about one document's re-compile result. The kind decides, and only it. */
-export function documentRecompileText(outcome: DocumentRecompileOutcome): string {
+/**
+ * One sentence per step outcome kind, in the texts module and nowhere else.
+ *
+ * `Record<RecompileStepOutcome["kind"], …>` is the guard: a new kind without a sentence does not
+ * typecheck, and no branch here can answer with another kind's words.
+ */
+const DOCUMENT_RECOMPILE_STEP_TEXT: Readonly<{
+  [K in RecompileStepOutcome["kind"]]: (
+    outcome: Extract<RecompileStepOutcome, { kind: K }>,
+  ) => string;
+}> = {
+  ok: (outcome) => {
+    const label = RECOMPILE_STEP_LABEL[outcome.step];
+    // Only a step whose 200 published something (the wiki compile's `dimensions`) appends it.
+    const summary = outcome.result
+      ? ingestText("documentRecompileDimensions")({
+          status: outcome.result.source?.status,
+          chunks: outcome.result.source?.chunks,
+        })
+      : "";
+    return summary === ""
+      ? ingestText("recompileStepOk")(label)
+      : ingestText("recompileStepOkDetail")(label, summary);
+  },
+  failed: (outcome) =>
+    ingestText("recompileStepFailed")(RECOMPILE_STEP_LABEL[outcome.step], outcome.message),
+  busy: (outcome) =>
+    ingestText("recompileStepBusy")(RECOMPILE_STEP_LABEL[outcome.step], outcome.message),
+};
+
+/** What the panel says about ONE step of a «Recompilar todo» run. The kind decides, and only it. */
+export function documentRecompileStepText(outcome: RecompileStepOutcome): string {
   switch (outcome.kind) {
-    case "done":
-      return DOCUMENT_RECOMPILE_TEXT.done(outcome);
+    case "ok":
+      return DOCUMENT_RECOMPILE_STEP_TEXT.ok(outcome);
     case "failed":
-      return DOCUMENT_RECOMPILE_TEXT.failed(outcome);
+      return DOCUMENT_RECOMPILE_STEP_TEXT.failed(outcome);
+    case "busy":
+      return DOCUMENT_RECOMPILE_STEP_TEXT.busy(outcome);
   }
+}
+
+/**
+ * The row-level phase of one «Recompilar todo» run.
+ *
+ * `running` is the phase while the sequence is in flight (the row then draws the steps that
+ * already settled); the other three are its settled verdicts, in the order they dominate:
+ * `busy` (a step hit the lock and the sequence stopped), `failed` (something else failed and the
+ * remaining steps still ran), `done` (every step answered 2xx).
+ */
+export type DocumentRecompileVerdict = "running" | "done" | "failed" | "busy";
+
+/**
+ * What one document row holds for its last «Recompilar todo» run.
+ *
+ * Keyed by the document id the click came from, exactly like the single compile it replaces: the
+ * per-document id is the KEY the state is recorded under, never a path parameter, because every
+ * step but the corpus lint is Stack-wide. `steps` is the per-step result, in execution order.
+ */
+export interface DocumentRecompileOutcome {
+  readonly documentId: string;
+  readonly kind: DocumentRecompileVerdict;
+  readonly steps: readonly RecompileStepOutcome[];
 }
 
 export interface UseIngestResult {
@@ -306,18 +355,34 @@ export interface UseIngestResult {
   /** Start an ingest for an uploaded document, by reference. */
   ingestDocument(id: string, options?: IngestWriteOptions): Promise<void>;
   /**
-   * Re-compile the Stack's wiki prose from the content already stored, SYNCHRONOUSLY: ONE
-   * body-less request to the BFF's stack compile route and NO job.
+   * Re-compile EVERYTHING for this Stack from the content already stored, in FOUR SEQUENTIAL
+   * body-less requests (recompile-todo S6): the wiki prose, the stack-wide KG compile, the KG
+   * lint and finally the corpus lint.
    *
-   * The per-document id is the key the row's state is recorded under, not a path parameter: the
-   * compile route is Stack-wide (`POST /stacks/:stackId/compile`). Nothing re-ingests, no
-   * `POST /ingest/jobs` is made and nothing is followed.
+   * The per-document id is the key the row's state is recorded under, not a path parameter: three
+   * of the four steps are Stack-wide. A failing step does NOT abort the ones after it — the reader
+   * has to see the partial result — except `409 busy`, which stops the sequence there. Nothing
+   * re-ingests, no `POST /ingest/jobs` is made and nothing is followed.
    */
   recompileDocument(id: string, options?: IngestWriteOptions): Promise<void>;
-  /** Ids with a re-compile in flight, so ONE row disables its own control and nothing else. */
+  /** Ids with a sequence in flight, so ONE row disables its own control and nothing else. */
   recompilingIds: ReadonlySet<string>;
-  /** The settled outcome of each document's last re-compile, by document id. */
+  /**
+   * The live state of each document's last «Recompilar todo» run, by document id.
+   *
+   * Present from the click (`kind: "running"`, with the steps that already settled) until the
+   * sequence is over, when the record carries the settled verdict and every step's own result.
+   */
   recompileOutcomes: Readonly<Record<string, DocumentRecompileOutcome>>;
+  /**
+   * HOW MANY «Recompilar todo» SEQUENCES HAVE SETTLED, ever.
+   *
+   * A monotonic counter and not a flag: the surface threads it into the findings panel as a
+   * refresh token, so the panel re-reads the papers the compile just changed without the hook
+   * knowing anything about findings. It only moves when a sequence actually RAN: an unresolved
+   * Stack or a dropped second click leaves it alone.
+   */
+  recompileSettled: number;
   /** Set when an upload or listing failed. Distinct from a poll notice. */
   documentsNotice: IngestNotice;
   /**
@@ -449,6 +514,8 @@ export function useIngest({
   const [recompileOutcomes, setRecompileOutcomes] = useState<
     Readonly<Record<string, DocumentRecompileOutcome>>
   >({});
+  /** Monotonic: how many sequences settled, so the findings panel has a token to consume. */
+  const [recompileSettled, setRecompileSettled] = useState(0);
   /**
    * The same ids, as a guard rather than as a render input.
    *
@@ -808,20 +875,33 @@ export function useIngest({
   );
 
   /**
-   * Re-compile the Stack's wiki prose from the content already stored, SYNCHRONOUSLY
-   * (update-source-in-doc-row S12/S13/S14).
+   * «RECOMPILAR TODO»: the whole Stack, step by step, in ONE click (recompile-todo S6/S7).
    *
-   * ONE body-less POST to the BFF's stack compile route — `POST /stacks/:stackId/compile`, whose
-   * upstream is the host's `POST /api/compile?stackId=<stackId>`. It does NOT re-ingest: no
-   * `POST /ingest/jobs` is made, no job is followed and no KG per-document route is called.
+   * FOUR body-less POSTs, in this order: `POST /stacks/:stackId/compile` (wiki),
+   * `POST /stacks/:stackId/compile-kg` (stack-wide KG compile), `POST /stacks/:stackId/lint-kg`
+   * (KG lint) and `POST /lint/corpus` (the corpus lint, which keeps its `x-stack-id` header). It
+   * does NOT re-ingest: no `POST /ingest/jobs` is made and no job is followed.
    *
-   * Two facts reach the row, and the id is only the KEY its state is recorded under:
+   * ## Failure is per step, and only the lock stops the sequence
    *
-   *  - the run is IN FLIGHT from the click (`recompilingIds`), and the previous verdict is
-   *    dropped at the same moment: it described the run before this click;
-   *  - the 200 `{...CompileResult, dimensions}` becomes the settled `done` outcome
-   *    (`recompileOutcomes`), read tolerantly; a refusal records the backend's own sentence as
-   *    `failed`. The in-flight guard drops when the single request settles.
+   * A step that fails records its own outcome and the sequence goes on — the reader has to see
+   * `wiki ok / kg falló / lints ok` instead of one verdict for four different facts. The ONE
+   * exception is `409 busy`: another compile holds the lock, so the remaining steps would only
+   * collect the same refusal, and the sequence stops there. That classification is made from the
+   * error CODE (`RECOMPILE_BUSY_CODES`), never from the message text — an error that merely TALKS
+   * about compiling is just a failure, and one that says nothing about it can still be the lock.
+   *
+   * ## What reaches the row
+   *
+   *  - the run is IN FLIGHT from the click (`recompilingIds`), and the previous verdict is dropped
+   *    at the same moment: it described the run before this click;
+   *  - `recompileOutcomes[id]` is `running` while the sequence runs and is rewritten after every
+   *    step, so a long sequence shows what already settled;
+   *  - when the last step settles, the record carries the verdict and every step's own result, and
+   *    `recompileSettled` moves once so the findings panel re-lists what the compile changed.
+   *
+   * Nothing here goes through `noticeFor`: a refusal is a STEP's result, in the backend's own
+   * words, and one global notice would say it once for four steps.
    */
   const recompileDocument = useCallback(
     async (id: string, options: IngestWriteOptions = {}) => {
@@ -838,29 +918,65 @@ export function useIngest({
       setRecompileOutcomes((current) => withoutKey(current, id));
       setPollNotice(null);
 
+      const steps: RecompileStepOutcome[] = [];
+      /** Publish what the row shows NOW: the steps that settled, under the current phase. */
+      const publish = (kind: DocumentRecompileVerdict): void => {
+        setRecompileOutcomes((current) => ({
+          ...current,
+          [id]: { documentId: id, kind, steps: [...steps] },
+        }));
+      };
+
+      /**
+       * ONE step, from its call to its outcome.
+       *
+       * A 2xx is `ok` (the wiki compile's payload is kept as read); anything else is `busy` when
+       * the answer carried the lock's code and `failed` otherwise, always in the backend's own
+       * words. The outcome is RECORDED here and never thrown: which steps run next is the caller's
+       * decision and depends only on the kind.
+       */
+      const runStep = async (
+        step: RecompileStep,
+        call: () => Promise<StackCompileResult | void>,
+      ): Promise<RecompileStepOutcome> => {
+        let outcome: RecompileStepOutcome;
+        try {
+          const result = await call();
+          outcome = result === undefined ? { kind: "ok", step } : { kind: "ok", step, result };
+        } catch (error) {
+          const message =
+            error instanceof ApiError
+              ? compileRefusalMessage(error)
+              : error instanceof Error
+                ? error.message
+                : String(error);
+          outcome = isBusyRefusal(error)
+            ? { kind: "busy", step, message }
+            : { kind: "failed", step, message };
+        }
+        steps.push(outcome);
+        publish("running");
+        return outcome;
+      };
+
       try {
-        const result = await client.compileStack(targetStackId);
-        setRecompileOutcomes((current) => ({
-          ...current,
-          [id]: { kind: "done", documentId: id, result },
-        }));
-      } catch (error) {
-        setRecompileOutcomes((current) => ({
-          ...current,
-          [id]: {
-            kind: "failed",
-            documentId: id,
-            message:
-              error instanceof ApiError
-                ? compileRefusalMessage(error)
-                : error instanceof Error
-                  ? error.message
-                  : String(error),
-          },
-        }));
+        const wiki = await runStep("wiki", () => client.compileStack(targetStackId));
+        if (wiki.kind !== "busy") {
+          const kg = await runStep("kg", () => client.compileStackKg(targetStackId));
+          if (kg.kind !== "busy") {
+            const lintKg = await runStep("lintKg", () => client.lintStackKg(targetStackId));
+            if (lintKg.kind !== "busy") {
+              await runStep("lintCorpus", () =>
+                client.lintCorpus(targetStackId).then(() => undefined),
+              );
+            }
+          }
+        }
       } finally {
         inFlight.current.delete(key);
         setRecompilingIds((current) => withoutId(current, id));
+        publish(recompileVerdictOf(steps));
+        setRecompileSettled((count) => count + 1);
       }
     },
     [client, resolvedStackId],
@@ -1030,6 +1146,7 @@ export function useIngest({
     recompileDocument,
     recompilingIds,
     recompileOutcomes,
+    recompileSettled,
     documentsNotice,
     documentsOutcome,
     jobs,
@@ -1104,6 +1221,40 @@ function withoutKey<T>(
  * that said nothing at all (empty, or the client's generic `request failed with <status>`) falls
  * back to the refusal sentence, so an empty alert can never ship.
  */
+/**
+ * The ONE code a recompile step answers when another compile holds the lock.
+ *
+ * An ALLOW-LIST on purpose, the convention `DOCUMENT_REFUSAL_CODES` and
+ * `JOB_CONTROL_REFUSAL_CODES` above already follow: a `409` reaches this surface for unrelated
+ * reasons, and the only thing that tells them apart is the code the answer carries. `409 busy`
+ * stops the sequence; any other `409` is a step failure like any other. The message text is never
+ * read: a host that words its lock refusal differently is still the lock, and one that words some
+ * other refusal as "another compile is in progress" is still not.
+ */
+const RECOMPILE_BUSY_CODES: ReadonlySet<string> = new Set(["busy"]);
+
+/** Whether this failure is the compile lock: a 409 whose code is in the allow-list above. */
+function isBusyRefusal(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.code !== undefined &&
+    RECOMPILE_BUSY_CODES.has(error.code)
+  );
+}
+
+/**
+ * The verdict of a settled sequence: `busy` when a step hit the lock and stopped it, `failed` when
+ * another step failed (the rest still ran), `done` when every step answered 2xx.
+ */
+function recompileVerdictOf(
+  steps: readonly RecompileStepOutcome[],
+): Exclude<DocumentRecompileVerdict, "running"> {
+  if (steps.some((step) => step.kind === "busy")) return "busy";
+  if (steps.some((step) => step.kind === "failed")) return "failed";
+  return "done";
+}
+
 function compileRefusalMessage(error: ApiError): string {
   return (
     serviceSaid(error) ??

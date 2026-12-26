@@ -7,14 +7,15 @@ import { useIngest } from "./use-ingest.ts";
 /**
  * WHY THESE ASSERTIONS
  *
- * «Recompilar» is the SYNCHRONOUS stack compile now (update-source-in-doc-row S12/S13/S14): ONE
- * body-less `POST /api/stacks/<stackId>/compile` and NO job. The facts that matter are all on the
- * wire or in the hook's public state: the path (the Stack in one encoded segment, never a header),
- * the absent body and content-type, the absence of any `/ingest/jobs` request or job follow, the
- * tolerant 200 outcome (compiled + `dimensions.source`), and the backend's own words for a
- * refusal (409 busy verbatim, 404/422/5xx kept). A mocked `compileStack` would prove none of that,
- * so every test here drives the REAL `ApiClient` over a stubbed transport and reads the requests
- * it actually serialized.
+ * «Recompilar todo» is the FOUR-STEP sequence now (recompile-todo S6): the wiki compile, the
+ * stack-wide KG compile, the KG lint and the corpus lint, each a body-less POST and none of them
+ * a job. The facts that matter are all on the wire or in the hook's public state: the ORDER of the
+ * four paths, the Stack in one encoded path segment (never a header) except on the corpus lint
+ * which keeps `x-stack-id`, the absent body and content-type, the absence of any `/ingest/jobs`
+ * request or job follow, the per-step outcome (the wiki compile's `dimensions.source` kept), and
+ * the backend's own words for a refusal — with `409 busy` classified by CODE and stopping the
+ * sequence. A mocked client would prove none of that, so every test here drives the REAL
+ * `ApiClient` over a stubbed transport and reads the requests it actually serialized.
  */
 
 interface Recorded {
@@ -91,8 +92,21 @@ async function renderIngest(
   return { ...h, view };
 }
 
-describe("useIngest recompileDocument", () => {
-  it("POSTs the stack compile with the resolved Stack, NO body, no content-type, no x-stack-id, and touches no /ingest/jobs", async () => {
+describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => {
+  const STEP_ORDER = [
+    "POST /api/stacks/A/compile",
+    "POST /api/stacks/A/compile-kg",
+    "POST /api/stacks/A/lint-kg",
+    "POST /api/lint/corpus",
+  ];
+
+  /** Every request the click left, as `METHOD url`, so order and count are visible. */
+  const writes = (records: readonly Recorded[]) =>
+    records
+      .filter((record) => record.method !== "GET")
+      .map((record) => `${record.method} ${record.url}`);
+
+  it("runs the four steps in order with the resolved Stack, every one body-less and none touching /ingest/jobs", async () => {
     const { seen, jobRequests, view } = await renderIngest("A");
     const before = seen.length;
 
@@ -101,28 +115,47 @@ describe("useIngest recompileDocument", () => {
     });
 
     const afterClick = seen.slice(before);
-    // ONE request after the click, and it is the stack compile: the Stack in the path as one
-    // encoded segment, no body at all (not even `{}`), no content-type and no identity header.
-    expect(afterClick).toHaveLength(1);
-    const [compile] = afterClick;
-    expect(compile!.method).toBe("POST");
-    expect(compile!.url).toBe("/api/stacks/B/compile");
-    expect(compile!.body).toBeUndefined();
-    expect(compile!.headers["content-type"]).toBeUndefined();
-    expect(compile!.headers["x-stack-id"]).toBeUndefined();
+    // FOUR requests, in the order S6 names them, and nothing else written after the click.
+    expect(writes(afterClick)).toEqual([
+      "POST /api/stacks/B/compile",
+      "POST /api/stacks/B/compile-kg",
+      "POST /api/stacks/B/lint-kg",
+      "POST /api/lint/corpus",
+    ]);
+    // Every one of them is body-less with no content-type; the `/stacks/*` family carries no
+    // `x-stack-id` header and the corpus lint keeps its own.
+    for (const record of afterClick) {
+      expect(record.body).toBeUndefined();
+      expect(record.headers["content-type"]).toBeUndefined();
+    }
+    expect(afterClick.slice(0, 3).every((record) => record.headers["x-stack-id"] === undefined)).toBe(
+      true,
+    );
+    expect(afterClick[3]!.headers["x-stack-id"]).toBe("B");
     // No job was created and nothing was followed.
     expect(jobRequests(before)).toEqual([]);
     expect(view.result.current.following).toBe(false);
     expect(view.result.current.recompilingIds.has("d1")).toBe(false);
     expect(view.result.current.recompileOutcomes["d1"]).toEqual({
-      kind: "done",
       documentId: "d1",
-      result: {
-        compiled: true,
-        status: "done",
-        source: { status: "done", chunks: 12, requests: 4 },
-      },
+      kind: "done",
+      steps: [
+        {
+          kind: "ok",
+          step: "wiki",
+          result: {
+            compiled: true,
+            status: "done",
+            source: { status: "done", chunks: 12, requests: 4 },
+          },
+        },
+        { kind: "ok", step: "kg" },
+        { kind: "ok", step: "lintKg" },
+        { kind: "ok", step: "lintCorpus" },
+      ],
     });
+    // The sequence settled once, so the findings surface has one refresh to consume.
+    expect(view.result.current.recompileSettled).toBe(1);
   });
 
   it("falls back to the link's Stack when the call chooses none", async () => {
@@ -133,9 +166,7 @@ describe("useIngest recompileDocument", () => {
       await view.result.current.recompileDocument("d1");
     });
 
-    expect(
-      seen.slice(before).map((record) => `${record.method} ${record.url}`),
-    ).toEqual(["POST /api/stacks/A/compile"]);
+    expect(writes(seen.slice(before))).toEqual(STEP_ORDER);
   });
 
   it("sends nothing and reports the unresolved Stack notice when no Stack is named", async () => {
@@ -154,9 +185,11 @@ describe("useIngest recompileDocument", () => {
     });
     expect(view.result.current.recompileOutcomes["d1"]).toBeUndefined();
     expect(view.result.current.recompilingIds.has("d1")).toBe(false);
+    // Nothing ran, so nothing settled.
+    expect(view.result.current.recompileSettled).toBe(0);
   });
 
-  it("holds the per-id in-flight marker until the single request answers, dropping a second click", async () => {
+  it("holds the per-id in-flight marker until the sequence settles, dropping a second click", async () => {
     const seen: Recorded[] = [];
     let releaseCompile: (response: Response) => void = () => {};
     const pendingCompile = new Promise<Response>((resolve) => {
@@ -171,7 +204,9 @@ describe("useIngest recompileDocument", () => {
         body: init?.body,
         headers: { ...((init?.headers as Record<string, string> | undefined) ?? {}) },
       });
-      if (method === "POST" && href.includes("/compile")) return pendingCompile;
+      // Only the FIRST step is held open, so the marker can be observed mid-sequence; the
+      // remaining steps answer at once once it is released.
+      if (method === "POST" && href === "/api/stacks/A/compile") return pendingCompile;
       if (method === "GET" && href.endsWith("/stacks")) return json({ stackIds: ["A"] });
       if (method === "GET" && href.endsWith("/documents")) return json({ documents: [] });
       return json({ jobs: [] });
@@ -186,7 +221,7 @@ describe("useIngest recompileDocument", () => {
       await view.result.current.recompileDocument("d1");
     });
     // One request, the row's marker is up, and the second click was a no-op.
-    expect(seen.filter((record) => record.method === "POST")).toHaveLength(1);
+    expect(writes(seen)).toEqual(["POST /api/stacks/A/compile"]);
     expect(view.result.current.recompilingIds.has("d1")).toBe(true);
 
     await act(async () => {
@@ -196,14 +231,24 @@ describe("useIngest recompileDocument", () => {
       await first;
     });
     expect(view.result.current.recompilingIds.has("d1")).toBe(false);
+    expect(writes(seen)).toEqual(STEP_ORDER);
     expect(view.result.current.recompileOutcomes["d1"]).toEqual({
-      kind: "done",
       documentId: "d1",
-      result: { compiled: true, source: { status: "done", chunks: 2 } },
+      kind: "done",
+      steps: [
+        {
+          kind: "ok",
+          step: "wiki",
+          result: { compiled: true, source: { status: "done", chunks: 2 } },
+        },
+        { kind: "ok", step: "kg" },
+        { kind: "ok", step: "lintKg" },
+        { kind: "ok", step: "lintCorpus" },
+      ],
     });
   });
 
-  it("records 409 busy verbatim, with no job and no follow", async () => {
+  it("a 409 busy stops the sequence there and records the host's sentence verbatim", async () => {
     const BUSY = "another compile is in progress";
     const { seen, jobRequests, view } = await renderIngest("A", (record) =>
       record.method === "POST" && record.url.includes("/compile")
@@ -213,20 +258,66 @@ describe("useIngest recompileDocument", () => {
     const before = seen.length;
 
     await act(async () => {
-      await view.result.current.recompileDocument("d1", { stackId: "Z" });
+      await view.result.current.recompileDocument("d1", { stackId: "A" });
     });
 
+    // The first step answered busy, so the other three never left the browser.
+    expect(writes(seen.slice(before))).toEqual(["POST /api/stacks/A/compile"]);
     expect(view.result.current.recompileOutcomes["d1"]).toEqual({
-      kind: "failed",
       documentId: "d1",
-      message: BUSY,
+      kind: "busy",
+      steps: [{ kind: "busy", step: "wiki", message: BUSY }],
     });
     expect(jobRequests(before)).toEqual([]);
     expect(view.result.current.following).toBe(false);
     expect(view.result.current.recompilingIds.has("d1")).toBe(false);
   });
 
-  it("records 404 and 422 in the backend's own words", async () => {
+  it("classifies busy by the error CODE, never by the message text", async () => {
+    const BUSY = "another compile is in progress";
+    // A 409 whose code is NOT `busy` keeps its own meaning: the step failed and the rest still run.
+    const notBusy = await renderIngest("A", (record) =>
+      record.method === "POST" && record.url === "/api/stacks/A/compile"
+        ? json({ error: { code: "job_changed", message: BUSY } }, 409)
+        : undefined,
+    );
+    await act(async () => {
+      await notBusy.view.result.current.recompileDocument("d1");
+    });
+    expect(notBusy.view.result.current.recompileOutcomes["d1"]?.steps).toHaveLength(4);
+    // All four requests left the browser, in order: the STATUS alone aborts nothing, only the
+    // code allow-list does.
+    expect(writes(notBusy.seen)).toEqual(STEP_ORDER);
+    expect(notBusy.view.result.current.recompileOutcomes["d1"]?.steps[0]).toEqual({
+      kind: "failed",
+      step: "wiki",
+      message: BUSY,
+    });
+    // The three later steps still ran and answered 2xx.
+    expect(notBusy.view.result.current.recompileOutcomes["d1"]?.steps.slice(1)).toEqual([
+      { kind: "ok", step: "kg" },
+      { kind: "ok", step: "lintKg" },
+      { kind: "ok", step: "lintCorpus" },
+    ]);
+    expect(notBusy.view.result.current.recompileOutcomes["d1"]?.kind).toBe("failed");
+
+    // And a `busy` code whose message says nothing about compiling still aborts the sequence.
+    const busy = await renderIngest("A", (record) =>
+      record.method === "POST" && record.url === "/api/stacks/A/compile"
+        ? json({ error: { code: "busy", message: "lock held" } }, 409)
+        : undefined,
+    );
+    await act(async () => {
+      await busy.view.result.current.recompileDocument("d1");
+    });
+    expect(busy.view.result.current.recompileOutcomes["d1"]).toEqual({
+      documentId: "d1",
+      kind: "busy",
+      steps: [{ kind: "busy", step: "wiki", message: "lock held" }],
+    });
+  });
+
+  it("records 404 and 422 in the backend's own words and keeps running the remaining steps", async () => {
     const cases: Array<{ status: number; body: unknown; message: string }> = [
       {
         status: 404,
@@ -236,8 +327,8 @@ describe("useIngest recompileDocument", () => {
       { status: 422, body: { detail: [{ msg: "bad" }] }, message: "bad" },
     ];
     for (const entry of cases) {
-      const { view } = await renderIngest("A", (record) =>
-        record.method === "POST" && record.url.includes("/compile")
+      const { seen, view } = await renderIngest("A", (record) =>
+        record.method === "POST" && record.url === "/api/stacks/A/compile"
           ? json(entry.body, entry.status)
           : undefined,
       );
@@ -246,18 +337,20 @@ describe("useIngest recompileDocument", () => {
         await view.result.current.recompileDocument("d1");
       });
 
-      expect(view.result.current.recompileOutcomes["d1"]).toEqual({
+      expect(writes(seen)).toEqual(STEP_ORDER);
+      expect(view.result.current.recompileOutcomes["d1"]?.steps[0]).toEqual({
         kind: "failed",
-        documentId: "d1",
+        step: "wiki",
         message: entry.message,
       });
+      expect(view.result.current.recompileOutcomes["d1"]?.kind).toBe("failed");
     }
   });
 
   it("records a 502 refusal in the backend's own words", async () => {
     const SAID = "the ingest service answered 500";
     const { view } = await renderIngest("A", (record) =>
-      record.method === "POST" && record.url.includes("/compile")
+      record.method === "POST" && record.url === "/api/stacks/A/compile"
         ? json({ error: "ingest_service_error", message: SAID }, 502)
         : undefined,
     );
@@ -266,9 +359,9 @@ describe("useIngest recompileDocument", () => {
       await view.result.current.recompileDocument("d1");
     });
 
-    expect(view.result.current.recompileOutcomes["d1"]).toEqual({
+    expect(view.result.current.recompileOutcomes["d1"]?.steps[0]).toEqual({
       kind: "failed",
-      documentId: "d1",
+      step: "wiki",
       message: SAID,
     });
   });
@@ -276,7 +369,7 @@ describe("useIngest recompileDocument", () => {
   it("clears the previous verdict as soon as a new run is asked for", async () => {
     let failNext = true;
     const { view } = await renderIngest("A", (record) => {
-      if (record.method !== "POST" || !record.url.includes("/compile")) return undefined;
+      if (record.method !== "POST" || record.url !== "/api/stacks/A/compile") return undefined;
       return failNext
         ? json({ error: { code: "busy", message: "another compile is in progress" } }, 409)
         : json({ compiled: true, dimensions: {} });
@@ -285,22 +378,29 @@ describe("useIngest recompileDocument", () => {
     await act(async () => {
       await view.result.current.recompileDocument("d1");
     });
-    expect(view.result.current.recompileOutcomes["d1"]?.kind).toBe("failed");
+    expect(view.result.current.recompileOutcomes["d1"]?.kind).toBe("busy");
 
     failNext = false;
     await act(async () => {
       await view.result.current.recompileDocument("d1");
     });
     expect(view.result.current.recompileOutcomes["d1"]).toEqual({
-      kind: "done",
       documentId: "d1",
-      result: { compiled: true },
+      kind: "done",
+      steps: [
+        { kind: "ok", step: "wiki", result: { compiled: true } },
+        { kind: "ok", step: "kg" },
+        { kind: "ok", step: "lintKg" },
+        { kind: "ok", step: "lintCorpus" },
+      ],
     });
+    // Two sequences settled, one per click.
+    expect(view.result.current.recompileSettled).toBe(2);
   });
 
   it("still records a non-empty failed message when the refused compile answered an empty body", async () => {
     const { seen, jobRequests, view } = await renderIngest("A", (record) =>
-      record.method === "POST" && record.url.includes("/compile")
+      record.method === "POST" && record.url === "/api/stacks/A/compile"
         ? new Response("", { status: 502 })
         : undefined,
     );
@@ -312,8 +412,10 @@ describe("useIngest recompileDocument", () => {
 
     const outcome = view.result.current.recompileOutcomes["d1"]!;
     expect(outcome.kind).toBe("failed");
-    if (outcome.kind !== "failed") throw new Error("unreachable: kind was asserted above");
-    expect(outcome.message.trim()).not.toBe("");
+    const first = outcome.steps[0]!;
+    expect(first.kind).toBe("failed");
+    if (first.kind !== "failed") throw new Error("unreachable: kind was asserted above");
+    expect(first.message.trim()).not.toBe("");
     // No job existed, so nothing was polled — and the per-id marker is not left behind.
     expect(jobRequests(before)).toEqual([]);
     expect(view.result.current.recompilingIds.size).toBe(0);
@@ -345,10 +447,13 @@ describe("probe T3: recompileDocument stays body-less even with a contract optio
     });
 
     const afterClick = seen.slice(before);
-    expect(afterClick).toHaveLength(1);
-    expect(afterClick[0]!.method).toBe("POST");
+    // All four steps stay body-less: the contract choice rides on no recompile request.
+    expect(afterClick).toHaveLength(4);
+    for (const record of afterClick) {
+      expect(record.method).toBe("POST");
+      expect(record.body).toBeUndefined();
+      expect(record.headers["content-type"]).toBeUndefined();
+    }
     expect(afterClick[0]!.url).toBe("/api/stacks/A/compile");
-    expect(afterClick[0]!.body).toBeUndefined();
-    expect(afterClick[0]!.headers["content-type"]).toBeUndefined();
   });
 });

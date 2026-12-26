@@ -950,6 +950,42 @@ export class ApiClient {
   }
 
   /**
+   * Run the stack-wide KG compile (recompile-todo S1/S2/S6).
+   *
+   * `POST /stacks/:stackId/compile-kg` is OUR BFF route, whose upstream is the KG service's
+   * synchronous compile for every live document of the Stack. It travels in the SAME `/stacks/*`
+   * family as `compileStack`: the Stack is ONE encoded path segment — never an `x-stack-id`
+   * header — and there is NO BODY AT ALL: `request` with no body sends neither a payload nor a
+   * `content-type`.
+   *
+   * The 200 body is deliberately not read here: the step's result is that the call succeeded, and
+   * a reader that is not drawn on screen would only be a second place to get the shape wrong.
+   * What matters is the refusal. The shared `sourceUpdateErrorFrom` turns
+   * `409 {"error":{"code":"busy","message":…}}` into an `ApiError` carrying status 409, code
+   * `busy` and the message verbatim — which is what lets the sequence stop on the lock rather than
+   * on the message text.
+   */
+  async compileStackKg(stackId: string): Promise<void> {
+    await this.request("POST", `/stacks/${encodeURIComponent(stackId)}/compile-kg`, undefined, {
+      errorMapper: (response) => this.sourceUpdateErrorFrom(response),
+    });
+  }
+
+  /**
+   * Run the KG lint for the whole Stack (recompile-todo S1/S3/S6).
+   *
+   * Same family and same rules as `compileStackKg`: one encoded Stack segment, no body, no
+   * `content-type`, and the shared KG envelope mapper for every refusal. `lintCorpus` keeps the
+   * `x-stack-id` header it has always sent; that route is NOT this one and is not normalised into
+   * this shape.
+   */
+  async lintStackKg(stackId: string): Promise<void> {
+    await this.request("POST", `/stacks/${encodeURIComponent(stackId)}/lint-kg`, undefined, {
+      errorMapper: (response) => this.sourceUpdateErrorFrom(response),
+    });
+  }
+
+  /**
    * One request.
    *
    * `rawBody` exists for uploads: a File must be sent as bytes, not JSON. It is a

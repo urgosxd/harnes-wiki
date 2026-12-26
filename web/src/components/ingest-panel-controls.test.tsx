@@ -5,7 +5,7 @@ import { ApiClient, type ListedDocument } from "../lib/api.ts";
 import type { IngestJob } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import type { UseIngestResult } from "../lib/use-ingest.ts";
-import { documentRecompileText } from "../lib/use-ingest.ts";
+import { documentRecompileStepText, type DocumentRecompileOutcome } from "../lib/use-ingest.ts";
 
 /**
  * WHY THESE ASSERTIONS
@@ -79,6 +79,7 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     recompileDocument: async () => {},
     recompilingIds: new Set<string>(),
     recompileOutcomes: {},
+    recompileSettled: 0,
     documentsNotice: null,
     jobs: [active],
     activeJob: active,
@@ -243,35 +244,25 @@ describe("IngestJobsPanel: the re-compile row's four states", () => {
     ).toBe(false);
   });
 
-  it("done: states the compiled result and the dimensions the payload published", () => {
-    const outcome = {
-      kind: "done" as const,
-      documentId: "d1",
+  /** One step of a settled sequence, by the step token it declares. */
+  function stepNode(container: HTMLElement, step: string): HTMLElement {
+    return container.querySelector(`[data-recompile-step="${step}"]`) as HTMLElement;
+  }
+
+  it("done: states each step and publishes the dimensions the wiki compile reported", () => {
+    const wikiStep = {
+      kind: "ok" as const,
+      step: "wiki" as const,
       result: {
         compiled: true,
         status: "done",
         source: { status: "done", chunks: 7, requests: 2 },
       },
     };
-    const { container } = panel({
-      documents: [storedDocument()],
-      recompileOutcomes: { d1: outcome },
-    });
-
-    const done = rowState(container, "done")!;
-    expect(done.textContent).toBe(documentRecompileText(outcome));
-    expect(done.textContent).toContain("compilado");
-    expect(done.textContent).toContain("source done");
-    expect(done.textContent).toContain(ingestText("chunkCountWord")(7));
-    expect(done.getAttribute("role")).toBe("status");
-    expect(recompileButton().disabled).toBe(false);
-  });
-
-  it("done without dimensions: states only that it compiled, inventing no summary", () => {
-    const outcome = {
-      kind: "done" as const,
+    const outcome: DocumentRecompileOutcome = {
       documentId: "d1",
-      result: { compiled: true },
+      kind: "done",
+      steps: [wikiStep, { kind: "ok", step: "kg" }, { kind: "ok", step: "lintKg" }, { kind: "ok", step: "lintCorpus" }],
     };
     const { container } = panel({
       documents: [storedDocument()],
@@ -279,17 +270,48 @@ describe("IngestJobsPanel: the re-compile row's four states", () => {
     });
 
     const done = rowState(container, "done")!;
-    expect(done.textContent).toBe(documentRecompileText(outcome));
-    expect(done.textContent).toContain("compilado");
-    expect(done.textContent).not.toContain("dimensions");
-    expect(done.getAttribute("role")).toBe("status");
+    const wiki = stepNode(container, "wiki");
+    expect(wiki.textContent).toBe(documentRecompileStepText(wikiStep));
+    expect(wiki.textContent).toContain(ingestText("recompileStepWiki"));
+    expect(wiki.textContent).toContain("source done");
+    expect(wiki.textContent).toContain(ingestText("chunkCountWord")(7));
+    expect(wiki.getAttribute("role")).toBe("status");
+    expect(stepNode(container, "kg").textContent).toBe(
+      documentRecompileStepText({ kind: "ok", step: "kg" }),
+    );
+    expect(done.querySelectorAll("[data-recompile-step]")).toHaveLength(4);
+    expect(recompileButton().disabled).toBe(false);
   });
 
-  it("failed: puts the backend's own sentence in an alert", () => {
-    const outcome = {
-      kind: "failed" as const,
+  it("done without dimensions: states the wiki step without inventing a summary", () => {
+    const wikiStep = { kind: "ok" as const, step: "wiki" as const, result: { compiled: true } };
+    const outcome: DocumentRecompileOutcome = {
       documentId: "d1",
+      kind: "done",
+      steps: [wikiStep],
+    };
+    const { container } = panel({
+      documents: [storedDocument()],
+      recompileOutcomes: { d1: outcome },
+    });
+
+    const wiki = stepNode(container, "wiki");
+    expect(wiki.textContent).toBe(documentRecompileStepText(wikiStep));
+    expect(wiki.textContent).toContain(ingestText("recompileStepWiki"));
+    expect(wiki.textContent).not.toContain("dimensions");
+    expect(wiki.getAttribute("role")).toBe("status");
+  });
+
+  it("failed: puts the backend's own sentence in an alert, beside the steps that succeeded", () => {
+    const kgStep = {
+      kind: "failed" as const,
+      step: "kg" as const,
       message: "another compile is in progress",
+    };
+    const outcome: DocumentRecompileOutcome = {
+      documentId: "d1",
+      kind: "failed",
+      steps: [{ kind: "ok", step: "wiki" }, kgStep],
     };
     const { container } = panel({
       documents: [storedDocument()],
@@ -297,9 +319,12 @@ describe("IngestJobsPanel: the re-compile row's four states", () => {
     });
 
     const failed = rowState(container, "failed")!;
-    expect(failed.getAttribute("role")).toBe("alert");
-    expect(failed.textContent).toBe(documentRecompileText(outcome));
-    expect(failed.textContent).toContain("another compile is in progress");
+    const kg = stepNode(container, "kg");
+    expect(kg.getAttribute("role")).toBe("alert");
+    expect(kg.textContent).toBe(documentRecompileStepText(kgStep));
+    expect(kg.textContent).toContain("another compile is in progress");
+    expect(stepNode(container, "wiki").getAttribute("role")).toBe("status");
+    expect(failed.querySelectorAll("[data-recompile-step]")).toHaveLength(2);
     expect(rowState(container, "done")).toBeNull();
   });
 });

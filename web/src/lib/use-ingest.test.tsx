@@ -1630,18 +1630,31 @@ describe("useIngest: the ontology contract travels in the write body (S7)", () =
 });
 
 /**
- * «Recompilar» IS THE SYNC STACK COMPILE NOW (update-source-in-doc-row S12/S13/S14).
+ * «Recompilar todo» IS THE FOUR-STEP SEQUENCE NOW (recompile-todo S6).
  *
- * One body-less POST to the BFF's stack compile route and NOTHING else: no
- * `POST /ingest/jobs`, no job to follow, no KG per-document compile. The outcome is what the
- * 200 answered (tolerantly) and a refusal is the backend's own words, verbatim.
+ * Four body-less POSTs in order — wiki compile, stack-wide `compile-kg`, `lint-kg`, corpus lint —
+ * and NOTHING else: no `POST /ingest/jobs`, no job to follow. Each step's outcome is its own
+ * record (`ok` / `failed` / `busy`), a refusal is the backend's own words verbatim, and a `409
+ * busy` stops the sequence instead of letting the remaining steps collect the same refusal.
  */
-describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", () => {
+describe("useIngest: recompileDocument runs the four-step «Recompilar todo» sequence", () => {
   interface CompileCall {
     method: string;
     url: string;
     init: RequestInit;
   }
+
+  const STEP_ORDER = [
+    "POST /api/stacks/A/compile",
+    "POST /api/stacks/A/compile-kg",
+    "POST /api/stacks/A/lint-kg",
+    "POST /api/lint/corpus",
+  ];
+
+  const writes = (calls: readonly CompileCall[]) =>
+    calls
+      .filter((call) => call.method !== "GET")
+      .map((call) => `${call.method} ${call.url}`);
 
   function recordingHarness(
     answer?: (call: CompileCall) => Response | undefined,
@@ -1678,9 +1691,9 @@ describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", 
     return { ...h, view };
   }
 
-  it("sends ONE body-less POST to /api/stacks/<stackId>/compile and touches no /ingest/jobs", async () => {
+  it("sends the four body-less POSTs in order, with the Stack in the path and nothing to /ingest/jobs", async () => {
     const { seen, view } = await renderCompile((call) =>
-      call.method === "POST" && call.url.includes("/compile")
+      call.method === "POST" && call.url === "/api/stacks/B/compile"
         ? json({
             compiled: true,
             status: "done",
@@ -1695,38 +1708,52 @@ describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", 
     });
 
     const afterClick = seen.slice(before);
-    expect(afterClick).toHaveLength(1);
-    const [compile] = afterClick;
-    expect(compile!.method).toBe("POST");
-    expect(compile!.url).toBe("/api/stacks/B/compile");
-    expect(compile!.init.body).toBeUndefined();
-    const headers = (compile!.init.headers ?? {}) as Record<string, string>;
-    expect(headers["content-type"]).toBeUndefined();
-    expect(headers["x-stack-id"]).toBeUndefined();
+    expect(writes(afterClick)).toEqual([
+      "POST /api/stacks/B/compile",
+      "POST /api/stacks/B/compile-kg",
+      "POST /api/stacks/B/lint-kg",
+      "POST /api/lint/corpus",
+    ]);
+    for (const call of afterClick) {
+      expect(call.init.body).toBeUndefined();
+      const headers = (call.init.headers ?? {}) as Record<string, string>;
+      expect(headers["content-type"]).toBeUndefined();
+    }
+    // The `/stacks/*` family carries the Stack in the path and never as a header; the corpus
+    // lint keeps the `x-stack-id` header it has always sent.
+    for (const call of afterClick.slice(0, 3)) {
+      const headers = (call.init.headers ?? {}) as Record<string, string>;
+      expect(headers["x-stack-id"]).toBeUndefined();
+    }
+    const corpus = (afterClick[3]!.init.headers ?? {}) as Record<string, string>;
+    expect(corpus["x-stack-id"]).toBe("B");
     expect(afterClick.some((call) => call.url.includes("/ingest/jobs"))).toBe(false);
     expect(afterClick.some((call) => call.url.includes("/documents/"))).toBe(false);
     expect(view.result.current.recompilingIds.has("d1")).toBe(false);
     expect(view.result.current.recompileOutcomes["d1"]).toEqual({
-      kind: "done",
       documentId: "d1",
-      result: { compiled: true, status: "done", source: { status: "done", chunks: 7 } },
+      kind: "done",
+      steps: [
+        {
+          kind: "ok",
+          step: "wiki",
+          result: { compiled: true, status: "done", source: { status: "done", chunks: 7 } },
+        },
+        { kind: "ok", step: "kg" },
+        { kind: "ok", step: "lintKg" },
+        { kind: "ok", step: "lintCorpus" },
+      ],
     });
   });
 
   it("falls back to the link's Stack when the call chooses none", async () => {
-    const { seen, view } = await renderCompile((call) =>
-      call.method === "POST" && call.url.includes("/compile")
-        ? json({ compiled: true, dimensions: {} })
-        : undefined,
-    );
+    const { seen, view } = await renderCompile();
 
     await act(async () => {
       await view.result.current.recompileDocument("d1");
     });
 
-    expect(
-      seen.filter((call) => call.method === "POST").map((call) => call.url),
-    ).toEqual(["/api/stacks/A/compile"]);
+    expect(writes(seen)).toEqual(STEP_ORDER);
   });
 
   it("sends nothing and reports the unresolved Stack notice when no Stack is named", async () => {
@@ -1736,7 +1763,7 @@ describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", 
       await view.result.current.recompileDocument("d1");
     });
 
-    expect(seen.filter((call) => !call.url.endsWith("/stacks"))).toEqual([]);
+    expect(seen.filter((call) => call.method === "POST")).toEqual([]);
     expect(view.result.current.pollNotice).toEqual({
       kind: "error",
       message: ingestText("unresolvedStackIdNotice"),
@@ -1745,9 +1772,9 @@ describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", 
     expect(view.result.current.recompilingIds.has("d1")).toBe(false);
   });
 
-  it("records 409 busy verbatim, with no job id and no follow", async () => {
+  it("records 409 busy verbatim and stops the sequence at that step", async () => {
     const { seen, view } = await renderCompile((call) =>
-      call.method === "POST" && call.url.includes("/compile")
+      call.method === "POST" && call.url === "/api/stacks/A/compile"
         ? json({ error: { code: "busy", message: "another compile is in progress" } }, 409)
         : undefined,
     );
@@ -1757,16 +1784,16 @@ describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", 
       await view.result.current.recompileDocument("d1");
     });
 
+    expect(writes(seen.slice(before))).toEqual(["POST /api/stacks/A/compile"]);
     expect(view.result.current.recompileOutcomes["d1"]).toEqual({
-      kind: "failed",
       documentId: "d1",
-      message: "another compile is in progress",
+      kind: "busy",
+      steps: [{ kind: "busy", step: "wiki", message: "another compile is in progress" }],
     });
-    expect(seen.slice(before).some((call) => call.url.includes("/ingest/jobs"))).toBe(false);
     expect(view.result.current.recompilingIds.has("d1")).toBe(false);
   });
 
-  it("records 404 and 422 in the backend's own sentence", async () => {
+  it("records 404 and 422 in the backend's own sentence and keeps running", async () => {
     const cases: Array<{ status: number; body: unknown; message: string }> = [
       {
         status: 404,
@@ -1776,17 +1803,18 @@ describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", 
       { status: 422, body: { detail: [{ msg: "bad" }] }, message: "bad" },
     ];
     for (const entry of cases) {
-      const { view } = await renderCompile((call) =>
-        call.method === "POST" && call.url.includes("/compile")
+      const { seen, view } = await renderCompile((call) =>
+        call.method === "POST" && call.url === "/api/stacks/A/compile"
           ? json(entry.body, entry.status)
           : undefined,
       );
       await act(async () => {
         await view.result.current.recompileDocument("d1");
       });
-      expect(view.result.current.recompileOutcomes["d1"]).toEqual({
+      expect(writes(seen)).toEqual(STEP_ORDER);
+      expect(view.result.current.recompileOutcomes["d1"]?.steps[0]).toEqual({
         kind: "failed",
-        documentId: "d1",
+        step: "wiki",
         message: entry.message,
       });
     }
@@ -1795,7 +1823,7 @@ describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", 
   it("clears the previous verdict as soon as a new run is asked for", async () => {
     let failNext = true;
     const { view } = await renderCompile((call) => {
-      if (call.method !== "POST" || !call.url.includes("/compile")) return undefined;
+      if (call.method !== "POST" || call.url !== "/api/stacks/A/compile") return undefined;
       return failNext
         ? json({ error: { code: "busy", message: "another compile is in progress" } }, 409)
         : json({ compiled: true, dimensions: {} });
@@ -1804,7 +1832,7 @@ describe("useIngest: recompileDocument calls the sync stack compile (S12/S13)", 
     await act(async () => {
       await view.result.current.recompileDocument("d1");
     });
-    expect(view.result.current.recompileOutcomes["d1"]?.kind).toBe("failed");
+    expect(view.result.current.recompileOutcomes["d1"]?.kind).toBe("busy");
 
     failNext = false;
     await act(async () => {

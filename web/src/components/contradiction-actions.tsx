@@ -108,6 +108,16 @@ import { SpacedParts } from "./spaced-parts.tsx";
 export interface ContradictionActionsProps {
   client: ApiClient;
   stackId: string;
+  /**
+   * ADDITIVE refresh token (recompile-todo S7): when it MOVES, the listing is re-read.
+   *
+   * A counter rather than a callback or a second fetch, because this component keeps owning its
+   * own listing, its own error state and its own one read on mount: the surface that changed the
+   * findings elsewhere (the «Recompilar todo» sequence, a source update whose assessment
+   * succeeded) only tells it that the findings are stale. Absent means `0` — a mount that never
+   * passes it behaves byte-for-byte like the component before the prop existed.
+   */
+  refreshToken?: number;
 }
 
 /** What the R1 listing currently is: loading, an answer, or a refusal. */
@@ -214,7 +224,7 @@ function refusalOf(error: unknown): string {
   return String(error);
 }
 
-export function ContradictionActions({ client, stackId }: ContradictionActionsProps) {
+export function ContradictionActions({ client, stackId, refreshToken = 0 }: ContradictionActionsProps) {
   const [phase, setPhase] = useState<ListPhase>({ kind: "loading" });
   const [rows, setRows] = useState<Readonly<Record<string, RowState>>>({});
   const [blocks, setBlocks] = useState<BlocksPhase>({ kind: "idle" });
@@ -243,6 +253,10 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
     The listing is what this surface is: it loads on mount and again after every successful
     action, because a resolved finding's own `status` on the wire is the next thing a reader needs
     to see. A `cancelled` flag keeps a slow answer from writing state into an unmounted component.
+
+    `refreshToken` is the caller's counter (recompile-todo S7): it is in the dependency list so
+    the read runs again when the surface that changed the findings somewhere else says so — and
+    it is a VALUE, not a callback, so re-rendering with the same token re-reads nothing.
   */
   useEffect(() => {
     let cancelled = false;
@@ -257,7 +271,7 @@ export function ContradictionActions({ client, stackId }: ContradictionActionsPr
     return () => {
       cancelled = true;
     };
-  }, [client, stackId]);
+  }, [client, stackId, refreshToken]);
 
   /**
    * One action, from the click to the outcome line.

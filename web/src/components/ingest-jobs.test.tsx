@@ -1232,6 +1232,7 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     recompileDocument: vi.fn(async () => {}),
     recompilingIds: new Set<string>(),
     recompileOutcomes: {},
+    recompileSettled: 0,
     documentsNotice: null,
     jobs: [],
     activeJob: null,
@@ -2652,19 +2653,34 @@ describe("IngestJobsPanel: it announces itself as live while it is open", () => 
 });
 
 /**
- * RE-COMPILE ONE DOCUMENT FROM ITS ROW, driven through the REAL hook and the REAL client.
+ * «RECOMPILAR TODO» FROM A DOCUMENT ROW (recompile-todo S6/S7/S8), driven through the REAL hook
+ * and the REAL client over a recording transport.
  *
- * «Recompilar» is the SYNC stack compile now (update-source-in-doc-row S12/S13/S14): ONE
- * body-less POST to the BFF's `POST /stacks/:stackId/compile`, whose upstream is the host's
- * `POST /api/compile?stackId=<stackId>`. No `POST /ingest/jobs`, no job to follow and no KG
- * per-document compile. The transport is the only thing stubbed here, so the path, method,
- * headers and (absent) body are the ones the client actually sent.
+ * ONE click runs FOUR body-less requests IN SEQUENCE, each with its own visible state and result
+ * on the row:
  *
- * The re-compile button is addressed by the accessible name the panel gives it
- * (`recompileDocumentLabel`), never by re-typed Spanish.
+ *   1. `POST /stacks/:stackId/compile`      (wiki, the stack compile)
+ *   2. `POST /stacks/:stackId/compile-kg`   (stack-wide KG compile)
+ *   3. `POST /stacks/:stackId/lint-kg`      (KG lint)
+ *   4. `POST /lint/corpus`                  (the corpus lint, scoped by `x-stack-id`)
+ *
+ * A failing step does NOT abort the ones after it — the reader sees the partial result — EXCEPT a
+ * `409 busy`, which stops the sequence there and keeps the host's own sentence verbatim. When the
+ * sequence ends, the contradictions panel re-lists its findings.
+ *
+ * The control is addressed by the accessible name the panel gives it (`recompileDocumentLabel`),
+ * never by re-typed Spanish, and each step's state is read from the row's `data-recompile-step`
+ * family instead of from prose.
  */
-describe("IngestJobsPanel: re-compile a document from its row", () => {
-  const COMPILE_PATH = "/api/stacks/A/compile";
+describe("IngestJobsPanel: «Recompilar todo» runs the four steps in sequence", () => {
+  const STACK = "A";
+  const STEP_ORDER = [
+    `POST /api/stacks/${STACK}/compile`,
+    `POST /api/stacks/${STACK}/compile-kg`,
+    `POST /api/stacks/${STACK}/lint-kg`,
+    "POST /api/lint/corpus",
+  ];
+  const CONTRADICTIONS_PATH = `/api/stacks/${STACK}/contradictions`;
 
   /** The row's own re-compile control, named the way assistive tech names it. */
   const recompileButton = () =>
@@ -2672,28 +2688,32 @@ describe("IngestJobsPanel: re-compile a document from its row", () => {
       name: ingestText("recompileDocumentLabel")("contrato.pdf"),
     }) as Promise<HTMLButtonElement>;
 
+  /** Every settled step the row draws, in the order it draws them. */
+  function stepNodes(container: HTMLElement): HTMLElement[] {
+    return [...container.querySelectorAll("[data-recompile-step]")] as HTMLElement[];
+  }
+
+  /** `[step, state]` per drawn step, so a missing or reordered step is visible at a glance. */
+  function stepOutcomes(container: HTMLElement): Array<[string | null, string | null]> {
+    return stepNodes(container).map((node) => [
+      node.getAttribute("data-recompile-step"),
+      node.getAttribute("data-recompile-step-state"),
+    ]);
+  }
+
   /** The per-document state element the row renders, by the state it declares. */
   function rowState(container: HTMLElement, state: string): HTMLElement | null {
     return container.querySelector(`[data-recompile-state="${state}"]`);
   }
 
-  const compilePosts = (seen: Wire[]) =>
-    seen.filter((wire) => wire.method === "POST" && wire.url === COMPILE_PATH);
-
   /**
-   * A transport holding one uploaded document and a HELD compile answer.
+   * A transport that records every request and answers the four steps with their own 200.
    *
-   * `compileAnswer` gets first refusal on the compile POST, which is how the refusal cases
-   * answer 409/404/422/502. When it answers nothing, the 200 is held open on a promise the
-   * test releases, so the in-flight state and the settled one are each observed
-   * deterministically instead of racing a timer.
+   * `answer` gets first refusal on each request, which is how a case makes ONE step refuse while
+   * the rest keep answering 200; everything else answers what the real routes answer.
    */
-  function scenarioClient(compileAnswer?: (wire: Wire) => Response | undefined) {
+  function sequenceClient(answer?: (wire: Wire) => Response | undefined) {
     const seen: Wire[] = [];
-    let releaseCompile: (response: Response) => void = () => {};
-    const pendingCompile = new Promise<Response>((resolve) => {
-      releaseCompile = resolve;
-    });
     const fetchImpl = (async (url: string, init?: RequestInit) => {
       const href = String(url);
       const method = init?.method ?? "GET";
@@ -2708,170 +2728,186 @@ describe("IngestJobsPanel: re-compile a document from its row", () => {
       };
       seen.push(wire);
 
+      const custom = answer?.(wire);
+      if (custom) return custom;
+
       if (method === "GET" && href.endsWith("/documents")) {
         return jsonResponse({ documents: [listedDocument()] });
       }
-      if (method === "POST" && href.includes("/compile")) {
-        const custom = compileAnswer?.(wire);
-        if (custom) return custom;
-        return pendingCompile;
-      }
       if (method === "GET" && href.endsWith("/stacks")) {
-        return jsonResponse({ stackIds: ["A"] });
+        return jsonResponse({ stackIds: [STACK] });
+      }
+      if (method === "GET" && href === CONTRADICTIONS_PATH) return jsonResponse([]);
+      if (method === "GET" && href.includes("/relationships")) {
+        return jsonResponse({ relationships: [] });
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/compile`) {
+        return jsonResponse({
+          compiled: true,
+          status: "done",
+          dimensions: { source: { status: "done", chunks: 7 } },
+        });
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/compile-kg`) {
+        return jsonResponse({
+          stackId: STACK,
+          documents: [],
+          totals: {
+            documents: 0,
+            compiled: 0,
+            skipped: 0,
+            failed: 0,
+            findingsCreated: 0,
+            durationMs: 3,
+          },
+        });
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/lint-kg`) {
+        return jsonResponse({ stackId: STACK });
+      }
+      if (method === "POST" && href === "/api/lint/corpus") {
+        return jsonResponse({ ranAt: "2026-01-01T00:00:00.000Z" });
       }
       return jsonResponse({ jobs: [] });
     }) as unknown as typeof fetch;
 
     const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
-    return { client, seen, releaseCompile: (response: Response) => releaseCompile(response) };
+    return {
+      client,
+      seen,
+      writes: () => seen.filter((wire) => wire.method !== "GET"),
+      contradictionReads: () =>
+        seen.filter((wire) => wire.method === "GET" && wire.url === CONTRADICTIONS_PATH),
+    };
   }
 
-  it("happy path: ONE body-less POST to /api/stacks/<stackId>/compile, in-flight «Recompilando…», then the 200 result with its dimensions", async () => {
-    const { client, seen, releaseCompile } = scenarioClient();
-    const { container } = render(<StackPanel client={client} stackId="A" />);
+  it("happy path: the four steps run in that order, each body-less, and every step's result is visible", async () => {
+    const { client, seen, writes } = sequenceClient();
+    const { container } = render(<StackPanel client={client} stackId={STACK} />);
     const button = await recompileButton();
+    expect(ingestText("recompileDocument")).toBe("Recompilar todo");
+    expect(button.textContent).toBe(ingestText("recompileDocument"));
     const before = seen.length;
 
     fireEvent.click(button);
 
-    // ONE write after the click, and it is the stack compile: the Stack in the path, NO body
-    // at all (not even `{}`), no content-type, and nothing else — no job created, no follow,
-    // no KG per-document compile.
-    await waitFor(() => expect(compilePosts(seen)).toHaveLength(1));
-    const afterClick = seen.slice(before);
-    expect(afterClick).toHaveLength(1);
-    const [compile] = compilePosts(seen);
-    expect(compile!.url).toBe(COMPILE_PATH);
-    expect(compile!.method).toBe("POST");
-    expect(compile!.body).toBeUndefined();
-    expect(compile!.headers["content-type"]).toBeUndefined();
-    expect(compile!.headers["x-stack-id"]).toBeUndefined();
-    expect(afterClick.some((wire) => wire.url.includes("/ingest/jobs"))).toBe(false);
-    expect(afterClick.some((wire) => wire.url.includes("/documents/"))).toBe(false);
-
-    // IN FLIGHT: the row says «Recompilando…» and its own control is out.
-    const running = await waitFor(() => {
-      const node = rowState(container, "running");
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
+    const steps = await waitFor(() => {
+      const nodes = stepNodes(container);
+      expect(nodes).toHaveLength(4);
+      return nodes;
     });
-    expect(running.textContent).toBe(ingestText("recompiling"));
-    expect(running.textContent).toBe("Recompilando…");
-    expect(button.disabled).toBe(true);
 
-    // DONE: the synchronous 200 answers {compiled, status, dimensions.source} and the row
-    // shows the compiled result plus the published dimensions summary — never a job id.
-    releaseCompile(
-      jsonResponse({
-        compiled: true,
-        status: "done",
-        dimensions: { source: { status: "done", chunks: 7 } },
-      }),
+    // The four requests, in that order, and NOTHING ELSE written after the click.
+    const afterClick = writes().filter((wire) => !seen.slice(0, before).includes(wire));
+    expect(afterClick.map((wire) => `${wire.method} ${wire.url}`)).toEqual(STEP_ORDER);
+    // Every one of them is body-less with no content-type; the `/stacks/*` family carries no
+    // `x-stack-id`, and the corpus lint keeps its own header.
+    for (const wire of afterClick) {
+      expect(wire.body).toBeUndefined();
+      expect(wire.headers["content-type"]).toBeUndefined();
+    }
+    expect(afterClick.slice(0, 3).every((wire) => wire.headers["x-stack-id"] === undefined)).toBe(
+      true,
     );
+    expect(afterClick[3]!.headers["x-stack-id"]).toBe(STACK);
+    // Nothing re-ingested and no job was created or followed.
+    expect(seen.slice(before).some((wire) => wire.url.includes("/ingest/jobs"))).toBe(false);
 
-    const done = await waitFor(() => {
-      const node = rowState(container, "done");
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(done.getAttribute("role")).toBe("status");
-    expect(done.textContent).toContain("compilado");
-    expect(done.textContent).toContain("source done");
-    expect(done.textContent).toContain(ingestText("chunkCountWord")(7));
-    expect(rowState(container, "running")).toBeNull();
+    // ONE LINE PER STEP, each naming its own step and its own state.
+    expect(stepOutcomes(container)).toEqual([
+      ["wiki", "ok"],
+      ["kg", "ok"],
+      ["lintKg", "ok"],
+      ["lintCorpus", "ok"],
+    ]);
+    expect(steps.every((node) => node.getAttribute("role") === "status")).toBe(true);
+    // The wiki step keeps publishing the dimensions the compile reported.
+    expect(steps[0]!.textContent).toContain(ingestText("recompileStepWiki"));
+    expect(steps[0]!.textContent).toContain("source done");
+    expect(steps[0]!.textContent).toContain(ingestText("chunkCountWord")(7));
+    expect(steps[1]!.textContent).toContain(ingestText("recompileStepKg"));
+    expect(steps[2]!.textContent).toContain(ingestText("recompileStepLintKg"));
+    expect(steps[3]!.textContent).toContain(ingestText("recompileStepLintCorpus"));
+    expect(rowState(container, "done")).not.toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(button.disabled).toBe(false);
   });
 
-  it("409 busy is shown verbatim in an alert, with no job created and no follow", async () => {
-    const BUSY = "another compile is in progress";
-    const { client, seen } = scenarioClient((wire) =>
-      wire.method === "POST" && wire.url === COMPILE_PATH
-        ? jsonResponse({ error: { code: "busy", message: BUSY } }, 409)
+  it("partial failure: a 500 on compile-kg leaves the rest running and shows wiki ok / kg failed / lints ok", async () => {
+    const SAID = "kg compile blew up";
+    const { client, writes } = sequenceClient((wire) =>
+      wire.method === "POST" && wire.url === `/api/stacks/${STACK}/compile-kg`
+        ? jsonResponse({ error: { code: "internal_error", message: SAID } }, 500)
         : undefined,
     );
-    const { container } = render(<StackPanel client={client} stackId="A" />);
+    const { container } = render(<StackPanel client={client} stackId={STACK} />);
+
+    fireEvent.click(await recompileButton());
+
+    await waitFor(() => expect(stepNodes(container)).toHaveLength(4));
+    // The failing step aborted nothing: the three other steps still ran, in order.
+    expect(writes().map((wire) => `${wire.method} ${wire.url}`)).toEqual(STEP_ORDER);
+    expect(stepOutcomes(container)).toEqual([
+      ["wiki", "ok"],
+      ["kg", "failed"],
+      ["lintKg", "ok"],
+      ["lintCorpus", "ok"],
+    ]);
+    const [wiki, kg, lintKg, lintCorpus] = stepNodes(container);
+    expect(wiki!.getAttribute("role")).toBe("status");
+    expect(kg!.getAttribute("role")).toBe("alert");
+    expect(kg!.textContent).toContain(SAID);
+    expect(lintKg!.getAttribute("role")).toBe("status");
+    expect(lintCorpus!.getAttribute("role")).toBe("status");
+    expect(rowState(container, "failed")).not.toBeNull();
+    expect(rowState(container, "done")).toBeNull();
+  });
+
+  it("409 busy: the refused step is marked busy, the remaining steps do not run, and the host's sentence stays verbatim", async () => {
+    const BUSY = "another compile is in progress";
+    const cases = [
+      { step: "wiki", url: `/api/stacks/${STACK}/compile`, ran: STEP_ORDER.slice(0, 1) },
+      { step: "kg", url: `/api/stacks/${STACK}/compile-kg`, ran: STEP_ORDER.slice(0, 2) },
+    ] as const;
+
+    for (const entry of cases) {
+      const { client, writes } = sequenceClient((wire) =>
+        wire.method === "POST" && wire.url === entry.url
+          ? jsonResponse({ error: { code: "busy", message: BUSY } }, 409)
+          : undefined,
+      );
+      const { container, unmount } = render(<StackPanel client={client} stackId={STACK} />);
+
+      fireEvent.click(await recompileButton());
+
+      await waitFor(() => {
+        expect(rowState(container, "busy")).not.toBeNull();
+      });
+      // Only the steps up to and including the busy one ran; the rest never left the browser.
+      expect(writes().map((wire) => `${wire.method} ${wire.url}`)).toEqual([...entry.ran]);
+      const steps = stepNodes(container);
+      expect(steps).toHaveLength(entry.ran.length);
+      const last = steps[steps.length - 1]!;
+      expect(last.getAttribute("data-recompile-step")).toBe(entry.step);
+      expect(last.getAttribute("data-recompile-step-state")).toBe("busy");
+      expect(last.getAttribute("role")).toBe("alert");
+      expect(last.textContent).toContain(BUSY);
+      expect(stepNodes(container).slice(0, -1).every((node) => node.getAttribute("data-recompile-step-state") === "ok")).toBe(true);
+      unmount();
+    }
+  });
+
+  it("re-lists the contradictions findings when the sequence ends", async () => {
+    const { client, contradictionReads } = sequenceClient();
+    const { container } = render(<StackPanel client={client} stackId={STACK} />);
     const button = await recompileButton();
-    const before = seen.length;
+    // The panel's own mount read, exactly one: the refresh must add a read, not replace this one.
+    await waitFor(() => expect(contradictionReads()).toHaveLength(1));
 
     fireEvent.click(button);
 
-    const failure = await waitFor(() => {
-      const node = rowState(container, "failed");
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(failure.getAttribute("role")).toBe("alert");
-    expect(failure.textContent).toContain(BUSY);
-    expect(rowState(container, "done")).toBeNull();
-    const afterClick = seen.slice(before);
-    expect(afterClick.filter((wire) => wire.method === "POST")).toHaveLength(1);
-    expect(afterClick.some((wire) => wire.url.includes("/ingest/jobs"))).toBe(false);
-    expect(afterClick.some((wire) => wire.url.includes("/documents/"))).toBe(false);
-    expect(button.disabled).toBe(false);
-  });
-
-  it("404 shows the backend's own sentence in an alert", async () => {
-    const SAID = "Stack 'A' not found";
-    const { client } = scenarioClient((wire) =>
-      wire.method === "POST" && wire.url === COMPILE_PATH
-        ? jsonResponse({ detail: SAID, code: "stack_not_found" }, 404)
-        : undefined,
-    );
-    const { container } = render(<StackPanel client={client} stackId="A" />);
-
-    fireEvent.click(await recompileButton());
-
-    const failure = await waitFor(() => {
-      const node = rowState(container, "failed");
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(failure.getAttribute("role")).toBe("alert");
-    expect(failure.textContent).toContain(SAID);
-  });
-
-  it("422 shows the backend's own sentence in an alert", async () => {
-    const SAID = "bad";
-    const { client } = scenarioClient((wire) =>
-      wire.method === "POST" && wire.url === COMPILE_PATH
-        ? jsonResponse(
-            { detail: [{ type: "string_type", loc: ["query", "stackId"], msg: SAID }] },
-            422,
-          )
-        : undefined,
-    );
-    const { container } = render(<StackPanel client={client} stackId="A" />);
-
-    fireEvent.click(await recompileButton());
-
-    const failure = await waitFor(() => {
-      const node = rowState(container, "failed");
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(failure.getAttribute("role")).toBe("alert");
-    expect(failure.textContent).toContain(SAID);
-  });
-
-  it("a 502 from the BFF shows its message in an alert", async () => {
-    const SAID = "the ingest service answered 500";
-    const { client } = scenarioClient((wire) =>
-      wire.method === "POST" && wire.url === COMPILE_PATH
-        ? jsonResponse({ error: "ingest_service_error", message: SAID }, 502)
-        : undefined,
-    );
-    const { container } = render(<StackPanel client={client} stackId="A" />);
-
-    fireEvent.click(await recompileButton());
-
-    const failure = await waitFor(() => {
-      const node = rowState(container, "failed");
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(failure.getAttribute("role")).toBe("alert");
-    expect(failure.textContent).toContain(SAID);
+    await waitFor(() => expect(stepNodes(container)).toHaveLength(4));
+    await waitFor(() => expect(contradictionReads()).toHaveLength(2));
   });
 });
 
@@ -2985,8 +3021,9 @@ describe("IngestJobsPanel: the ontology contract option", () => {
       ),
     ).toBe(false);
     expect(afterClick.some((wire) => wire.url.includes("/documents/"))).toBe(false);
-    expect(done.textContent).toContain("source done");
-    expect(done.textContent).toContain(ingestText("chunkCountWord")(7));
+    const wikiStep = done.querySelector('[data-recompile-step="wiki"]') as HTMLElement;
+    expect(wikiStep.textContent).toContain("source done");
+    expect(wikiStep.textContent).toContain(ingestText("chunkCountWord")(7));
   });
 
   it("with the default selection the form body carries no ontologyContract key at all", async () => {
@@ -3214,7 +3251,7 @@ const RETIRED_EDGES_NOTICE_LITERAL = "la arista retirada deja de servirse en el 
 
 /** The four sentences the result's per-state copy fixes, copied from the spec and NOT the key. */
 const WIKI_UPDATED_LITERAL =
-  "actualizado; recompilá la página para regenerar la prosa con el botón «Recompilar»";
+  "actualizado; recompilá la página para regenerar la prosa con el botón «Recompilar todo»";
 const WIKI_NOT_LINKED_LITERAL =
   "este documento no alimenta una página wiki; la prosa no se regenera desde acá";
 const WIKI_UNCHANGED_LITERAL = "sin cambios: el contenido es idéntico al actual";
@@ -3898,8 +3935,8 @@ describe("IngestJobsPanel: «Actualizar fuente» on the document row (S1/S2/S5/S
     expect(compileCalls(seen)).toEqual([]);
   });
 
-  it("names the real per-document Recompilar control in the updated copy", () => {
-    expect(ingestText("recompileDocument")).toBe("Recompilar");
+  it("names the real per-document Recompilar todo control in the updated copy", () => {
+    expect(ingestText("recompileDocument")).toBe("Recompilar todo");
     expect(WIKI_UPDATED_LITERAL).toContain(`«${ingestText("recompileDocument")}»`);
   });
 
@@ -3956,4 +3993,82 @@ describe("IngestJobsPanel: «Actualizar fuente» on the document row (S1/S2/S5/S
     expect([...(put.form?.keys() ?? [])]).toEqual(["file"]);
     expect(seen.filter((e) => e.method !== "GET")).toHaveLength(1);
   });
+});
+
+/**
+ * THE ADDITIVE `assessment` FIELD OF THE SOURCE UPDATE'S 200 (recompile-todo S1/S7).
+ *
+ * The class-II PUT keeps answering 200 when the assessment after it fails, so the failure is a
+ * NOTICE on the form (the update landed; what failed is the assessment), never an error for the
+ * act. What the field decides is the findings panel: `succeeded` re-lists the findings, and
+ * `failed` does not — a response with no `assessment` key at all is the pre-existing shape and
+ * changes nothing at all.
+ */
+describe("IngestJobsPanel: the source update's assessment field (S7)", () => {
+  const assessmentBody = (assessment: unknown) => ({
+    documentId: UPDATE_DOC_ID,
+    sourceHash: "b".repeat(64),
+    chunks: 2,
+    retiredEdges: [],
+    wikiSourceUpdated: true,
+    wikiSource: "updated",
+    assessment,
+  });
+
+  const contradictionReads = (seen: readonly RowSeen[]) =>
+    seen.filter((entry) => entry.method === "GET" && entry.url.endsWith("/contradictions"));
+
+  it("shows the failure notice when assessment.status is failed and re-lists nothing", async () => {
+    const SAID = "the KG assessor could not be reached";
+    const { form, seen } = await runConfirmedUpdate(
+      assessmentBody({ status: "failed", error: SAID }),
+    );
+
+    const notice = await within(form).findByTestId("entity-overrides-update-assessment");
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(notice.textContent).toBe(ingestText("entityOverridesAssessmentFailed")(SAID));
+    expect(notice.textContent).toContain(SAID);
+    // The update itself still landed: the 200's outcome is drawn and ONE PUT left.
+    expect(within(form).getByTestId("entity-overrides-update-outcome")).toBeDefined();
+    expect(writeCalls(seen)).toEqual(ONE_PUT);
+    // Nothing to re-list: the findings were not touched.
+    expect(contradictionReads(seen)).toHaveLength(1);
+  });
+
+  it("re-lists the findings when assessment.status succeeded, with no failure notice", async () => {
+    const { form, seen } = await runConfirmedUpdate(
+      assessmentBody({ status: "succeeded", findingsCreated: 2 }),
+    );
+
+    await within(form).findByTestId("entity-overrides-update-outcome");
+    await waitFor(() => expect(contradictionReads(seen)).toHaveLength(2));
+    expect(within(form).queryByTestId("entity-overrides-update-assessment")).toBeNull();
+    expect(writeCalls(seen)).toEqual(ONE_PUT);
+  });
+
+  /** A body whose `assessment` is absent or unreadable: every one must be treated as "none". */
+  const unreadableAssessments: ReadonlyArray<{ readonly name: string; readonly body: unknown }> = [
+    {
+      name: "the key absent altogether",
+      body: (() => {
+        const { documentId, sourceHash, chunks, retiredEdges, wikiSourceUpdated, wikiSource } =
+          assessmentBody(undefined);
+        return { documentId, sourceHash, chunks, retiredEdges, wikiSourceUpdated, wikiSource };
+      })(),
+    },
+    { name: "an unknown status token", body: assessmentBody({ status: "pending" }) },
+    { name: "a wrong-typed status", body: assessmentBody({ status: 42 }) },
+    { name: "an assessment that is not an object", body: assessmentBody("failed") },
+  ];
+
+  for (const entry of unreadableAssessments) {
+    it(`no assessment to read (${entry.name}): no notice and no extra findings read`, async () => {
+      const { form, seen } = await runConfirmedUpdate(entry.body);
+
+      await within(form).findByTestId("entity-overrides-update-outcome");
+      expect(within(form).queryByTestId("entity-overrides-update-assessment")).toBeNull();
+      expect(contradictionReads(seen)).toHaveLength(1);
+      expect(writeCalls(seen)).toEqual(ONE_PUT);
+    });
+  }
 });

@@ -186,6 +186,7 @@ function fakeIngest(overrides: Partial<UseIngestResult> = {}): UseIngestResult {
     recompileDocument: vi.fn(async () => {}),
     recompilingIds: new Set<string>(),
     recompileOutcomes: {},
+    recompileSettled: 0,
     documentsNotice: null,
     jobs: [],
     activeJob: null,

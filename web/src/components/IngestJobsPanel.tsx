@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactElement } from "react";
 import { ApiClient, ApiError, type ListedDocument } from "../lib/api.ts";
 import { describeJob, isJobSettled, type OntologyContract } from "../lib/ingest.ts";
-import { entityOverridesUpdateWikiStateMessage, ingestText } from "../lib/ingest-texts.ts";
+import {
+  entityOverridesAssessmentMessage,
+  entityOverridesUpdateWikiStateMessage,
+  ingestText,
+} from "../lib/ingest-texts.ts";
 import type { DocumentSourceUpdateResult } from "../lib/relationships.ts";
 import {
   mostRecentlyUpdatedRunning,
   documentOutcomeText,
-  documentRecompileText,
+  documentRecompileStepText,
+  type DocumentRecompileOutcome,
   type UseIngestResult,
 } from "../lib/use-ingest.ts";
 import { ContradictionActions } from "./contradiction-actions.tsx";
@@ -156,12 +161,20 @@ function SourceUpdateForm({
   documentId,
   filename,
   onClose,
+  onFindingsRefresh,
 }: {
   client: ApiClient;
   stackId: string;
   documentId: string;
   filename: string;
   onClose(): void;
+  /**
+   * Tells the surface that the findings this update just changed are stale (recompile-todo S7).
+   *
+   * Called ONLY when the 200's `assessment.status` is `succeeded`: a `failed` assessment changed
+   * nothing to re-list, and it draws its own notice instead.
+   */
+  onFindingsRefresh(): void;
 }): ReactElement {
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState<SourceUpdateFormState | undefined>(undefined);
@@ -198,12 +211,19 @@ function SourceUpdateForm({
     try {
       const result = await client.updateDocumentSource(stackId, documentId, file);
       setState({ kind: "outcome", result });
+      // The assessment is the half that touches findings: `succeeded` re-lists them, `failed`
+      // shows the notice below, and an absent assessment (an older deployment) does neither.
+      if (result.assessment?.status === "succeeded") onFindingsRefresh();
     } catch (error: unknown) {
       setState({ kind: "error", message: sourceUpdateRefusalOf(error) });
     } finally {
       inFlight.current = false;
     }
   };
+
+  /** The sentence a FAILED assessment draws, or `null` when there is none to draw. */
+  const assessmentNotice =
+    state?.kind === "outcome" ? entityOverridesAssessmentMessage(state.result.assessment) : null;
 
   return (
     <div className="entity-overrides__shared-form" data-testid="entity-overrides-document-shared-form">
@@ -381,6 +401,22 @@ function SourceUpdateForm({
             >
               {entityOverridesUpdateWikiStateMessage(state.result.wikiSource)}
             </p>
+
+            {/*
+              THE ASSESSMENT NOTICE (recompile-todo S7). The PUT answered 200, so the source WAS
+              updated; what this line reports is that the assessment after it failed, in the
+              sentence the texts module picks. Nothing is drawn for a succeeded or absent
+              assessment.
+            */}
+            {assessmentNotice !== null && (
+              <p
+                className="entity-overrides__notice"
+                role="status"
+                data-testid="entity-overrides-update-assessment"
+              >
+                {assessmentNotice}
+              </p>
+            )}
           </div>
         )}
 
@@ -412,6 +448,7 @@ function SourceUpdateAction({
   filename,
   open,
   onToggle,
+  onFindingsRefresh,
 }: {
   client: ApiClient;
   stackId: string;
@@ -419,6 +456,7 @@ function SourceUpdateAction({
   filename: string;
   open: boolean;
   onToggle(): void;
+  onFindingsRefresh(): void;
 }): ReactElement {
   return (
     <>
@@ -440,8 +478,37 @@ function SourceUpdateAction({
           documentId={documentId}
           filename={filename}
           onClose={onToggle}
+          onFindingsRefresh={onFindingsRefresh}
         />
       )}
+    </>
+  );
+}
+
+/**
+ * ONE LINE PER STEP of a «Recompilar todo» run (recompile-todo S6), in the order they ran.
+ *
+ * Each line carries its own state in a machine-readable attribute family
+ * (`data-recompile-step` / `data-recompile-step-state`) BESIDE the sentence the texts module picks
+ * by `kind`, never instead of it. `role="alert"` marks the one kind the reader has to act on (a
+ * failed or busy step); every other line is `status`, like the rest of this surface. The state
+ * container around these lines is the caller's, so a sequence in flight can show what already
+ * settled under the same «Recompilando…» the row has always shown.
+ */
+function RecompileSteps({ steps }: { steps: DocumentRecompileOutcome["steps"] }): ReactElement {
+  return (
+    <>
+      {steps.map((step, position) => (
+        <span
+          key={`${step.step}-${position}`}
+          className={`document-list__recompile-step document-list__recompile-step--${step.kind}`}
+          role={step.kind === "ok" ? "status" : "alert"}
+          data-recompile-step={step.step}
+          data-recompile-step-state={step.kind}
+        >
+          {documentRecompileStepText(step)}
+        </span>
+      ))}
     </>
   );
 }
@@ -462,8 +529,8 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   const [source, setSource] = useState("");
   const [compile, setCompile] = useState(true);
   // ONE panel-level ontology-contract choice, shared by the ingest form and the document
-  // ingest action. "" is the ABSENT option: it sends no body key at all. «Recompilar» is the
-  // sync stack compile now and takes NO body, so it carries no contract.
+  // ingest action. "" is the ABSENT option: it sends no body key at all. «Recompilar todo»
+  // takes NO body on any of its four steps, so it carries no contract.
   const [ontologyContract, setOntologyContract] = useState<"" | OntologyContract>("");
   /**
    * WHICH ROW HAS ITS SOURCE-UPDATE FORM OPEN (update-source-in-doc-row S7): one at a time.
@@ -472,6 +539,15 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
    * inside the row component that is mounted while its form is the open one.
    */
   const [updateOpenId, setUpdateOpenId] = useState<string | null>(null);
+  /**
+   * HOW MANY TIMES THIS PANEL DECLARED THE FINDINGS STALE (recompile-todo S7).
+   *
+   * One counter for two triggers: a settled «Recompilar todo» sequence (the hook's monotonic
+   * `recompileSettled`) and a source update whose assessment succeeded (this panel's own bump).
+   * The sum of two monotonic counters is itself monotonic, so the findings panel re-reads on
+   * either change and on nothing else — no effect, and no extra read on mount.
+   */
+  const [findingsRefresh, setFindingsRefresh] = useState(0);
   // Included in a write's options only when a contract was chosen, so the default adds
   // no key anywhere (never null, never "persist").
   const contractChoice = ontologyContract ? { ontologyContract } : {};
@@ -544,7 +620,8 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   /*
     The ontology-contract control. ONE control on the panel, not one per row: the chosen
     contract applies to the body-carrying writes on this surface (the ingest form and the
-    document ingest action). «Recompilar» takes no body, so it carries none. The absent
+    document ingest action). «Recompilar todo» takes no body on any of its steps, so it
+    carries none. The absent
     option is the default and sends nothing.
   */
   const ontologyContractField = (
@@ -714,13 +791,13 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
               // all describe the same three-state answer.
               const mark = documentMark(document);
               /**
-               * THIS row's re-compile, in the three states the sync compile can produce.
+               * THIS row's «Recompilar todo» run, read from the hook and never decided here.
                *
-               * Read from the hook and never decided here: a run in flight (`recompilingIds`)
-               * wins, because the single request has not answered yet; otherwise the settled
-               * outcome speaks for itself through `documentRecompileText`, whose kind selects
-               * the sentence. A failure is an ALERT; a run in progress and a finished one are
-               * status, because neither interrupts the reader.
+               * `recompilingIds` is the in-flight marker: the row disables its control and says
+               * «Recompilando…» while the four steps run. `recompileOutcomes` carries the per-step
+               * result, from the steps that already settled while the run is out to the settled
+               * verdict afterwards, and `documentRecompileStepText` picks each step's sentence by
+               * its own `kind`. A failed or busy step is an ALERT; everything else is status.
                */
               const recompiling = ingest.recompilingIds.has(document.id);
               const recompileOutcome = ingest.recompileOutcomes[document.id];
@@ -755,14 +832,13 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                     {ingestText("ingestDocument")}
                   </button>
                   {/*
-                    RE-COMPILE THE STACK'S WIKI PROSE FROM THE CONTENT ALREADY STORED
-                    (update-source-in-doc-row S12/S13/S14). Its own verb and its own per-row
-                    marker: ONE body-less POST to `POST /stacks/:stackId/compile`, NEVER a
-                    `POST /ingest/jobs` and NEVER the KG per-document compile, so nothing
-                    re-ingests and no contract travels (the route takes no body).
+                    «RECOMPILAR TODO»: THE WHOLE STACK STEP BY STEP (recompile-todo S6). One
+                    click runs FOUR body-less POSTs in order — the wiki compile, the stack-wide
+                    KG compile, the KG lint and the corpus lint — and NOTHING re-ingests: no
+                    `POST /ingest/jobs`, no job to follow, no contract on any body.
 
-                    Disabled per row while THAT document's run is in flight, the same rule
-                    the retraction and the job controls follow: one click is one request.
+                    Disabled per row while THAT document's sequence is in flight, the same rule
+                    the retraction and the job controls follow: one click is one sequence.
                     The accessible name carries the file so two rows never share a name.
                   */}
                   <button
@@ -806,7 +882,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
 
                     The act itself is unchanged — the same multipart PUT of one file to this
                     document's own path under the Stack this row already writes into — and the
-                    form it opens is drawn INSIDE this `<li>`. The Recompilar handler above is
+                    form it opens is drawn INSIDE this `<li>`. The «Recompilar todo» handler above is
                     deliberately untouched (S4/S8); this action only opens its own form.
                   */}
                   {stackId !== null && (
@@ -819,17 +895,20 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                       onToggle={() =>
                         setUpdateOpenId((current) => (current === document.id ? null : document.id))
                       }
+                      onFindingsRefresh={() => setFindingsRefresh((count) => count + 1)}
                     />
                   )}
                   {/*
-                    THE RESULT OF THAT RE-COMPILE, on the row it was asked from.
+                    THE RESULT OF THAT SEQUENCE, ON THE ROW IT WAS ASKED FROM.
 
-                    The synchronous compile mints no job, so in flight the row only says
-                    «Recompilando…». Once it settles, the kind selects the sentence
-                    (`documentRecompileText`) and the element announces: `alert` for a failure,
-                    because that is the one the reader has to act on, and `status` for the rest.
+                    None of the four steps mints a job, so in flight the row says «Recompilando…»
+                    and already lists the steps that settled; once the sequence ends the container
+                    wears the settled verdict and each step its own line
+                    (`documentRecompileStepText`, selected by that step's `kind`). A failed or busy
+                    step announces as `alert`, because that is the one the reader has to act on;
+                    every other line is `status`.
                   */}
-                  {recompiling ? (
+                  {recompiling && (
                     <span
                       className="document-list__recompile"
                       role="status"
@@ -837,15 +916,22 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                     >
                       {ingestText("recompiling")}
                     </span>
-                  ) : recompileOutcome ? (
-                    <span
-                      className={`document-list__recompile document-list__recompile--${recompileOutcome.kind}`}
-                      role={recompileOutcome.kind === "failed" ? "alert" : "status"}
-                      data-recompile-state={recompileOutcome.kind}
-                    >
-                      {documentRecompileText(recompileOutcome)}
-                    </span>
-                  ) : null}
+                  )}
+                  {recompileOutcome &&
+                    recompileOutcome.steps.length > 0 &&
+                    (recompiling ? (
+                      // Mid-sequence: the steps that already settled, beside the running word.
+                      <span className="document-list__recompile document-list__recompile--running">
+                        <RecompileSteps steps={recompileOutcome.steps} />
+                      </span>
+                    ) : (
+                      <span
+                        className={`document-list__recompile document-list__recompile--${recompileOutcome.kind}`}
+                        data-recompile-state={recompileOutcome.kind}
+                      >
+                        <RecompileSteps steps={recompileOutcome.steps} />
+                      </span>
+                    ))}
                 </li>
               );
             })}
@@ -1023,7 +1109,13 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         request invented for a Stack nobody named is the one thing this product does not do.
       */}
       {ingest.stackId !== null && (
-        <ContradictionActions client={ingest.client} stackId={ingest.stackId} />
+        <ContradictionActions
+          client={ingest.client}
+          stackId={ingest.stackId}
+          // Two monotonic counters summed: a settled sequence (the hook's) and a source update
+          // whose assessment succeeded (this panel's). Either one moving re-lists the findings.
+          refreshToken={ingest.recompileSettled + findingsRefresh}
+        />
       )}
 
       {/*

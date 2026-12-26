@@ -68,7 +68,7 @@
  * (`relationships.ts`), and the dispatch table below is keyed by it so the compiler - not a test -
  * is what catches a state with no sentence. Copy still imports no runtime value from anywhere.
  */
-import type { DocumentSourceWikiState } from "./relationships.ts";
+import type { DocumentSourceAssessment, DocumentSourceWikiState } from "./relationships.ts";
 
 /**
  * A COUNT AND THE WORD IT COUNTS, in both shapes.
@@ -140,8 +140,8 @@ export const INGEST_TEXTS = {
      * ingest form and the document-ingest action. The default option states NOTHING (absent),
      * which is how the service's effective default applies; it deliberately offers no explicit
      * `persist` value, because absent already is it. The two explicit values are quoted as
-     * the wire spells them: vocabulary is never translated. «Recompilar» is the sync stack
-     * compile now and takes NO body, so it carries no contract.
+     * the wire spells them: vocabulary is never translated. «Recompilar todo» takes NO body on
+     * any of its four steps, so it carries no contract.
      */
     ontologyContractControl: "Contrato de ontología",
     ontologyContractAbsent: "Sin indicar",
@@ -169,24 +169,27 @@ export const INGEST_TEXTS = {
     /**
      * The per-document re-compile control: the verb, its accessible name (which carries the
      * file so two rows are never addressed by the same name) and the in-flight word.
+     *
+     * The verb says «todo» because ONE click now runs the whole sequence (recompile-todo S6): the
+     * wiki compile, the stack-wide KG compile, the KG lint and the corpus lint. The accessible
+     * name keeps the file in it, so two rows are still never addressed by the same name.
      */
-    recompileDocument: "Recompilar",
-    recompileDocumentLabel: (filename: string) => `Recompilar ${filename}`,
+    recompileDocument: "Recompilar todo",
+    recompileDocumentLabel: (filename: string) => `Recompilar todo (${filename})`,
     /**
      * THE IN-FLIGHT WORD, on the row's control and in its running state: the synchronous stack
      * compile answers 200 (or a refusal) in one request, so there is no accepted job to name.
      */
     recompiling: "Recompilando…",
     /**
-     * THE SYNC COMPILE'S RESULT (update-source-in-doc-row S12/S14).
+     * THE SYNC COMPILE'S OWN DIMENSIONS (update-source-in-doc-row S12/S14), quoted inside the
+     * «Recompilar todo» sequence's wiki step (recompile-todo S6).
      *
      * The host's `POST /api/compile?stackId=` answers 200 `{...CompileResult, dimensions}`
-     * synchronously — never a job, never a contract — so the sentence states that the wiki prose
-     * was compiled and, when the payload published `dimensions.source`, appends its summary.
-     * `dimensions`, `source`, `status` and `chunks` are the payload's own vocabulary and stay as
-     * the wire spells them; an omitted field is left out, never filled in.
+     * synchronously — never a job, never a contract. `dimensions`, `source`, `status` and `chunks`
+     * are the payload's own vocabulary and stay as the wire spells them; an omitted field is left
+     * out, never filled in.
      */
-    documentRecompileCompiled: "Recompilación terminada: compilado.",
     documentRecompileDimensions: (source: {
       readonly status: string | undefined;
       readonly chunks: number | undefined;
@@ -196,16 +199,32 @@ export const INGEST_TEXTS = {
       if (source.chunks !== undefined) parts.push(chunkCountWord(source.chunks));
       return parts.length === 0 ? "" : `dimensions: ${parts.join(", ")}`;
     },
-    documentRecompileDone: (source: {
-      readonly status: string | undefined;
-      readonly chunks: number | undefined;
-    }) => {
-      const summary = ingestText("documentRecompileDimensions")(source);
-      const head = ingestText("documentRecompileCompiled");
-      return summary === "" ? head : `${head} ${summary}.`;
-    },
-    /** A refusal or a failed compile, in the backend's own words — never paraphrased. */
-    documentRecompileFailed: (message: string) => `La recompilación falló: ${message}`,
+    /**
+     * THE FOUR STEPS OF ONE «RECOMPILAR TODO» CLICK (recompile-todo S6), in the order they run.
+     *
+     * `wiki`, `kg`, `lint` and `corpus` are the wire's own vocabulary and stay as they are; what is
+     * translated is the verb that names what each step does. One key per step, read through an
+     * exhaustive table in `use-ingest.ts`, so a step this module never named does not compile.
+     */
+    recompileStepWiki: "Compilar wiki",
+    recompileStepKg: "Compilar kg",
+    recompileStepLintKg: "Lint kg",
+    recompileStepLintCorpus: "Lint corpus",
+    /** A step that answered 2xx. `label` is the step's own name, read from the table below. */
+    recompileStepOk: (label: string) => `${label}: ok`,
+    /** The same step when it published a detail worth quoting, like the compile's dimensions. */
+    recompileStepOkDetail: (label: string, summary: string) => `${label}: ok · ${summary}`,
+    /**
+     * A step that failed for a reason other than the lock: the backend's own sentence, verbatim.
+     * The step's name comes first so a partial result can be read step by step.
+     */
+    recompileStepFailed: (label: string, message: string) => `${label}: falló — ${message}`,
+    /**
+     * A step refused with `409 busy` — the lock is held by another compile, which is the ONE
+     * refusal that stops the sequence. `busy` is the code the answer carried and `message` is the
+     * host's own sentence (`another compile is in progress`), both quoted as they arrived.
+     */
+    recompileStepBusy: (label: string, message: string) => `${label}: busy — ${message}`,
     referenceHint:
       "Para usar una referencia en lugar de una subida: una URL la descarga el servicio de ingestión, y una ruta se resuelve en la máquina que lo ejecuta, no dentro de esta aplicación.",
     recentJobsLabel: "Trabajos recientes",
@@ -1768,12 +1787,14 @@ export const INGEST_TEXTS = {
      * THE PER-STATE COPY OF A SUCCESSFUL SOURCE UPDATE (S14), one key per state the 200 reports.
      *
      * `updated`: the replacement landed and the wiki's prose is now stale, so it names the existing
-     * per-document control whose visible word is `Recompilar` (it lives in `IngestJobsPanel`, which
-     * mounts this surface). Nothing here triggers a compile: the sentence sends the reader to the
-     * button, and the surface itself sends no second request.
+     * per-document control whose visible word is `Recompilar todo` (it lives in `IngestJobsPanel`,
+     * which mounts this surface). Nothing here triggers a compile: the sentence sends the reader
+     * to the button, and the surface itself sends no second request. The assessment the update
+     * runs afterwards is reported separately, by the two keys below: it either re-lists the
+     * findings or draws its own notice.
      */
     entityOverridesUpdateWikiStateUpdated:
-      "actualizado; recompilá la página para regenerar la prosa con el botón «Recompilar»",
+      "actualizado; recompilá la página para regenerar la prosa con el botón «Recompilar todo»",
     /** `not_linked`: the document feeds no wiki page, so there is no prose here to regenerate. */
     entityOverridesUpdateWikiStateNotLinked:
       "este documento no alimenta una página wiki; la prosa no se regenera desde acá",
@@ -1786,6 +1807,19 @@ export const INGEST_TEXTS = {
      */
     entityOverridesUpdateWikiStateUnknown:
       "sin estado informado: la respuesta no dice si el documento alimenta una página wiki",
+    /**
+     * THE ASSESSMENT AFTER A SOURCE UPDATE THAT ITSELF SUCCEEDED (recompile-todo S7).
+     *
+     * The class-II `PUT` answers 200 even when the assessment that follows it fails, so this
+     * notice states the two facts in order: the source WAS updated, and what failed is the
+     * assessment. `assessment` is the field's own name on the wire and stays as it is spelled;
+     * `error` is the sentence the response itself published, quoted verbatim.
+     */
+    entityOverridesAssessmentFailed: (error: string) =>
+      `La fuente se actualizó, pero el assessment falló: ${error}`,
+    /** The same notice for a failed assessment whose answer published no readable `error`. */
+    entityOverridesAssessmentFailedNoDetail:
+      "La fuente se actualizó, pero el assessment falló y la respuesta no informa el error.",
     /** The `sourceHash` field's label: the wire's own key, quoted and not translated. */
     entityOverridesUpdateSourceHashLabel: "sourceHash",
     /** The `chunks` field's label: the wire's own key, quoted and not translated. */
@@ -1958,6 +1992,23 @@ export function entityOverridesUpdateWikiStateMessage(
   return state === undefined
     ? INGEST_TEXTS.es.entityOverridesUpdateWikiStateUnknown
     : WIKI_STATE_MESSAGES[state];
+}
+
+/**
+ * THE NOTICE A FAILED ASSESSMENT SHOWS, or `null` when there is none to show (recompile-todo S7).
+ *
+ * `null` for `succeeded` and for an absent assessment: the update landed and there is nothing to
+ * warn about. Only `failed` draws a sentence, and whether the answer published an `error` decides
+ * WHICH of the two keys is read — never the component.
+ */
+export function entityOverridesAssessmentMessage(
+  assessment: DocumentSourceAssessment | undefined,
+): string | null {
+  if (assessment?.status !== "failed") return null;
+  const said = assessment.error?.trim();
+  return said
+    ? INGEST_TEXTS.es.entityOverridesAssessmentFailed(said)
+    : INGEST_TEXTS.es.entityOverridesAssessmentFailedNoDetail;
 }
 
 /** The locales this build ships. Derived from the map, so it cannot list a locale that is not one. */
