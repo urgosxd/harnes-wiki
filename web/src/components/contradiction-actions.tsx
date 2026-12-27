@@ -18,6 +18,14 @@
  * text and nothing else. A threat that is not exactly `MEDIUM` gets no control here either — `LOW`
  * and `HIGH` are different answers, and this component does not decide them.
  *
+ * ## A finding the backend already auto-retired is NOT actionable (S1/S2)
+ *
+ * `status: "auto_retired"` is the backend's own verdict, outside the R2 resolve enum. A
+ * non-actionable finding wears its own state badge and gets NO resolve, refute or accept control —
+ * the whole MEDIUM control block is skipped, so a status the backend already decided never gets a
+ * button. Its `HIGH` threat does not light the quarantine either: `hasHigh` ignores it, so no
+ * blocks request leaves the browser for a Stack whose only HIGH findings were auto-retired.
+ *
  * ## The bodies are the contract's, and they are minimal on purpose
  *
  * R2 takes `{status}` and NOTHING else: no `reason`, no `actor`. R3 takes NO BODY AT ALL. Both
@@ -89,6 +97,7 @@ import { ApiClient } from "../lib/api.ts";
 import {
   CONTRADICTION_BLOCK_RESOLUTIONS,
   CONTRADICTION_RESOLVE_STATUSES,
+  isNonActionableStatus,
   type ContradictionBlock,
   type ContradictionBlockResolution,
   type ContradictionFinding,
@@ -333,9 +342,15 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
       return { message: result.message };
     });
 
-  /** A HIGH finding anywhere in the listing is what makes the quarantine surface exist at all. */
+  /**
+   * A HIGH finding anywhere in the listing is what makes the quarantine surface exist at all —
+   * except one the backend already auto-retired, which is not actionable and not quarantined.
+   */
   const hasHigh =
-    phase.kind === "ready" && phase.findings.some((finding) => finding.threat === "HIGH");
+    phase.kind === "ready" &&
+    phase.findings.some(
+      (finding) => finding.threat === "HIGH" && !isNonActionableStatus(finding.status),
+    );
 
   /*
     R4, requested ONLY for a Stack whose listing carries a HIGH finding.
@@ -561,14 +576,24 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
                 className="contradiction-actions__row"
                 data-testid="contradiction-actions-row"
               >
-                {/* The refuted badge: the ONE status mark this listing draws, and it is a static
-                    word, not a control. Any other or absent status wears nothing. */}
+                {/* The status marks this listing draws: each is a static word, not a control.
+                    `refutada` for a refuted finding, its own badge for a finding the backend
+                    auto-retired (never the refuted testid). Any other or absent status wears
+                    nothing. */}
                 {finding.status === "refuted" && (
                   <span
                     className="contradiction-actions__badge"
                     data-testid="contradiction-actions-refuted-badge"
                   >
                     {ingestText("lintContradictionsActionsRefutedBadge")}
+                  </span>
+                )}
+                {isNonActionableStatus(finding.status) && (
+                  <span
+                    className="contradiction-actions__badge"
+                    data-testid="contradiction-actions-auto-retired-badge"
+                  >
+                    {ingestText("lintContradictionsActionsAutoRetiredBadge")}
                   </span>
                 )}
 
@@ -661,13 +686,17 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
                 </SpacedParts>
 
                 {/*
-                  The controls: ONLY for a MEDIUM finding that published a `findingId`. The enum
-                  is enumerated from the contract's own array, so no status the backend rejects
-                  can ever get a button. The six statuses that predate `refuted` keep the wire
-                  value as their label verbatim; `refuted` is the one labelled in Spanish, and
-                  its click OPENS THE FORM instead of sending.
+                  The controls: ONLY for an ACTIONABLE MEDIUM finding that published a
+                  `findingId`. A non-actionable finding (`auto_retired`) is skipped whole, so no
+                  resolve, refute or accept control — nor the refute form — is drawn for it. The
+                  enum is enumerated from the contract's own array, so no status the backend
+                  rejects can ever get a button. The six statuses that predate `refuted` keep the
+                  wire value as their label verbatim; `refuted` is the one labelled in Spanish,
+                  and its click OPENS THE FORM instead of sending.
                 */}
-                {finding.threat === "MEDIUM" && findingId !== undefined && (
+                {finding.threat === "MEDIUM" &&
+                  findingId !== undefined &&
+                  !isNonActionableStatus(finding.status) && (
                   <>
                     <ul className="contradiction-actions__controls">
                       {CONTRADICTION_RESOLVE_STATUSES.map((status) => (

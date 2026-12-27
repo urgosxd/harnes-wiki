@@ -1660,3 +1660,95 @@ describe("ContradictionActions: the FINAL backend contract (S13)", () => {
     });
   }
 });
+
+// ---------------------------------------------------------------------------
+// 10. S1/S2: a finding the backend already auto-retired is NOT actionable
+// ---------------------------------------------------------------------------
+
+const AUTO_RETIRED_BADGE = "contradiction-actions-auto-retired-badge";
+
+describe("ContradictionActions: auto_retired findings are not actionable (S1/S2)", () => {
+  it("offers no resolve, refute or accept control on a MEDIUM auto_retired finding", async () => {
+    const { client } = transport(() => json([mediumFinding({ status: "auto_retired" })]));
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    await screen.findByTestId("contradiction-actions-row");
+    // The row is still drawn; only its controls are gone.
+    expect(screen.getByTestId("contradiction-actions-message").textContent).toBe(MESSAGE);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryAllByTestId(/^contradiction-actions-resolve-/)).toHaveLength(0);
+    expect(screen.queryByTestId("contradiction-actions-accept")).toBeNull();
+    expect(screen.queryByTestId("contradiction-actions-refute-form")).toBeNull();
+    expect(screen.queryByText(ingestText("lintContradictionsActionsAccept"))).toBeNull();
+  });
+
+  it("keeps the resolve and accept controls on a MEDIUM open finding (regression pin)", async () => {
+    const { client } = transport(() => json([mediumFinding({ status: "open" })]));
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    await screen.findByTestId("contradiction-actions-row");
+    expect(screen.getAllByTestId(/^contradiction-actions-resolve-/)).toHaveLength(
+      CONTRADICTION_RESOLVE_STATUSES.length,
+    );
+    expect(screen.getByTestId("contradiction-actions-accept").textContent).toBe(
+      ingestText("lintContradictionsActionsAccept"),
+    );
+    expect(screen.queryByTestId(AUTO_RETIRED_BADGE)).toBeNull();
+  });
+
+  it("draws the auto-retired badge on the row and never the refuted badge", async () => {
+    const { client } = transport(() => json([mediumFinding({ status: "auto_retired" })]));
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    const badge = within(row).getByTestId(AUTO_RETIRED_BADGE);
+    expect(badge.textContent).toBe(ingestText("lintContradictionsActionsAutoRetiredBadge"));
+    expect(screen.queryByTestId("contradiction-actions-refuted-badge")).toBeNull();
+    expect(fieldEntries(row)).toEqual([
+      ["findingId", `findingId: ${FINDING_ID}`],
+      ["subject", "subject: install"],
+      ["threat", "threat: MEDIUM"],
+      ["status", "status: auto_retired"],
+    ]);
+  });
+
+  it("draws no quarantine and issues no blocks GET for a HIGH auto_retired finding", async () => {
+    const { client, seen } = surface({
+      findings: [highFinding({ status: "auto_retired" })],
+      blocks: [],
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    await screen.findByTestId("contradiction-actions-row");
+    expect(screen.queryByTestId("contradiction-actions-quarantine")).toBeNull();
+    expect(screen.queryByTestId("contradiction-actions-quarantine-notice")).toBeNull();
+    expect(screen.queryByTestId("contradiction-actions-blocks-empty")).toBeNull();
+    // Only the contradictions GET left the browser: no quarantine means no blocks request.
+    expect(seen).toEqual([
+      {
+        method: "GET",
+        url: `/api/stacks/${STACK_ID}/contradictions`,
+        body: undefined,
+        contentType: undefined,
+      },
+    ]);
+  });
+
+  it("draws the quarantine section and notice for a HIGH open finding (regression pin)", async () => {
+    const { client, seen } = surface({
+      findings: [highFinding({ status: "open" })],
+      blocks: [],
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    await screen.findByTestId("contradiction-actions-blocks-empty");
+    expect(screen.getByTestId("contradiction-actions-quarantine")).toBeTruthy();
+    expect(screen.getByTestId("contradiction-actions-quarantine-notice").textContent).toBe(
+      ingestText("lintContradictionsActionsQuarantineNotice"),
+    );
+    expect(seen.map((entry) => `${entry.method} ${entry.url}`)).toEqual([
+      `GET /api/stacks/${STACK_ID}/contradictions`,
+      `GET /api/stacks/${STACK_ID}/contradiction-blocks?status=open`,
+    ]);
+  });
+});

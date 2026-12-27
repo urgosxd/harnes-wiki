@@ -3,6 +3,7 @@ import {
   CONTRADICTION_BLOCK_RESOLUTIONS,
   CONTRADICTION_BLOCK_STATUSES,
   CONTRADICTION_RESOLVE_STATUSES,
+  isNonActionableStatus,
   readContradictionBlockResolveResult,
   readContradictionBlocks,
   readContradictionFindings,
@@ -37,6 +38,19 @@ describe("contract enums", () => {
 
   it("names the R4 block statuses in the contract's order", () => {
     expect(CONTRADICTION_BLOCK_STATUSES).toEqual(["open", "justified", "rejected"]);
+  });
+
+  it("recognises auto_retired as non-actionable without widening the resolve enum", () => {
+    // The backend retires a finding on its own (S1): the literal is outside the R2 enum, so the
+    // helper names it without adding a member the POST resolve body would then accept.
+    expect(isNonActionableStatus("auto_retired")).toBe(true);
+    expect(CONTRADICTION_RESOLVE_STATUSES).not.toContain("auto_retired");
+    expect(
+      [...CONTRADICTION_RESOLVE_STATUSES].filter((status) => isNonActionableStatus(status)),
+    ).toEqual([]);
+    expect(isNonActionableStatus("open")).toBe(false);
+    expect(isNonActionableStatus("reported")).toBe(false);
+    expect(isNonActionableStatus(undefined)).toBe(false);
   });
 
   it("names the R5 block resolutions in the contract's order", () => {

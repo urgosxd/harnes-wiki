@@ -1605,6 +1605,15 @@ export const INGEST_TEXTS = {
     lintContradictionsActionsRefutedBadge: "refutada",
 
     /**
+     * THE AUTO-RETIRED BADGE of a listing row, drawn ONLY when the payload's `status` is
+     * `auto_retired` (the backend retired the finding on its own, so it is not actionable).
+     *
+     * One word, lowercase, no punctuation, beside where `refutada` sits: the finding is already
+     * retired by the backend and carries no resolve, refute or accept control.
+     */
+    lintContradictionsActionsAutoRetiredBadge: "auto-retirada",
+
+    /**
      * THE REFUTED TRIGGER, and the ONE R2 status button that is NOT labelled with its wire token.
      *
      * `refuted` is the status the request sends; the button says what it DOES, because a reader who

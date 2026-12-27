@@ -15,6 +15,13 @@
  * renderer enumerates them instead of restating them: two copies of an enum are two enums the
  * day one is edited.
  *
+ * ## A finding the backend already retired is NOT actionable (S1/S2)
+ *
+ * `auto_retired` is a lifecycle status the backend assigns on its own, outside the R2 resolve enum.
+ * {@link isNonActionableStatus} is the single predicate the UI gates on: a non-actionable finding
+ * gets no resolve, refute or accept control, its own state badge, and no quarantine request even
+ * when its threat is `HIGH`.
+ *
  * ## The refuted contract is PROVISIONAL (S1)
  *
  * `refuted` (S2) and the fields it brings — `documentId`, `affectedRelationshipIds`,
@@ -71,6 +78,31 @@ export const CONTRADICTION_RESOLVE_STATUSES = [
 
 /** One R2 resolve status: a member of {@link CONTRADICTION_RESOLVE_STATUSES}. */
 export type ContradictionResolveStatus = (typeof CONTRADICTION_RESOLVE_STATUSES)[number];
+
+/**
+ * The lifecycle statuses the backend assigns on its own, without asking a human.
+ *
+ * `auto_retired` is the backend's own verdict (llm-wiki-compiler `e4ae36f7`): the finding was
+ * retired automatically and is NOT actionable. It is deliberately NOT a member of
+ * {@link CONTRADICTION_RESOLVE_STATUSES}: that array is the POST resolve body enum, and a status
+ * the backend already decided must never become a button.
+ */
+export const CONTRADICTION_NON_ACTIONABLE_STATUSES = ["auto_retired"] as const;
+
+/**
+ * Whether a finding's wire `status` makes it non-actionable: no resolve, no refute, no accept,
+ * and no quarantine surface for it.
+ *
+ * Only the literals in {@link CONTRADICTION_NON_ACTIONABLE_STATUSES} answer `true`. Every other
+ * value — `open`, the resolved statuses, or an absent status — is actionable exactly as it was
+ * before this literal existed, so normal findings behave unchanged.
+ */
+export function isNonActionableStatus(status: string | undefined): boolean {
+  return (
+    status !== undefined &&
+    (CONTRADICTION_NON_ACTIONABLE_STATUSES as readonly string[]).includes(status)
+  );
+}
 
 /** The R4 block statuses, in the contract's order. `open` is what the listing defaults to. */
 export const CONTRADICTION_BLOCK_STATUSES = ["open", "justified", "rejected"] as const;
