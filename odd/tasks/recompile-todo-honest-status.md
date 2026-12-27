@@ -2,7 +2,7 @@
 
 «Recompilar todo» must show the real per-step outcome: parse the real compile-kg and wiki compile 200 bodies tolerantly, derive honest per-step states (ok / warning / skipped / unknown / failed / busy) and a final summary that never paints a skipped-all step as green ok.
 
-Status: in progress
+Status: complete
 Branch: fix/recompile-todo-honest-status
 Base: main = d2d34ad6b1108f1ce9e8e9ab81e74b299776d8b0
 Created: 2026-12-27
@@ -46,9 +46,9 @@ Addendum to the contract agreed between Managers in `odd/tasks/recompile-todo.md
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Feature document `odd/tasks/recompile-todo-honest-status.md` with its `## Pair` addendum and its census entry in `server/test/feature-doc.test.ts`, in the same commit | S8, S9 | gentle-ai-worker | pending close-out |
-| T2 | Tolerant compile-kg and wiki body readers, honest per-step semantics, final summary text and jsdom tests | S1, S2, S3, S4, S5, S6, S9 | gentle-ai-worker | pending close-out |
-| T3 | Final gates: web `npm test` twice plus `npm run typecheck`, server typecheck, focal tests and the full suite with failure-name parity against d2d34ad6 | S7 | gentle-ai-verify | pending |
+| T1 | Feature document `odd/tasks/recompile-todo-honest-status.md` with its `## Pair` addendum and its census entry in `server/test/feature-doc.test.ts`, in the same commit | S8, S9 | gentle-ai-worker | be69d21c7d7364d0338f2f748b4de47cd5b61239 |
+| T2 | Tolerant compile-kg and wiki body readers, honest per-step semantics, final summary text and jsdom tests | S1, S2, S3, S4, S5, S6, S9 | gentle-ai-worker | 69c636098e320a7cd2778c07f323b98232724269 |
+| T3 | Final gates: web `npm test` twice plus `npm run typecheck`, server typecheck, focal tests and the full suite with failure-name parity against d2d34ad6 | S7 | gentle-ai-verify | no blockers; verified head 69c636098e320a7cd2778c07f323b98232724269 |
 
 ## Log
 
@@ -124,3 +124,15 @@ Evidence observed (raw logs in `/tmp/t2-followup-red.log`, `/tmp/t2-followup-gre
 - `cd web && npm test`: exit 0, `Test Files 35 passed (35)`, `Tests 1206 passed (1206)` (was 1196 before this follow-up, so +10 folded cases and no new file).
 - `cd web && npm run typecheck`: exit 0.
 - `git status --short` lists the same allowed paths only (`web/src/lib/api.ts`, `web/src/lib/ingest-texts.ts`, `web/src/lib/use-ingest.ts`, `web/src/components/IngestJobsPanel.tsx`, the five authorized test files and this document), with no `node_modules` path and no scratch file in the worktree. No commit made; no push, no amend, primary checkout untouched, nothing under `llm-wiki-compiler/test-wiki-agent/core/par/evidence`. Skill resolution: `paths-injected`.
+
+L5 (feature close, gentle-ai-worker; slice boundary: the close-out of T1, T2 and T3 in this document only — header `Status: complete`, the three Commit cells, and this entry; no source, no test, no Spec, no `## Pair`, no L1-L4, still no commit of its own yet):
+
+Feature close: an independent gentle-ai-verify (not an implementer) returned NO blockers for the whole feature at head 69c636098e320a7cd2778c07f323b98232724269; per-S# verdict: S1-S9 all MET (S7 reused the T3 verifier gate evidence).
+
+Gates observed (T3 verifier, scratch copies with node_modules provisioned from the primary checkout, worktree/primary untouched): `cd web && npm test` run 1 -> exit 0, Test Files 35 passed (35), Tests 1206 passed (1206); run 2 -> identical exit 0, 35/1206/0 (baseline 35/1173/0, delta +33 tests, same file count); `cd web && npm run typecheck` -> exit 0; `cd server && npm run typecheck` -> exit 0; focal (`test/feature-doc.test.ts`, `test/compile-kg-route.test.ts`, `test/compile-stack-route.test.ts`, `test/config.test.ts`) -> exit 1, `# tests 137 / # pass 133 / # fail 4` (pre-existing); full suite `cd server && node --experimental-strip-types --test test/*.test.ts` -> exit 1, `# tests 861 / # pass 761 / # fail 5 / # skipped 95`; base d2d34ad6 same command -> exit 1, `# tests 859 / # pass 759 / # fail 5 / # skipped 95`; the 5 failing names are IDENTICAL on both (empty set difference): `every citation in the feature document resolves to a real, non-empty line`, `chat-mermaid-codeblocks.md: the rows and the header agree about what is pending`, `every task-shaped table is evaluated, so a new shape cannot slip in unread`, `every feature document satisfies the structural rules it is subject to`, `the declared legacy exemption is exactly the corpus, in both directions`. Skips (95) are gated on Postgres/model credentials/git checkout and a skip is not a pass; no pending check remains for this feature.
+
+Commit identity: T1 be69d21c7d7364d0338f2f748b4de47cd5b61239, T2 69c636098e320a7cd2778c07f323b98232724269, T3 verification-only (verdict + verified head 69c636098e320a7cd2778c07f323b98232724269); this close-out itself is a docs-only commit touching `odd/tasks/recompile-todo-honest-status.md` alone, recorded as `Commit: this commit`.
+
+Provision note: the worktree's `web/node_modules` and `server/node_modules` are git-ignored per-entry symlink directories into the primary checkout (declared in L3); no network install.
+
+Engram mirror: the Lead owns the mirror of this document; state pending from the worker's side.
