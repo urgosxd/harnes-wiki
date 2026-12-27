@@ -3,6 +3,8 @@ import {
   ApiClient,
   ApiError,
   type ListedDocument,
+  type StackCompileKgDocumentStatus,
+  type StackCompileKgResult,
   type StackCompileResult,
   type UploadedDocument,
 } from "./api.ts";
@@ -202,21 +204,59 @@ export function documentOutcomeText(outcome: DocumentRemovalOutcome): string {
  */
 export type RecompileStep = "wiki" | "kg" | "lintKg" | "lintCorpus";
 
+/** One reason group of the KG documents that were skipped, as the payload named them. */
+export interface RecompileKgSkippedGroup {
+  readonly count: number;
+  /** The payload's own reason (e.g. `"no_chunks"`), absent when it named none. */
+  readonly reason?: string;
+}
+
+/**
+ * What ONE stack-wide KG compile reported, derived from its 200 body (recompile-todo-honest-status
+ * S1/S3).
+ *
+ * Counts come from `totals` when readable and are counted from `documents[]` otherwise; a count
+ * neither source published stays ABSENT rather than becoming a 0 nobody measured. `skippedGroups`
+ * carries one entry per reason the payload gave (documents whose reason is unreadable are counted
+ * without one), and `failedNotes` is each failed document's own account, in the backend's words.
+ */
+export interface RecompileKgFacts {
+  readonly documents?: number;
+  readonly compiled?: number;
+  readonly skipped?: number;
+  readonly failed?: number;
+  readonly skippedGroups: readonly RecompileKgSkippedGroup[];
+  readonly failedNotes: readonly string[];
+}
+
 /**
  * What ONE step of a «Recompilar todo» run settled as.
  *
  * A discriminated union on `kind`, and `kind` is the ONLY thing a sentence is selected by: a
- * caller that lands `failed` cannot pick a success's wording. The three kinds are the three facts a
- * step can report:
+ * caller that lands `failed` cannot pick a success's wording, and a step whose real outcome was
+ * "nothing compiled" or "the answer could not be read" cannot pretend to be `ok`. The six kinds
+ * are the six facts a step can report (recompile-todo-honest-status S3):
  *
- *  - `ok` — the call answered 2xx. Only the wiki compile publishes a payload (`result`), read
- *    tolerantly like before; the other three carry none;
- *  - `failed` — any refusal or transport failure that is not the lock, in the backend's own words;
+ *  - `ok` — the call answered 2xx AND what it reported is a success: the wiki compile with no
+ *    `errors[]` (its counts and legacy `dimensions.source` ride along in `result`), or the KG
+ *    compile with `compiled > 0` and `failed === 0` (or with 0 documents and nothing to compile),
+ *    which carries its counts in `kg`. The two lints carry neither;
+ *  - `warning` — the wiki compile answered 200 with a NON-EMPTY `errors[]`: attention, never a
+ *    clean ok;
+ *  - `skipped` — the KG compile answered 200 having compiled nothing while there were documents
+ *    to compile: attention, never ok. `kg` carries the counts and the skipped reasons;
+ *  - `unknown` — a 200 whose body was absent, unparseable or carried no readable totals or
+ *    documents: the outcome is unknown and nothing is invented;
+ *  - `failed` — any refusal or transport failure that is not the lock, OR a KG 200 that reported
+ *    `failed > 0`, in the backend's own words or with the failed documents' own detail;
  *  - `busy` — the ONE refusal the sequence treats as a stop signal: `409` whose error `code` is in
  *    `RECOMPILE_BUSY_CODES`. It is classified by the CODE allow-list, never by the message text.
  */
 export type RecompileStepOutcome =
-  | { kind: "ok"; step: RecompileStep; result?: StackCompileResult }
+  | { kind: "ok"; step: RecompileStep; result?: StackCompileResult; kg?: RecompileKgFacts }
+  | { kind: "warning"; step: RecompileStep; result: StackCompileResult }
+  | { kind: "skipped"; step: RecompileStep; kg: RecompileKgFacts }
+  | { kind: "unknown"; step: RecompileStep }
   | { kind: "failed"; step: RecompileStep; message: string }
   | { kind: "busy"; step: RecompileStep; message: string };
 
@@ -246,17 +286,35 @@ const DOCUMENT_RECOMPILE_STEP_TEXT: Readonly<{
 }> = {
   ok: (outcome) => {
     const label = RECOMPILE_STEP_LABEL[outcome.step];
-    // Only a step whose 200 published something (the wiki compile's `dimensions`) appends it.
-    const summary = outcome.result
-      ? ingestText("documentRecompileDimensions")({
-          status: outcome.result.source?.status,
-          chunks: outcome.result.source?.chunks,
-        })
-      : "";
+    // Only the two compiles publish counts; the lints have nothing to add to their name.
+    const summary =
+      outcome.step === "kg"
+        ? outcome.kg === undefined
+          ? ""
+          : kgOkDetail(outcome.kg)
+        : outcome.step === "wiki"
+          ? wikiCountsDetail(outcome.result ?? {})
+          : "";
     return summary === ""
       ? ingestText("recompileStepOk")(label)
       : ingestText("recompileStepOkDetail")(label, summary);
   },
+  warning: (outcome) => {
+    const label = RECOMPILE_STEP_LABEL[outcome.step];
+    const errors = outcome.result.errors?.length ?? 0;
+    const detail = wikiCountsDetail(outcome.result);
+    return detail === ""
+      ? ingestText("recompileStepWarning")(label, errors)
+      : ingestText("recompileStepWarningDetail")(label, errors, detail);
+  },
+  skipped: (outcome) => {
+    const label = RECOMPILE_STEP_LABEL[outcome.step];
+    const detail = kgSkippedDetail(outcome.kg);
+    return detail === ""
+      ? ingestText("recompileStepSkipped")(label)
+      : ingestText("recompileStepSkippedDetail")(label, detail);
+  },
+  unknown: (outcome) => ingestText("recompileStepUnknown")(RECOMPILE_STEP_LABEL[outcome.step]),
   failed: (outcome) =>
     ingestText("recompileStepFailed")(RECOMPILE_STEP_LABEL[outcome.step], outcome.message),
   busy: (outcome) =>
@@ -268,6 +326,12 @@ export function documentRecompileStepText(outcome: RecompileStepOutcome): string
   switch (outcome.kind) {
     case "ok":
       return DOCUMENT_RECOMPILE_STEP_TEXT.ok(outcome);
+    case "warning":
+      return DOCUMENT_RECOMPILE_STEP_TEXT.warning(outcome);
+    case "skipped":
+      return DOCUMENT_RECOMPILE_STEP_TEXT.skipped(outcome);
+    case "unknown":
+      return DOCUMENT_RECOMPILE_STEP_TEXT.unknown(outcome);
     case "failed":
       return DOCUMENT_RECOMPILE_STEP_TEXT.failed(outcome);
     case "busy":
@@ -276,12 +340,215 @@ export function documentRecompileStepText(outcome: RecompileStepOutcome): string
 }
 
 /**
+ * THE WIKI COMPILE'S OWN DETAIL: its real counts when readable, else the legacy `dimensions.source`.
+ *
+ * Both shapes are tolerated, and neither is invented: a legacy boolean `compiled` is not a count, so
+ * a payload that carried only the legacy fields prints only the legacy sentence, and one that
+ * carried only the real counts prints only the counts.
+ */
+function wikiCountsDetail(result: StackCompileResult): string {
+  const counts = ingestText("recompileWikiCounts")({
+    compiled: typeof result.compiled === "number" ? result.compiled : undefined,
+    skipped: result.skipped,
+    deleted: result.deleted,
+  });
+  const dimensions =
+    result.source === undefined
+      ? ""
+      : ingestText("documentRecompileDimensions")({
+          status: result.source.status,
+          chunks: result.source.chunks,
+        });
+  return ingestText("recompileDetailJoin")([counts, dimensions]);
+}
+
+/** The KG compile's readable counts, in one sentence, or `""` when it published none. */
+function kgCountsDetail(kg: RecompileKgFacts): string {
+  return ingestText("recompileStepKgCounts")({
+    compiled: kg.compiled,
+    skipped: kg.skipped,
+    failed: kg.failed,
+    documents: kg.documents,
+  });
+}
+
+/** «N documentos skipped (reason)» per reason group, or `""` when nothing was skipped. */
+function kgSkippedGroupsDetail(groups: readonly RecompileKgSkippedGroup[]): string {
+  return ingestText("recompileDetailJoin")(
+    groups.map((group) =>
+      ingestText("recompileStepKgSkippedGroup")(group.count, group.reason),
+    ),
+  );
+}
+
+/**
+ * The detail of a KG step that settled as `skipped` (attention): the skipped groups when the
+ * payload named them, else the plain skipped count, else the readable counts — never a fabricated
+ * number and never an invented reason.
+ */
+function kgSkippedDetail(kg: RecompileKgFacts): string {
+  const groups = kgSkippedGroupsDetail(kg.skippedGroups);
+  if (groups !== "") return groups;
+  if (kg.skipped !== undefined && kg.skipped > 0) {
+    return ingestText("recompileStepKgSkippedGroup")(kg.skipped, undefined);
+  }
+  return kgCountsDetail(kg);
+}
+
+/**
+ * The detail of a KG step that settled as `ok`: its counts, plus what it skipped, plus — when there
+ * was nothing to compile at all — the honest 0-documents note. A skipped document is EXPECTED and
+ * is not an error, so it is named beside the ok rather than turning it into a warning.
+ */
+function kgOkDetail(kg: RecompileKgFacts): string {
+  const counts = kgCountsDetail(kg);
+  if (kg.documents === 0 && kg.compiled === 0 && kg.failed === 0) {
+    return ingestText("recompileDetailJoin")([
+      counts,
+      ingestText("recompileKgNothingToCompile"),
+    ]);
+  }
+  return ingestText("recompileDetailJoin")([counts, kgSkippedGroupsDetail(kg.skippedGroups)]);
+}
+
+/** The detail of a KG step that settled as `failed`: the counts and each failed document's account. */
+function kgFailureDetail(kg: RecompileKgFacts): string {
+  return ingestText("recompileDetailJoin")([
+    kgCountsDetail(kg),
+    ingestText("recompileKgFailedDocuments")(kg.failedNotes),
+  ]);
+}
+
+/**
+ * WHAT A KG 200 ACTUALLY REPORTED, read into counts (recompile-todo-honest-status S1/S3).
+ *
+ * `totals` first; a count the totals did not publish is counted from `documents[]` when the payload
+ * published that array AND at least one of its entries carries a readable `status`. Those are the
+ * ONLY two things that publish a count: a body with no readable totals number and no readable
+ * document status has nothing to read, and `documents.length` alone would assert a compiled/skipped
+ * of 0 nobody measured — so that shape answers `undefined`, which the step reports as `unknown`.
+ */
+function kgFactsOf(result: StackCompileKgResult): RecompileKgFacts | undefined {
+  const totals = result.totals;
+  const documents = result.documents;
+  /**
+   * WHETHER THERE IS ANYTHING TO COUNT FROM, before a single number is derived.
+   *
+   * Two sources publish a count: the `totals` block (when at least one of its four counts is a
+   * readable number) and the `documents[]` array's own `status` tokens. An array whose entries
+   * carry NO readable status and no totals publishes no count at all, and counting `documents.length`
+   * alone would assert a compiled/skipped of 0 nobody read — so that shape answers `undefined`, and
+   * the step reports `unknown`. Deriving the counts from `documents[]` when the statuses are readable
+   * and the totals are not stays supported: that is a real body with real per-document facts.
+   */
+  const totalsReadable = [totals?.documents, totals?.compiled, totals?.skipped, totals?.failed].some(
+    (value) => value !== undefined,
+  );
+  const documentStatusesReadable = (documents ?? []).some(
+    (document) => document.status !== undefined,
+  );
+  if (!totalsReadable && !documentStatusesReadable) return undefined;
+  const counted = (status: StackCompileKgDocumentStatus): number | undefined =>
+    documents === undefined
+      ? undefined
+      : documents.filter((document) => document.status === status).length;
+  const documentsCount = totals?.documents ?? (documents === undefined ? undefined : documents.length);
+  const compiled = totals?.compiled ?? counted("compiled");
+  const skipped = totals?.skipped ?? counted("skipped");
+  const failed = totals?.failed ?? counted("failed");
+  if (
+    documentsCount === undefined &&
+    compiled === undefined &&
+    skipped === undefined &&
+    failed === undefined
+  ) {
+    return undefined;
+  }
+  // One group per reason the payload named, in the order the payload listed the documents. A
+  // document whose reason was absent or unreadable is counted in a group of its own, with no
+  // reason: what the payload did not say is never invented.
+  const byReason = new Map<string | undefined, number>();
+  for (const document of documents ?? []) {
+    if (document.status !== "skipped") continue;
+    byReason.set(document.reason, (byReason.get(document.reason) ?? 0) + 1);
+  }
+  const skippedGroups: RecompileKgSkippedGroup[] = [];
+  for (const [reason, count] of byReason) {
+    skippedGroups.push(reason === undefined ? { count } : { count, reason });
+  }
+  // The totals can name MORE skipped documents than `documents[]` listed (an entry the reader
+  // dropped, or a document the producer did not enumerate): the remainder is stated without a
+  // reason rather than silently dropped or attributed to somebody else's.
+  const grouped = skippedGroups.reduce((sum, group) => sum + group.count, 0);
+  if (skipped !== undefined && skipped > grouped) {
+    skippedGroups.push({ count: skipped - grouped });
+  }
+  const failedNotes: string[] = [];
+  for (const document of documents ?? []) {
+    if (document.status !== "failed") continue;
+    const said = document.error ?? document.reason;
+    if (said === undefined) continue;
+    failedNotes.push(
+      ingestText("recompileKgFailedNote")(document.filename ?? document.documentId, said),
+    );
+  }
+  return {
+    ...(documentsCount === undefined ? {} : { documents: documentsCount }),
+    ...(compiled === undefined ? {} : { compiled }),
+    ...(skipped === undefined ? {} : { skipped }),
+    ...(failed === undefined ? {} : { failed }),
+    skippedGroups,
+    failedNotes,
+  };
+}
+
+/**
+ * THE KG STEP'S OUTCOME (recompile-todo-honest-status S3).
+ *
+ * `failed > 0` is a failure with detail; `compiled > 0` with `failed === 0` is ok (the skipped
+ * documents still named); `compiled === 0` with `documents > 0` is `skipped` — attention, never ok;
+ * and 0 documents with 0 compiled and 0 failed is an honest ok. Anything the payload did not say
+ * enough about to decide is `unknown`.
+ */
+function kgStepOutcome(result: StackCompileKgResult): RecompileStepOutcome {
+  const kg = kgFactsOf(result);
+  if (kg === undefined) return { kind: "unknown", step: "kg" };
+  const { documents, compiled, failed } = kg;
+  if (failed !== undefined && failed > 0) {
+    return { kind: "failed", step: "kg", message: kgFailureDetail(kg) };
+  }
+  if (compiled !== undefined && compiled > 0 && failed === 0) {
+    return { kind: "ok", step: "kg", kg };
+  }
+  if (compiled === 0 && failed === 0) {
+    if (documents === 0) return { kind: "ok", step: "kg", kg };
+    if (documents !== undefined && documents > 0) return { kind: "skipped", step: "kg", kg };
+  }
+  return { kind: "unknown", step: "kg" };
+}
+
+/**
+ * THE WIKI STEP'S OUTCOME (recompile-todo-honest-status S3): a 200 whose `errors[]` is non-empty is
+ * a warning and never a clean ok; a 200 without errors is ok, with whatever counts it published.
+ */
+function wikiStepOutcome(result: StackCompileResult): RecompileStepOutcome {
+  const errors = result.errors ?? [];
+  return errors.length > 0
+    ? { kind: "warning", step: "wiki", result }
+    : { kind: "ok", step: "wiki", result };
+}
+
+/**
  * The row-level phase of one «Recompilar todo» run.
  *
  * `running` is the phase while the sequence is in flight (the row then draws the steps that
  * already settled); the other three are its settled verdicts, in the order they dominate:
- * `busy` (a step hit the lock and the sequence stopped), `failed` (something else failed and the
- * remaining steps still ran), `done` (every step answered 2xx).
+ * `busy` (a step hit the lock and the sequence stopped — it wins even when an earlier step had
+ * failed, which is the precedence this surface has always had), `failed` (a step FAILED — whether it
+ * was refused or its 200 body reported failed documents — and the remaining steps still ran), `done`
+ * (every step settled on something other than a failure or the lock). A `warning`, `skipped` or
+ * `unknown` step is not a failure: the summary sentence (`recompileSummaryText`) is what states it
+ * honestly, so the verdict can be `done` while the summary is not green.
  */
 export type DocumentRecompileVerdict = "running" | "done" | "failed" | "busy";
 
@@ -900,6 +1167,15 @@ export function useIngest({
    *  - when the last step settles, the record carries the verdict and every step's own result, and
    *    `recompileSettled` moves once so the findings panel re-lists what the compile changed.
    *
+   * ## A 2xx is not one fact (recompile-todo-honest-status S1/S2/S3)
+   *
+   * The wiki compile answered 200 with a non-empty `errors[]` is a `warning`; the KG compile
+   * answered 200 having compiled nothing while there were documents is `skipped`; a 200 whose body
+   * could not be read (or carried neither readable totals nor documents) is `unknown`, and a KG 200
+   * that reported failed documents is `failed`. Only the wiki step without errors and a KG compile
+   * that compiled something without failing anything are `ok`. Nothing about those shapes is
+   * guessed here: the body readers in `api.ts` publish only what the payload carried.
+   *
    * Nothing here goes through `noticeFor`: a refusal is a STEP's result, in the backend's own
    * words, and one global notice would say it once for four steps.
    */
@@ -930,19 +1206,20 @@ export function useIngest({
       /**
        * ONE step, from its call to its outcome.
        *
-       * A 2xx is `ok` (the wiki compile's payload is kept as read); anything else is `busy` when
-       * the answer carried the lock's code and `failed` otherwise, always in the backend's own
-       * words. The outcome is RECORDED here and never thrown: which steps run next is the caller's
-       * decision and depends only on the kind.
+       * The call answers the step's OWN outcome, because a 2xx is not one fact: the wiki compile
+       * can be a `warning` (its `errors[]` was non-empty), the KG compile can be `skipped`,
+       * `failed` (its body reported failed documents) or `unknown` (its body could not be read).
+       * A THROWN error is `busy` when the answer carried the lock's code and `failed` otherwise,
+       * always in the backend's own words. The outcome is RECORDED here and never thrown: which
+       * steps run next is the caller's decision and depends only on the kind.
        */
       const runStep = async (
         step: RecompileStep,
-        call: () => Promise<StackCompileResult | void>,
+        call: () => Promise<RecompileStepOutcome>,
       ): Promise<RecompileStepOutcome> => {
         let outcome: RecompileStepOutcome;
         try {
-          const result = await call();
-          outcome = result === undefined ? { kind: "ok", step } : { kind: "ok", step, result };
+          outcome = await call();
         } catch (error) {
           const message =
             error instanceof ApiError
@@ -960,15 +1237,23 @@ export function useIngest({
       };
 
       try {
-        const wiki = await runStep("wiki", () => client.compileStack(targetStackId));
+        const wiki = await runStep("wiki", async () =>
+          wikiStepOutcome(await client.compileStack(targetStackId)),
+        );
         if (wiki.kind !== "busy") {
-          const kg = await runStep("kg", () => client.compileStackKg(targetStackId));
+          const kg = await runStep("kg", async () =>
+            kgStepOutcome(await client.compileStackKg(targetStackId)),
+          );
           if (kg.kind !== "busy") {
-            const lintKg = await runStep("lintKg", () => client.lintStackKg(targetStackId));
+            const lintKg = await runStep("lintKg", async () => {
+              await client.lintStackKg(targetStackId);
+              return { kind: "ok", step: "lintKg" };
+            });
             if (lintKg.kind !== "busy") {
-              await runStep("lintCorpus", () =>
-                client.lintCorpus(targetStackId).then(() => undefined),
-              );
+              await runStep("lintCorpus", async () => {
+                await client.lintCorpus(targetStackId);
+                return { kind: "ok", step: "lintCorpus" };
+              });
             }
           }
         }
@@ -1244,8 +1529,12 @@ function isBusyRefusal(error: unknown): boolean {
 }
 
 /**
- * The verdict of a settled sequence: `busy` when a step hit the lock and stopped it, `failed` when
- * another step failed (the rest still ran), `done` when every step answered 2xx.
+ * The verdict of a settled sequence, in the precedence this surface has always had: `busy` when a
+ * step hit the lock and stopped it, `failed` when another step failed (the rest still ran), `done`
+ * otherwise. A scenario that produced BOTH — a step that failed and a later one the lock refused —
+ * keeps `busy`, because the lock is the fact that ended the sequence. A `warning`, `skipped` or
+ * `unknown` step is NOT a failure — the summary sentence is what states it honestly — so the verdict
+ * stays `done` for those, while the summary is not green.
  */
 function recompileVerdictOf(
   steps: readonly RecompileStepOutcome[],

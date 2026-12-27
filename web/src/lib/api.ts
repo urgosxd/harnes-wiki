@@ -147,14 +147,78 @@ export interface StackCompileSource {
 /**
  * What `POST /stacks/:stackId/compile` answers: the assumed 200 `{...CompileResult, dimensions}`.
  *
- * Tolerant by design: `compiled`, `status` and `source` (read from `dimensions.source`) are
- * published only when the payload carried them. The compile is synchronous and mints no job,
- * so there is no job id and nothing to follow here.
+ * Tolerant by design: every field is published only when the payload carried a READABLE value,
+ * and nothing is invented. Two shapes live here on purpose (recompile-todo-honest-status S2):
+ *
+ *  - the LEGACY reads this surface has always had — `compiled` as a boolean, `status`, and
+ *    `dimensions.source` (its `status`, `chunks` and `requests`);
+ *  - the REAL `CompileResult` the stack compile publishes — the numeric `compiled`, `skipped` and
+ *    `deleted` counts, `concepts`, `pages`, `errors[]`, `busy` and `removedPages[]`.
+ *
+ * `compiled` therefore accepts a boolean OR a finite number: the legacy producer sent a boolean,
+ * the real one sends the count, and a caller that has to print a number checks the type rather
+ * than coercing one into the other. `dimensions` is tolerated both as the array `[{wiki, kg}]` the
+ * real compile sends and as the legacy `{source}` object: the array carries no `source`, so none is
+ * fabricated for it.
+ *
+ * The compile is synchronous and mints no job, so there is no job id and nothing to follow here.
  */
 export interface StackCompileResult {
-  compiled?: boolean;
+  compiled?: boolean | number;
   status?: string;
   source?: StackCompileSource;
+  skipped?: number;
+  deleted?: number;
+  concepts?: number;
+  pages?: number;
+  errors?: readonly string[];
+  busy?: boolean;
+  removedPages?: readonly string[];
+}
+
+/**
+ * The CLOSED vocabulary a stack-wide KG compile reports per document (recompile-todo-honest-status
+ * S1). An allow-list on purpose: a status token nobody defined is dropped, never guessed at.
+ */
+export type StackCompileKgDocumentStatus = "compiled" | "skipped" | "failed";
+
+/** One entry of `POST /stacks/:stackId/compile-kg`'s `documents[]`, as far as it was readable. */
+export interface StackCompileKgDocument {
+  documentId?: string;
+  filename?: string;
+  status?: StackCompileKgDocumentStatus;
+  /** The payload's own reason a document was skipped, e.g. `"no_chunks"`, quoted verbatim. */
+  reason?: string;
+  findingsCreated?: number;
+  edgesRetired?: number;
+  concepts?: number;
+  durationMs?: number;
+  error?: string;
+}
+
+/** The totals block of the stack-wide KG compile's 200, its counts kept only when readable. */
+export interface StackCompileKgTotals {
+  documents?: number;
+  compiled?: number;
+  skipped?: number;
+  failed?: number;
+  findingsCreated?: number;
+  durationMs?: number;
+}
+
+/**
+ * What `POST /stacks/:stackId/compile-kg` answers on 200 (recompile-todo-honest-status S1).
+ *
+ * Tolerant by design, like `StackCompileResult`: a key is written only when the payload published a
+ * readable value, an absent or unparseable body answers an empty object, and every number comes
+ * from a finite number rather than from a numeric string or an invented zero. A caller that cannot
+ * find `totals` or `documents` here knows the outcome is UNKNOWN — that is the honest reading, not
+ * an empty stack.
+ */
+export interface StackCompileKgResult {
+  stackId?: string;
+  documents?: readonly StackCompileKgDocument[];
+  totals?: StackCompileKgTotals;
 }
 
 export class ApiError extends Error {
@@ -950,7 +1014,7 @@ export class ApiClient {
   }
 
   /**
-   * Run the stack-wide KG compile (recompile-todo S1/S2/S6).
+   * Run the stack-wide KG compile (recompile-todo S1/S2/S6; honest status S1).
    *
    * `POST /stacks/:stackId/compile-kg` is OUR BFF route, whose upstream is the KG service's
    * synchronous compile for every live document of the Stack. It travels in the SAME `/stacks/*`
@@ -958,17 +1022,26 @@ export class ApiClient {
    * header — and there is NO BODY AT ALL: `request` with no body sends neither a payload nor a
    * `content-type`.
    *
-   * The 200 body is deliberately not read here: the step's result is that the call succeeded, and
-   * a reader that is not drawn on screen would only be a second place to get the shape wrong.
-   * What matters is the refusal. The shared `sourceUpdateErrorFrom` turns
+   * The 200 body IS read now, through `readStackCompileKgResult`: the step has to say how many
+   * documents compiled, how many were skipped (and why) and which ones failed, because a 200 that
+   * skipped every document is not a success (recompile-todo-honest-status S3). The body is read
+   * TOLERANTLY like the wiki compile's: an absent or unparseable body resolves to an empty result
+   * — never a throw and never an invented zero, so the caller can report the outcome as unknown.
+   *
+   * The shared `sourceUpdateErrorFrom` still owns every refusal, unchanged: it turns
    * `409 {"error":{"code":"busy","message":…}}` into an `ApiError` carrying status 409, code
    * `busy` and the message verbatim — which is what lets the sequence stop on the lock rather than
    * on the message text.
    */
-  async compileStackKg(stackId: string): Promise<void> {
-    await this.request("POST", `/stacks/${encodeURIComponent(stackId)}/compile-kg`, undefined, {
-      errorMapper: (response) => this.sourceUpdateErrorFrom(response),
-    });
+  async compileStackKg(stackId: string): Promise<StackCompileKgResult> {
+    const response = await this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/compile-kg`,
+      undefined,
+      { errorMapper: (response) => this.sourceUpdateErrorFrom(response) },
+    );
+    const body: unknown = await response.json().catch(() => undefined);
+    return readStackCompileKgResult(body);
   }
 
   /**
@@ -1322,32 +1395,168 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * A NON-BLANK string, or `undefined`.
+ *
+ * The one reader every tolerant field goes through for text: a blank string is not a value this
+ * surface will put on screen, and a non-string (a number, an object, `null`) is not one either.
+ */
+function nonBlankString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/** A FINITE number, or `undefined`: a numeric string is not a number, and neither is NaN. */
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * An array's readable string entries, or `undefined` when the payload published no array at all.
+ *
+ * An entry that is not a non-blank string is SKIPPED rather than replaced: the array stays what
+ * the payload published, with the unreadable entries left out of it.
+ */
+function readableStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries: string[] = [];
+  for (const entry of value) {
+    const read = nonBlankString(entry);
+    if (read !== undefined) entries.push(read);
+  }
+  return entries;
+}
+
+/**
  * Read the stack compile's 200 `{...CompileResult, dimensions}` tolerantly.
  *
- * Only fields the payload actually published are copied: `compiled` when it is a boolean,
- * `status` when it is a non-blank string, and `dimensions.source` (its `status`, `chunks` and
- * `requests`) when it is an object carrying at least one readable field. Nothing is invented and
- * an unreadable or absent key simply stays out of the result.
+ * Only fields the payload actually published are copied, and a key is written ONLY when it could
+ * be read: `compiled` when it is a boolean OR a finite number (the legacy producer sent a boolean,
+ * the real `CompileResult` sends the count), `status` when it is a non-blank string, the real
+ * counts `skipped`/`deleted`/`concepts`/`pages` when they are finite numbers, `errors` and
+ * `removedPages` when the payload published an ARRAY (its readable entries kept, the rest skipped),
+ * `busy` when it is a boolean, and `dimensions.source` (its `status`, `chunks` and `requests`) when
+ * `dimensions` is the legacy object carrying at least one readable field. Nothing is invented.
+ *
+ * `dimensions` is tolerated in BOTH shapes the two producers send: the array `[{wiki, kg}]` the real
+ * compile answers is recognised and deliberately contributes nothing (it has no `source`, and
+ * fabricating one would invent a field the payload never carried).
  */
 function readStackCompileResult(body: unknown): StackCompileResult {
   const result: StackCompileResult = {};
   if (!isRecord(body)) return result;
-  if (typeof body.compiled === "boolean") result.compiled = body.compiled;
-  if (typeof body.status === "string" && body.status.trim() !== "") result.status = body.status;
+  if (typeof body.compiled === "boolean") {
+    result.compiled = body.compiled;
+  } else {
+    const compiled = finiteNumber(body.compiled);
+    if (compiled !== undefined) result.compiled = compiled;
+  }
+  const status = nonBlankString(body.status);
+  if (status !== undefined) result.status = status;
+  const skipped = finiteNumber(body.skipped);
+  if (skipped !== undefined) result.skipped = skipped;
+  const deleted = finiteNumber(body.deleted);
+  if (deleted !== undefined) result.deleted = deleted;
+  const concepts = finiteNumber(body.concepts);
+  if (concepts !== undefined) result.concepts = concepts;
+  const pages = finiteNumber(body.pages);
+  if (pages !== undefined) result.pages = pages;
+  const errors = readableStringArray(body.errors);
+  if (errors !== undefined) result.errors = errors;
+  if (typeof body.busy === "boolean") result.busy = body.busy;
+  const removedPages = readableStringArray(body.removedPages);
+  if (removedPages !== undefined) result.removedPages = removedPages;
   const dimensions = isRecord(body.dimensions) ? body.dimensions : undefined;
   const source = dimensions && isRecord(dimensions.source) ? dimensions.source : undefined;
   if (source) {
     const readSource: StackCompileSource = {};
-    if (typeof source.status === "string" && source.status.trim() !== "") {
-      readSource.status = source.status;
-    }
-    if (typeof source.chunks === "number" && Number.isFinite(source.chunks)) {
-      readSource.chunks = source.chunks;
-    }
-    if (typeof source.requests === "number" && Number.isFinite(source.requests)) {
-      readSource.requests = source.requests;
-    }
+    const sourceStatus = nonBlankString(source.status);
+    if (sourceStatus !== undefined) readSource.status = sourceStatus;
+    const chunks = finiteNumber(source.chunks);
+    if (chunks !== undefined) readSource.chunks = chunks;
+    const requests = finiteNumber(source.requests);
+    if (requests !== undefined) readSource.requests = requests;
     if (Object.keys(readSource).length > 0) result.source = readSource;
+  }
+  return result;
+}
+
+/**
+ * The status tokens a `compile-kg` document entry may carry: an ALLOW-LIST.
+ *
+ * A token outside it is dropped rather than passed through, so the consumer's closed vocabulary
+ * stays closed — a fourth status a later producer invents cannot reach the screen as an unbounded
+ * string.
+ */
+const KG_DOCUMENT_STATUSES: ReadonlySet<string> = new Set(["compiled", "skipped", "failed"]);
+
+/**
+ * Read ONE `documents[]` entry tolerantly.
+ *
+ * Returns `undefined` when the entry is not a plain object or carries no readable field at all, so
+ * an unreadable entry is SKIPPED by the caller instead of becoming an empty document that would
+ * inflate every count.
+ */
+function readStackCompileKgDocument(entry: unknown): StackCompileKgDocument | undefined {
+  if (!isRecord(entry)) return undefined;
+  const document: StackCompileKgDocument = {};
+  const documentId = nonBlankString(entry.documentId);
+  if (documentId !== undefined) document.documentId = documentId;
+  const filename = nonBlankString(entry.filename);
+  if (filename !== undefined) document.filename = filename;
+  const status = nonBlankString(entry.status);
+  if (status !== undefined && KG_DOCUMENT_STATUSES.has(status)) {
+    document.status = status as StackCompileKgDocumentStatus;
+  }
+  const reason = nonBlankString(entry.reason);
+  if (reason !== undefined) document.reason = reason;
+  const findingsCreated = finiteNumber(entry.findingsCreated);
+  if (findingsCreated !== undefined) document.findingsCreated = findingsCreated;
+  const edgesRetired = finiteNumber(entry.edgesRetired);
+  if (edgesRetired !== undefined) document.edgesRetired = edgesRetired;
+  const concepts = finiteNumber(entry.concepts);
+  if (concepts !== undefined) document.concepts = concepts;
+  const durationMs = finiteNumber(entry.durationMs);
+  if (durationMs !== undefined) document.durationMs = durationMs;
+  const error = nonBlankString(entry.error);
+  if (error !== undefined) document.error = error;
+  return Object.keys(document).length > 0 ? document : undefined;
+}
+
+/**
+ * Read the stack-wide KG compile's 200 body tolerantly (recompile-todo-honest-status S1).
+ *
+ * `stackId` only when it is a non-blank string; `documents` only when the payload published an
+ * ARRAY (each entry read through `readStackCompileKgDocument`, unreadable ones skipped); `totals`
+ * only when the object carried at least one readable count. An absent, non-object or wholly
+ * unreadable body therefore answers `{}` — which the caller reads as "unknown", never as "zero".
+ */
+function readStackCompileKgResult(body: unknown): StackCompileKgResult {
+  const result: StackCompileKgResult = {};
+  if (!isRecord(body)) return result;
+  const stackId = nonBlankString(body.stackId);
+  if (stackId !== undefined) result.stackId = stackId;
+  if (Array.isArray(body.documents)) {
+    const documents: StackCompileKgDocument[] = [];
+    for (const entry of body.documents) {
+      const document = readStackCompileKgDocument(entry);
+      if (document !== undefined) documents.push(document);
+    }
+    result.documents = documents;
+  }
+  if (isRecord(body.totals)) {
+    const totals: StackCompileKgTotals = {};
+    const documents = finiteNumber(body.totals.documents);
+    if (documents !== undefined) totals.documents = documents;
+    const compiled = finiteNumber(body.totals.compiled);
+    if (compiled !== undefined) totals.compiled = compiled;
+    const skipped = finiteNumber(body.totals.skipped);
+    if (skipped !== undefined) totals.skipped = skipped;
+    const failed = finiteNumber(body.totals.failed);
+    if (failed !== undefined) totals.failed = failed;
+    const findingsCreated = finiteNumber(body.totals.findingsCreated);
+    if (findingsCreated !== undefined) totals.findingsCreated = findingsCreated;
+    const durationMs = finiteNumber(body.totals.durationMs);
+    if (durationMs !== undefined) totals.durationMs = durationMs;
+    if (Object.keys(totals).length > 0) result.totals = totals;
   }
   return result;
 }

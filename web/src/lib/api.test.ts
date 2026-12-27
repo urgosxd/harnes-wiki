@@ -2171,3 +2171,260 @@ describe("probe T3: compileStack carries only the client's own headers (S12/S13/
     expect(seen[0]![0]).toBe("/api/stacks/stack%2F1%202/compile");
   });
 });
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * «Recompilar todo» must report what the compiles ACTUALLY did (recompile-todo-honest-status
+ * S1/S2). The two 200 bodies that arrive on the wire are:
+ *
+ *  - `POST /stacks/:stackId/compile-kg`: `{stackId, documents[], totals}`, where a skipped
+ *    document may carry `reason` (e.g. "no_chunks") and a failed one `error`;
+ *  - `POST /stacks/:stackId/compile`: `{...CompileResult, dimensions}` with `compiled`, `skipped`,
+ *    `deleted`, `concepts`, `pages`, `errors[]` and the optional `busy` and `removedPages`.
+ *
+ * Both are read TOLERANTLY: a key is written only when the payload carried a readable value, an
+ * absent or unparseable body answers what could be read (here: nothing), and no 0/false/"" is ever
+ * fabricated. The legacy reads the wiki compile already had (`compiled` boolean, `status`,
+ * `dimensions.source`) stay exactly as they were.
+ */
+describe("compile-kg and wiki compile 200 bodies are read tolerantly (S1/S2)", () => {
+  const reply = (status: number, body: unknown): Response =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  it("POSTs /stacks/<encoded stackId>/compile-kg with NO body, no content-type and no x-stack-id", async () => {
+    const seen: Array<[string, RequestInit]> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push([url, init ?? {}]);
+      return reply(200, { stackId: "A" });
+    });
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await api.compileStackKg("stack/1 2");
+
+    expect(seen).toHaveLength(1);
+    const [url, init] = seen[0]!;
+    expect(url).toBe("/api/stacks/stack%2F1%202/compile-kg");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    expect(headers["content-type"]).toBeUndefined();
+    expect(headers["x-stack-id"]).toBeUndefined();
+  });
+
+  it("reads the real compile-kg body: stackId, documents (reason, error, counts) and totals", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        stackId: "A",
+        documents: [
+          {
+            documentId: "d1",
+            filename: "a.md",
+            status: "compiled",
+            findingsCreated: 2,
+            edgesRetired: 1,
+            concepts: 3,
+            durationMs: 12,
+          },
+          { documentId: "d2", filename: "b.md", status: "skipped", reason: "no_chunks", durationMs: 0 },
+          { documentId: "d3", status: "failed", error: "provider exploded" },
+        ],
+        totals: {
+          documents: 3,
+          compiled: 1,
+          skipped: 1,
+          failed: 1,
+          findingsCreated: 2,
+          durationMs: 30,
+        },
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.compileStackKg("A")).resolves.toEqual({
+      stackId: "A",
+      documents: [
+        {
+          documentId: "d1",
+          filename: "a.md",
+          status: "compiled",
+          findingsCreated: 2,
+          edgesRetired: 1,
+          concepts: 3,
+          durationMs: 12,
+        },
+        {
+          documentId: "d2",
+          filename: "b.md",
+          status: "skipped",
+          reason: "no_chunks",
+          durationMs: 0,
+        },
+        { documentId: "d3", status: "failed", error: "provider exploded" },
+      ],
+      totals: {
+        documents: 3,
+        compiled: 1,
+        skipped: 1,
+        failed: 1,
+        findingsCreated: 2,
+        durationMs: 30,
+      },
+    });
+  });
+
+  it("resolves {} for a compile-kg 200 whose body is absent or not JSON, and never throws", async () => {
+    const absent = new Response("", { status: 200 });
+    const html = new Response("<html>gateway</html>", {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    });
+    for (const response of [absent, html]) {
+      const fetchMock = vi.fn(async () => response.clone());
+      const api = client(fetchMock as unknown as typeof fetch);
+      await expect(api.compileStackKg("A")).resolves.toEqual({});
+    }
+  });
+
+  it("drops only the unreadable compile-kg fields: unknown status token, blank reason, numeric strings, non-object entries", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        stackId: "   ",
+        documents: [
+          "not-an-object",
+          { status: "exploded" },
+          { documentId: "d1", status: "skipped", reason: "   ", durationMs: "5" },
+          { status: "failed", error: "" },
+        ],
+        totals: { documents: "3", compiled: null, skipped: false, durationMs: "9" },
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.compileStackKg("A")).resolves.toEqual({
+      documents: [
+        { documentId: "d1", status: "skipped" },
+        { status: "failed" },
+      ],
+    });
+  });
+
+  it("decodes a compile-kg 409 busy with status 409, code 'busy' and the message verbatim", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(409, { error: { code: "busy", message: "another compile is in progress" } }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.compileStackKg("A")).rejects.toMatchObject({
+      status: 409,
+      code: "busy",
+      message: "another compile is in progress",
+    });
+  });
+
+  it("reads the real wiki CompileResult counts, errors, busy and removedPages beside the legacy fields", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        compiled: 0,
+        skipped: 1,
+        deleted: 0,
+        concepts: 5,
+        pages: 2,
+        errors: ["page A failed", "   ", 7],
+        busy: false,
+        removedPages: ["old-page", ""],
+        dimensions: [{ wiki: { status: "done" }, kg: { status: "done" } }],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.compileStack("A")).resolves.toEqual({
+      compiled: 0,
+      skipped: 1,
+      deleted: 0,
+      concepts: 5,
+      pages: 2,
+      errors: ["page A failed"],
+      busy: false,
+      removedPages: ["old-page"],
+    });
+  });
+
+  it("tolerates the legacy wiki shape beside the real one: a boolean compiled stays a boolean and dimensions.source still reads", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        compiled: true,
+        skipped: "2",
+        deleted: "0",
+        errors: "boom",
+        busy: "true",
+        removedPages: { 0: "page" },
+        dimensions: { source: { status: "done", chunks: 4 } },
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.compileStack("A")).resolves.toEqual({
+      compiled: true,
+      source: { status: "done", chunks: 4 },
+    });
+  });
+
+  it("compileStackKg keeps the documents[] array when totals is unreadable and drops status tokens outside the allow-list", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        stackId: "A",
+        // No `totals` at all: the reader publishes none, and the documents are still readable.
+        documents: [
+          { documentId: "d1", filename: "a.md", status: "compiled" },
+          { documentId: "d2", filename: "b.md", status: "skipped", reason: "no_chunks" },
+          { documentId: "d3", filename: "c.md", status: "exploded" },
+          { documentId: "d4", filename: "d.md" },
+        ],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    await expect(api.compileStackKg("A")).resolves.toEqual({
+      stackId: "A",
+      documents: [
+        { documentId: "d1", filename: "a.md", status: "compiled" },
+        { documentId: "d2", filename: "b.md", status: "skipped", reason: "no_chunks" },
+        { documentId: "d3", filename: "c.md" },
+        { documentId: "d4", filename: "d.md" },
+      ],
+    });
+    // The entry whose status was outside the closed vocabulary keeps its identity and loses the
+    // token; the reader invents no status for the one that carried none.
+    const parsed = await api.compileStackKg("A");
+    expect(parsed.documents?.map((document) => document.status)).toEqual([
+      "compiled",
+      "skipped",
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("compileStackKg with no totals and no readable status yields no counts at all — the step reads it as unknown", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, {
+        stackId: "A",
+        documents: [
+          { documentId: "d1", filename: "a.md" },
+          { documentId: "d2", filename: "b.md", status: 7 },
+        ],
+      }),
+    );
+    const api = client(fetchMock as unknown as typeof fetch);
+
+    // No `totals` key and not one readable status: nothing here publishes a count, so nothing is
+    // fabricated for the consumer to print.
+    await expect(api.compileStackKg("A")).resolves.toEqual({
+      stackId: "A",
+      documents: [{ documentId: "d1", filename: "a.md" }, { documentId: "d2", filename: "b.md" }],
+    });
+  });
+});

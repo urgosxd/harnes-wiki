@@ -1637,6 +1637,19 @@ describe("useIngest: the ontology contract travels in the write body (S7)", () =
  * record (`ok` / `failed` / `busy`), a refusal is the backend's own words verbatim, and a `409
  * busy` stops the sequence instead of letting the remaining steps collect the same refusal.
  */
+/**
+ * The KG facts the recording harness's default `compile-kg` answer produces: one compiled
+ * document, nothing skipped, nothing failed.
+ */
+const KG_ONE_COMPILED = {
+  documents: 1,
+  compiled: 1,
+  skipped: 0,
+  failed: 0,
+  skippedGroups: [],
+  failedNotes: [],
+} as const;
+
 describe("useIngest: recompileDocument runs the four-step «Recompilar todo» sequence", () => {
   interface CompileCall {
     method: string;
@@ -1669,6 +1682,20 @@ describe("useIngest: recompileDocument runs the four-step «Recompilar todo» se
       seen.push(call);
       const custom = answer?.(call);
       if (custom) return custom;
+      if (call.method === "POST" && /\/stacks\/[^/]+\/compile-kg$/.test(call.url)) {
+        return json({
+          stackId: "A",
+          documents: [{ documentId: "d1", filename: "a.md", status: "compiled" }],
+          totals: {
+            documents: 1,
+            compiled: 1,
+            skipped: 0,
+            failed: 0,
+            findingsCreated: 1,
+            durationMs: 4,
+          },
+        });
+      }
       if (call.method === "GET" && call.url.endsWith("/stacks")) {
         return json({ stackIds: ["A"] });
       }
@@ -1739,7 +1766,7 @@ describe("useIngest: recompileDocument runs the four-step «Recompilar todo» se
           step: "wiki",
           result: { compiled: true, status: "done", source: { status: "done", chunks: 7 } },
         },
-        { kind: "ok", step: "kg" },
+        { kind: "ok", step: "kg", kg: KG_ONE_COMPILED },
         { kind: "ok", step: "lintKg" },
         { kind: "ok", step: "lintCorpus" },
       ],

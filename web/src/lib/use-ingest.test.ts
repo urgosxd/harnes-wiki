@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { ApiClient } from "./api.ts";
-import { ingestText } from "./ingest-texts.ts";
-import { useIngest } from "./use-ingest.ts";
+import { ingestText, recompileSummaryText } from "./ingest-texts.ts";
+import { documentRecompileStepText, useIngest } from "./use-ingest.ts";
 
 /**
  * WHY THESE ASSERTIONS
@@ -62,6 +62,20 @@ function harness(answer?: (record: Recorded) => Response | undefined) {
         dimensions: { source: { status: "done", chunks: 12, requests: 4 } },
       });
     }
+    if (method === "POST" && /\/stacks\/[^/]+\/compile-kg$/.test(href)) {
+      return json({
+        stackId: "A",
+        documents: [{ documentId: "d1", filename: "a.md", status: "compiled" }],
+        totals: {
+          documents: 1,
+          compiled: 1,
+          skipped: 0,
+          failed: 0,
+          findingsCreated: 1,
+          durationMs: 4,
+        },
+      });
+    }
     if (method === "GET" && href.endsWith("/stacks")) return json({ stackIds: ["A"] });
     if (method === "GET" && href.endsWith("/documents")) return json({ documents: [] });
     return json({ jobs: [] });
@@ -91,6 +105,19 @@ async function renderIngest(
   await waitFor(() => expect(view.result.current.loadingList).toBe(false));
   return { ...h, view };
 }
+
+/**
+ * The KG facts the harness's default `compile-kg` answer produces: ONE document, compiled, none
+ * skipped, none failed. Readable totals with a readable `documents[]`, so no field is invented.
+ */
+const KG_ONE_COMPILED = {
+  documents: 1,
+  compiled: 1,
+  skipped: 0,
+  failed: 0,
+  skippedGroups: [],
+  failedNotes: [],
+} as const;
 
 describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => {
   const STEP_ORDER = [
@@ -149,7 +176,7 @@ describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => 
             source: { status: "done", chunks: 12, requests: 4 },
           },
         },
-        { kind: "ok", step: "kg" },
+        { kind: "ok", step: "kg", kg: KG_ONE_COMPILED },
         { kind: "ok", step: "lintKg" },
         { kind: "ok", step: "lintCorpus" },
       ],
@@ -207,6 +234,20 @@ describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => 
       // Only the FIRST step is held open, so the marker can be observed mid-sequence; the
       // remaining steps answer at once once it is released.
       if (method === "POST" && href === "/api/stacks/A/compile") return pendingCompile;
+      if (method === "POST" && href === "/api/stacks/A/compile-kg") {
+        return json({
+          stackId: "A",
+          documents: [{ documentId: "d1", filename: "a.md", status: "compiled" }],
+          totals: {
+            documents: 1,
+            compiled: 1,
+            skipped: 0,
+            failed: 0,
+            findingsCreated: 1,
+            durationMs: 4,
+          },
+        });
+      }
       if (method === "GET" && href.endsWith("/stacks")) return json({ stackIds: ["A"] });
       if (method === "GET" && href.endsWith("/documents")) return json({ documents: [] });
       return json({ jobs: [] });
@@ -241,7 +282,7 @@ describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => 
           step: "wiki",
           result: { compiled: true, source: { status: "done", chunks: 2 } },
         },
-        { kind: "ok", step: "kg" },
+        { kind: "ok", step: "kg", kg: KG_ONE_COMPILED },
         { kind: "ok", step: "lintKg" },
         { kind: "ok", step: "lintCorpus" },
       ],
@@ -295,7 +336,7 @@ describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => 
     });
     // The three later steps still ran and answered 2xx.
     expect(notBusy.view.result.current.recompileOutcomes["d1"]?.steps.slice(1)).toEqual([
-      { kind: "ok", step: "kg" },
+      { kind: "ok", step: "kg", kg: KG_ONE_COMPILED },
       { kind: "ok", step: "lintKg" },
       { kind: "ok", step: "lintCorpus" },
     ]);
@@ -389,7 +430,7 @@ describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => 
       kind: "done",
       steps: [
         { kind: "ok", step: "wiki", result: { compiled: true } },
-        { kind: "ok", step: "kg" },
+        { kind: "ok", step: "kg", kg: KG_ONE_COMPILED },
         { kind: "ok", step: "lintKg" },
         { kind: "ok", step: "lintCorpus" },
       ],
@@ -455,5 +496,518 @@ describe("probe T3: recompileDocument stays body-less even with a contract optio
       expect(record.headers["content-type"]).toBeUndefined();
     }
     expect(afterClick[0]!.url).toBe("/api/stacks/A/compile");
+  });
+});
+
+/**
+ * WHY THESE ASSERTIONS
+ *
+ * The per-step state must say what the compiles ACTUALLY did (recompile-todo-honest-status
+ * S1/S2/S3): a KG compile that skipped every document is NOT ok, a wiki compile that answered
+ * `errors[]` is a warning and not a clean ok, and a `200` whose body is absent or unparseable is
+ * an UNKNOWN outcome rather than an invented zero. Every case drives the REAL `ApiClient` over a
+ * recording transport and reads the outcome the hook publishes plus the sentence the row draws,
+ * so neither the wire shape nor the copy can drift without a test noticing.
+ */
+describe("useIngest recompileDocument: the honest per-step outcome (S1/S2/S3)", () => {
+  const STEP_ORDER = [
+    "POST /api/stacks/A/compile",
+    "POST /api/stacks/A/compile-kg",
+    "POST /api/stacks/A/lint-kg",
+    "POST /api/lint/corpus",
+  ];
+
+  const writes = (records: readonly Recorded[]) =>
+    records
+      .filter((record) => record.method !== "GET")
+      .map((record) => `${record.method} ${record.url}`);
+
+  /** Answers the KG compile with `body` and leaves every other route to the harness. */
+  const kgAnswer =
+    (body: unknown) =>
+    (record: Recorded): Response | undefined =>
+      record.method === "POST" && record.url === "/api/stacks/A/compile-kg"
+        ? json(body)
+        : undefined;
+
+  it("KG all skipped with reason: kind skipped (never ok), with the grouped count and reason shown", async () => {
+    const { view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        documents: [
+          { documentId: "d1", filename: "a.md", status: "skipped", reason: "no_chunks" },
+          { documentId: "d2", filename: "b.md", status: "skipped", reason: "no_chunks" },
+        ],
+        totals: { documents: 2, compiled: 0, skipped: 2, failed: 0, findingsCreated: 0, durationMs: 5 },
+      }),
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    const kg = outcome.steps[1]!;
+    expect(kg).toEqual({
+      kind: "skipped",
+      step: "kg",
+      kg: {
+        documents: 2,
+        compiled: 0,
+        skipped: 2,
+        failed: 0,
+        skippedGroups: [{ count: 2, reason: "no_chunks" }],
+        failedNotes: [],
+      },
+    });
+    // Not a failure and not the lock: the sequence ran to the end.
+    expect(outcome.kind).toBe("done");
+    expect(outcome.steps.map((step) => step.kind)).toEqual(["ok", "skipped", "ok", "ok"]);
+    // The sentence quotes the grouped count and the payload's own reason verbatim, and the copy
+    // keys pin the exact wording the Spec quotes.
+    const sentence = documentRecompileStepText(kg);
+    expect(sentence).toContain(ingestText("recompileStepKg"));
+    expect(sentence).toContain("2 documentos skipped (no_chunks)");
+    expect(ingestText("recompileStepKgSkippedGroup")(2, "no_chunks")).toBe(
+      "2 documentos skipped (no_chunks)",
+    );
+    expect(ingestText("recompileStepKgSkippedGroup")(1, "no_chunks")).toBe(
+      "1 documento skipped (no_chunks)",
+    );
+    expect(recompileSummaryText(outcome.steps)).toBe(
+      "wiki ok · kg sin compilar (2 skipped) · lints ok",
+    );
+  });
+
+  it("KG compiles 1 and skips 1: kind ok, and the skipped document is still named with its reason", async () => {
+    const { view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        documents: [
+          { documentId: "d1", filename: "a.md", status: "compiled" },
+          { documentId: "d2", filename: "b.md", status: "skipped", reason: "no_chunks" },
+        ],
+        totals: { documents: 2, compiled: 1, skipped: 1, failed: 0, findingsCreated: 2, durationMs: 9 },
+      }),
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    const kg = outcome.steps[1]!;
+    expect(kg).toEqual({
+      kind: "ok",
+      step: "kg",
+      kg: {
+        documents: 2,
+        compiled: 1,
+        skipped: 1,
+        failed: 0,
+        skippedGroups: [{ count: 1, reason: "no_chunks" }],
+        failedNotes: [],
+      },
+    });
+    const sentence = documentRecompileStepText(kg);
+    expect(sentence).toContain("1 documento skipped (no_chunks)");
+    expect(sentence).toContain("compiled 1");
+    expect(sentence).toContain("skipped 1");
+    expect(recompileSummaryText(outcome.steps)).toBe("wiki ok · kg ok · lints ok");
+  });
+
+  it("KG 200 with 0 documents and 0 compiled: kind ok with the honest 0-documents detail", async () => {
+    const { view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        documents: [],
+        totals: { documents: 0, compiled: 0, skipped: 0, failed: 0, findingsCreated: 0, durationMs: 1 },
+      }),
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    expect(outcome.steps[1]).toEqual({
+      kind: "ok",
+      step: "kg",
+      kg: {
+        documents: 0,
+        compiled: 0,
+        skipped: 0,
+        failed: 0,
+        skippedGroups: [],
+        failedNotes: [],
+      },
+    });
+    const sentence = documentRecompileStepText(outcome.steps[1]!);
+    expect(sentence).toContain("documents 0");
+    expect(sentence).toContain(ingestText("recompileKgNothingToCompile"));
+  });
+
+  it("wiki compiled 0 / skipped 1: kind ok showing the real counts, and the later steps still run", async () => {
+    const { seen, view } = await renderIngest("A", (record) =>
+      record.method === "POST" && record.url === "/api/stacks/A/compile"
+        ? json({ compiled: 0, skipped: 1, deleted: 0, concepts: 0, pages: 0, errors: [] })
+        : undefined,
+    );
+    const before = seen.length;
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    const wiki = outcome.steps[0]!;
+    expect(wiki).toEqual({
+      kind: "ok",
+      step: "wiki",
+      result: { compiled: 0, skipped: 1, deleted: 0, concepts: 0, pages: 0, errors: [] },
+    });
+    expect(writes(seen.slice(before))).toEqual(STEP_ORDER);
+    const sentence = documentRecompileStepText(wiki);
+    // A skipped compile is expected and is NOT an error: it reads as ok, with the real counts.
+    expect(sentence).toContain("compiled 0");
+    expect(sentence).toContain("skipped 1");
+    expect(sentence).toContain(ingestText("recompileStepOk")(ingestText("recompileStepWiki")));
+  });
+
+  it("wiki with errors[]: kind warning «con errores (1)», never a clean ok", async () => {
+    const { view } = await renderIngest("A", (record) =>
+      record.method === "POST" && record.url === "/api/stacks/A/compile"
+        ? json({ compiled: 0, skipped: 1, deleted: 0, errors: ["page boom"] })
+        : undefined,
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    const wiki = outcome.steps[0]!;
+    expect(wiki).toEqual({
+      kind: "warning",
+      step: "wiki",
+      result: { compiled: 0, skipped: 1, deleted: 0, errors: ["page boom"] },
+    });
+    const sentence = documentRecompileStepText(wiki);
+    expect(sentence).toContain("con errores (1)");
+    expect(sentence).toContain("compiled 0");
+    expect(ingestText("recompileStepWarning")(ingestText("recompileStepWiki"), 1)).toBe(
+      "Compilar wiki: con errores (1)",
+    );
+    expect(recompileSummaryText(outcome.steps)).toBe("wiki con errores (1) · kg ok · lints ok");
+  });
+
+  it("KG answers 200 with failed > 0: kind failed with the count and each document's own error, later steps still run", async () => {
+    const { seen, view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        documents: [
+          { documentId: "d1", filename: "a.md", status: "failed", error: "provider exploded" },
+          { documentId: "d2", filename: "b.md", status: "compiled" },
+        ],
+        totals: { documents: 2, compiled: 1, skipped: 0, failed: 1, findingsCreated: 1, durationMs: 8 },
+      }),
+    );
+    const before = seen.length;
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    const kg = outcome.steps[1]!;
+    expect(kg.kind).toBe("failed");
+    if (kg.kind !== "failed") throw new Error("unreachable: kind was asserted above");
+    expect(kg.message).toContain("failed 1");
+    expect(kg.message).toContain("a.md: provider exploded");
+    expect(ingestText("recompileKgFailedNote")("a.md", "provider exploded")).toBe(
+      "a.md: provider exploded",
+    );
+    // The failure aborted nothing: the two lints still ran, in order.
+    expect(writes(seen.slice(before))).toEqual(STEP_ORDER);
+    expect(outcome.kind).toBe("failed");
+    expect(recompileSummaryText(outcome.steps)).toBe("wiki ok · kg falló · lints ok");
+  });
+
+  it("KG 200 whose body is absent, not JSON or carries no readable totals/documents: kind unknown, never ok", async () => {
+    const bodies: Array<() => Response> = [
+      () => new Response("", { status: 200 }),
+      () =>
+        new Response("<html>not json</html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        }),
+      () => json({ stackId: "A" }),
+      () => json({ stackId: "A", totals: { documents: "2" } }),
+    ];
+    for (const body of bodies) {
+      const { view } = await renderIngest("A", (record) =>
+        record.method === "POST" && record.url === "/api/stacks/A/compile-kg" ? body() : undefined,
+      );
+
+      await act(async () => {
+        await view.result.current.recompileDocument("d1");
+      });
+
+      const outcome = view.result.current.recompileOutcomes["d1"]!;
+      expect(outcome.steps[1]).toEqual({ kind: "unknown", step: "kg" });
+      expect(documentRecompileStepText(outcome.steps[1]!)).toBe(
+        ingestText("recompileStepUnknown")(ingestText("recompileStepKg")),
+      );
+      // Unknown is not a failure: the sequence settled, and the summary is what states it.
+      expect(outcome.kind).toBe("done");
+      expect(recompileSummaryText(outcome.steps)).toBe(
+        "wiki ok · kg estado desconocido · lints ok",
+      );
+    }
+  });
+
+  it("preserves the lint steps' behaviour: a failing KG lint is a failure and the corpus lint still runs", async () => {
+    const { seen, view } = await renderIngest("A", (record) =>
+      record.method === "POST" && record.url === "/api/stacks/A/lint-kg"
+        ? json({ error: { code: "internal_error", message: "lint blew up" } }, 500)
+        : undefined,
+    );
+    const before = seen.length;
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    expect(writes(seen.slice(before))).toEqual(STEP_ORDER);
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    expect(outcome.steps[2]).toEqual({ kind: "failed", step: "lintKg", message: "lint blew up" });
+    expect(outcome.steps[3]).toEqual({ kind: "ok", step: "lintCorpus" });
+    expect(outcome.kind).toBe("failed");
+    // The non-ok lint is named instead of the grouped «lints ok».
+    expect(recompileSummaryText(outcome.steps)).toBe(
+      "wiki ok · kg ok · lint kg falló · lint corpus ok",
+    );
+  });
+
+  it("KG all skipped with no readable reason states the count without inventing one", async () => {
+    const { view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        documents: [
+          { documentId: "d1", filename: "a.md", status: "skipped" },
+          { documentId: "d2", filename: "b.md", status: "skipped" },
+        ],
+        totals: { documents: 2, compiled: 0, skipped: 2, failed: 0, findingsCreated: 0, durationMs: 2 },
+      }),
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    const kg = outcome.steps[1]!;
+    expect(kg).toEqual({
+      kind: "skipped",
+      step: "kg",
+      kg: {
+        documents: 2,
+        compiled: 0,
+        skipped: 2,
+        failed: 0,
+        skippedGroups: [{ count: 2 }],
+        failedNotes: [],
+      },
+    });
+    const sentence = documentRecompileStepText(kg);
+    expect(sentence).toContain("2 documentos skipped");
+    // An absent reason is left out of the sentence, never filled in with something plausible.
+    expect(sentence).not.toContain("skipped (");
+    expect(recompileSummaryText(outcome.steps)).toBe(
+      "wiki ok · kg sin compilar (2 skipped) · lints ok",
+    );
+  });
+
+  it("KG totals skipped exceeds named groups: the remainder is reason-less", async () => {
+    const { view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        documents: [
+          { documentId: "d1", filename: "a.md", status: "skipped", reason: "no_chunks" },
+        ],
+        totals: { documents: 3, compiled: 0, skipped: 3, failed: 0, findingsCreated: 0, durationMs: 3 },
+      }),
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    const kg = outcome.steps[1]!;
+    expect(kg).toEqual({
+      kind: "skipped",
+      step: "kg",
+      kg: {
+        documents: 3,
+        compiled: 0,
+        skipped: 3,
+        failed: 0,
+        skippedGroups: [{ count: 1, reason: "no_chunks" }, { count: 2 }],
+        failedNotes: [],
+      },
+    });
+    expect(documentRecompileStepText(kg)).toContain(
+      "1 documento skipped (no_chunks) · 2 documentos skipped",
+    );
+    expect(recompileSummaryText(outcome.steps)).toBe(
+      "wiki ok · kg sin compilar (3 skipped) · lints ok",
+    );
+  });
+
+  it("KG compiled 1 with failed absent stays unknown, never ok", async () => {
+    const { view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        totals: { documents: 1, compiled: 1, skipped: 0, findingsCreated: 1, durationMs: 3 },
+      }),
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    // `failed` was never published, so "failed === 0" could not be established: the honest
+    // reading is unknown rather than a green ok.
+    expect(outcome.steps[1]).toEqual({ kind: "unknown", step: "kg" });
+    expect(recompileSummaryText(outcome.steps)).toBe(
+      "wiki ok · kg estado desconocido · lints ok",
+    );
+  });
+
+  it("KG totals unreadable: counts are derived from documents[] statuses, other entries only count as documents", async () => {
+    const { view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        documents: [
+          { documentId: "d1", filename: "a.md", status: "compiled" },
+          { documentId: "d2", filename: "b.md", status: "skipped", reason: "no_chunks" },
+          { documentId: "d3", filename: "c.md", status: "exploded" },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    expect(outcome.steps[1]).toEqual({
+      kind: "ok",
+      step: "kg",
+      kg: {
+        documents: 3,
+        compiled: 1,
+        skipped: 1,
+        failed: 0,
+        skippedGroups: [{ count: 1, reason: "no_chunks" }],
+        failedNotes: [],
+      },
+    });
+    expect(documentRecompileStepText(outcome.steps[1]!)).toContain(
+      "1 documento skipped (no_chunks)",
+    );
+  });
+
+  it("KG documents with no readable status and no totals: unknown, never a fabricated zero", async () => {
+    const { view } = await renderIngest(
+      "A",
+      kgAnswer({
+        stackId: "A",
+        documents: [
+          { documentId: "d1", filename: "a.md" },
+          { documentId: "d2", filename: "b.md" },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    // No totals AND not one readable status: there is no count to read, so the step reports an
+    // unknown outcome instead of asserting "0 compiled / 0 skipped".
+    expect(outcome.steps[1]).toEqual({ kind: "unknown", step: "kg" });
+    expect(recompileSummaryText(outcome.steps)).toBe(
+      "wiki ok · kg estado desconocido · lints ok",
+    );
+  });
+
+  it("wiki two errors warns «con errores (2)» and a failing lint is named, not grouped", async () => {
+    const { view } = await renderIngest("A", (record) => {
+      if (record.method !== "POST") return undefined;
+      if (record.url === "/api/stacks/A/compile") {
+        return json({ compiled: 0, skipped: 1, deleted: 0, errors: ["page A failed", "page B failed"] });
+      }
+      if (record.url === "/api/stacks/A/lint-kg") {
+        return json({ error: { code: "internal_error", message: "lint blew up" } }, 500);
+      }
+      return undefined;
+    });
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    const wiki = outcome.steps[0]!;
+    expect(wiki.kind).toBe("warning");
+    expect(documentRecompileStepText(wiki)).toContain("con errores (2)");
+    expect(recompileSummaryText(outcome.steps)).toBe(
+      "wiki con errores (2) · kg ok · lint kg falló · lint corpus ok",
+    );
+  });
+
+  it("a failed step followed by 409 busy keeps the busy verdict", async () => {
+    const BUSY = "another compile is in progress";
+    const { seen, view } = await renderIngest("A", (record) => {
+      if (record.method !== "POST") return undefined;
+      if (record.url === "/api/stacks/A/compile") {
+        return json({ error: { code: "internal_error", message: "wiki blew up" } }, 500);
+      }
+      if (record.url === "/api/stacks/A/compile-kg") {
+        return json({ error: { code: "busy", message: BUSY } }, 409);
+      }
+      return undefined;
+    });
+    const before = seen.length;
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const outcome = view.result.current.recompileOutcomes["d1"]!;
+    // The lock is the stronger fact: the sequence stopped there, and the verdict says so.
+    expect(outcome.kind).toBe("busy");
+    expect(outcome.steps).toEqual([
+      { kind: "failed", step: "wiki", message: "wiki blew up" },
+      { kind: "busy", step: "kg", message: BUSY },
+    ]);
+    // The sequence aborted at the lock: the two lints never left the browser.
+    expect(writes(seen.slice(before))).toEqual(STEP_ORDER.slice(0, 2));
+    // The busy line carries the host's own sentence.
+    const kgBusy = outcome.steps[1]!;
+    expect(documentRecompileStepText(kgBusy)).toContain("busy");
+    expect(documentRecompileStepText(kgBusy)).toContain(BUSY);
   });
 });

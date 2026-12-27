@@ -4072,3 +4072,337 @@ describe("IngestJobsPanel: the source update's assessment field (S7)", () => {
     });
   }
 });
+
+/**
+ * «RECOMPILAR TODO» MUST NOT PAINT A SKIPPED-ALL KG COMPILE AS GREEN (recompile-todo-honest-status
+ * S1/S2/S3/S4/S6).
+ *
+ * Every case renders the REAL panel over the REAL hook and the REAL client on a recording
+ * transport — no mocked client method — and reads the row the way a person does: the per-step
+ * state (`data-recompile-step-state`), the sentence the texts module picks, the ARIA role (only a
+ * clean `ok` announces as `status`; warning, skipped, unknown, failed and busy announce as
+ * `alert`), and the settled summary in the row's state container
+ * (`data-recompile-summary`).
+ *
+ * The stubs publish the REAL 200 shapes: `compile-kg` answers `{stackId, documents[], totals}`
+ * (with `documents[].reason` on a skipped document) and the wiki compile answers the real
+ * `CompileResult` counts and `errors[]`.
+ */
+describe("IngestJobsPanel: honest per-step state for «Recompilar todo» (S1/S2/S3/S4)", () => {
+  const STACK = "A";
+  const CONTRADICTIONS_PATH = `/api/stacks/${STACK}/contradictions`;
+
+  const recompileButton = () =>
+    screen.findByRole("button", {
+      name: ingestText("recompileDocumentLabel")("contrato.pdf"),
+    }) as Promise<HTMLButtonElement>;
+
+  function stepNodes(container: HTMLElement): HTMLElement[] {
+    return [...container.querySelectorAll("[data-recompile-step]")] as HTMLElement[];
+  }
+
+  function stepNode(container: HTMLElement, step: string): HTMLElement {
+    return container.querySelector(`[data-recompile-step="${step}"]`) as HTMLElement;
+  }
+
+  function stepOutcomes(container: HTMLElement): Array<[string | null, string | null]> {
+    return stepNodes(container).map((node) => [
+      node.getAttribute("data-recompile-step"),
+      node.getAttribute("data-recompile-step-state"),
+    ]);
+  }
+
+  function rowState(container: HTMLElement, state: string): HTMLElement | null {
+    return container.querySelector(`[data-recompile-state="${state}"]`);
+  }
+
+  function summaryNode(container: HTMLElement): HTMLElement {
+    return container.querySelector("[data-recompile-summary]") as HTMLElement;
+  }
+
+  /**
+   * A transport answering the four steps with the real shapes; `answer` gets first refusal so one
+   * case can publish the exact body it is about.
+   */
+  function honestSequenceClient(answer?: (wire: Wire) => Response | undefined) {
+    const seen: Wire[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const href = String(url);
+      const method = init?.method ?? "GET";
+      const wire: Wire = {
+        method,
+        url: href,
+        body:
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined,
+        headers: { ...((init?.headers as Record<string, string> | undefined) ?? {}) },
+      };
+      seen.push(wire);
+
+      const custom = answer?.(wire);
+      if (custom) return custom;
+
+      if (method === "GET" && href.endsWith("/documents")) {
+        return jsonResponse({ documents: [listedDocument()] });
+      }
+      if (method === "GET" && href.endsWith("/stacks")) {
+        return jsonResponse({ stackIds: [STACK] });
+      }
+      if (method === "GET" && href === CONTRADICTIONS_PATH) return jsonResponse([]);
+      if (method === "GET" && href.includes("/relationships")) {
+        return jsonResponse({ relationships: [] });
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/compile`) {
+        return jsonResponse({
+          compiled: 1,
+          skipped: 0,
+          deleted: 0,
+          concepts: 1,
+          pages: 1,
+          errors: [],
+          dimensions: [{ wiki: { status: "done" }, kg: { status: "done" } }],
+        });
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/compile-kg`) {
+        return jsonResponse({
+          stackId: STACK,
+          documents: [{ documentId: "d1", filename: "contrato.pdf", status: "compiled" }],
+          totals: {
+            documents: 1,
+            compiled: 1,
+            skipped: 0,
+            failed: 0,
+            findingsCreated: 1,
+            durationMs: 3,
+          },
+        });
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/lint-kg`) {
+        return jsonResponse({ stackId: STACK });
+      }
+      if (method === "POST" && href === "/api/lint/corpus") {
+        return jsonResponse({ ranAt: "2026-01-01T00:00:00.000Z" });
+      }
+      return jsonResponse({ jobs: [] });
+    }) as unknown as typeof fetch;
+
+    const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
+    return { client, seen, writes: () => seen.filter((wire) => wire.method !== "GET") };
+  }
+
+  const answerStep =
+    (url: string, body: () => Response) =>
+    (wire: Wire): Response | undefined =>
+      wire.method === "POST" && wire.url === url ? body() : undefined;
+
+  /** What the row draws once all four steps settled. */
+  async function runRemix(answer: (wire: Wire) => Response | undefined, client?: ApiClient) {
+    const transport = client ? { client } : honestSequenceClient(answer);
+    const rendered = render(<StackPanel client={transport.client} stackId={STACK} />);
+    fireEvent.click(await recompileButton());
+    await waitFor(() => expect(stepNodes(rendered.container)).toHaveLength(4));
+    return rendered;
+  }
+
+  it("KG skips every document: the step is skipped (alert, never ok) and the summary is not green", async () => {
+    const { client } = honestSequenceClient(
+      answerStep(`/api/stacks/${STACK}/compile-kg`, () =>
+        jsonResponse({
+          stackId: STACK,
+          documents: [
+            { documentId: "d1", filename: "contrato.pdf", status: "skipped", reason: "no_chunks" },
+            { documentId: "d2", filename: "anexo.pdf", status: "skipped", reason: "no_chunks" },
+          ],
+          totals: {
+            documents: 2,
+            compiled: 0,
+            skipped: 2,
+            failed: 0,
+            findingsCreated: 0,
+            durationMs: 4,
+          },
+        }),
+      ),
+    );
+    const { container } = await runRemix(() => undefined, client);
+
+    expect(stepOutcomes(container)).toEqual([
+      ["wiki", "ok"],
+      ["kg", "skipped"],
+      ["lintKg", "ok"],
+      ["lintCorpus", "ok"],
+    ]);
+    const kg = stepNode(container, "kg");
+    expect(kg.getAttribute("role")).toBe("alert");
+    expect(kg.textContent).toContain("2 documentos skipped (no_chunks)");
+    // The skipped-all step is NOT a green sequence: the summary says it in words, and the exact
+    // literal is the one the Spec quotes.
+    expect(summaryNode(container).textContent).toBe(
+      "wiki ok · kg sin compilar (2 skipped) · lints ok",
+    );
+    expect(rowState(container, "done")).not.toBeNull();
+    expect(rowState(container, "failed")).toBeNull();
+  });
+
+  it("KG compiles 1 and skips 1: the step is ok and still names the skipped document and its reason", async () => {
+    const { client } = honestSequenceClient(
+      answerStep(`/api/stacks/${STACK}/compile-kg`, () =>
+        jsonResponse({
+          stackId: STACK,
+          documents: [
+            { documentId: "d1", filename: "contrato.pdf", status: "compiled" },
+            { documentId: "d2", filename: "anexo.pdf", status: "skipped", reason: "no_chunks" },
+          ],
+          totals: { documents: 2, compiled: 1, skipped: 1, failed: 0, findingsCreated: 2, durationMs: 7 },
+        }),
+      ),
+    );
+    const { container } = await runRemix(() => undefined, client);
+
+    const kg = stepNode(container, "kg");
+    expect(kg.getAttribute("data-recompile-step-state")).toBe("ok");
+    expect(kg.getAttribute("role")).toBe("status");
+    expect(kg.textContent).toContain("compiled 1");
+    expect(kg.textContent).toContain("1 documento skipped (no_chunks)");
+    expect(summaryNode(container).textContent).toBe("wiki ok · kg ok · lints ok");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("wiki compiled 0 / skipped 1: ok, and the real counts are on screen", async () => {
+    const { client } = honestSequenceClient(
+      answerStep(`/api/stacks/${STACK}/compile`, () =>
+        jsonResponse({ compiled: 0, skipped: 1, deleted: 0, concepts: 0, pages: 0, errors: [] }),
+      ),
+    );
+    const { container } = await runRemix(() => undefined, client);
+
+    const wiki = stepNode(container, "wiki");
+    expect(wiki.getAttribute("data-recompile-step-state")).toBe("ok");
+    expect(wiki.getAttribute("role")).toBe("status");
+    expect(wiki.textContent).toContain("compiled 0");
+    expect(wiki.textContent).toContain("skipped 1");
+    // A skipped-by-unchanged compile is expected: it stays ok and the summary stays green.
+    expect(summaryNode(container).textContent).toBe("wiki ok · kg ok · lints ok");
+  });
+
+  it("wiki with errors[]: warning «con errores (1)», announced as alert, and the summary says so", async () => {
+    const { client } = honestSequenceClient(
+      answerStep(`/api/stacks/${STACK}/compile`, () =>
+        jsonResponse({ compiled: 0, skipped: 1, deleted: 0, errors: ["page boom"] }),
+      ),
+    );
+    const { container } = await runRemix(() => undefined, client);
+
+    const wiki = stepNode(container, "wiki");
+    expect(wiki.getAttribute("data-recompile-step-state")).toBe("warning");
+    expect(wiki.getAttribute("role")).toBe("alert");
+    expect(wiki.textContent).toContain("con errores (1)");
+    expect(wiki.textContent).toContain("compiled 0");
+    expect(summaryNode(container).textContent).toBe("wiki con errores (1) · kg ok · lints ok");
+    // A warning is not the lock and not a refusal: the sequence ran to the end.
+    expect(stepNodes(container)).toHaveLength(4);
+  });
+
+  it("KG answers 200 with failed > 0: failure with detail, the later steps still run and the summary reflects it", async () => {
+    const { client, writes } = honestSequenceClient(
+      answerStep(`/api/stacks/${STACK}/compile-kg`, () =>
+        jsonResponse({
+          stackId: STACK,
+          documents: [
+            {
+              documentId: "d1",
+              filename: "contrato.pdf",
+              status: "failed",
+              error: "provider exploded",
+            },
+          ],
+          totals: { documents: 1, compiled: 0, skipped: 0, failed: 1, findingsCreated: 0, durationMs: 6 },
+        }),
+      ),
+    );
+    const { container } = await runRemix(() => undefined, client);
+
+    expect(stepOutcomes(container)).toEqual([
+      ["wiki", "ok"],
+      ["kg", "failed"],
+      ["lintKg", "ok"],
+      ["lintCorpus", "ok"],
+    ]);
+    const kg = stepNode(container, "kg");
+    expect(kg.getAttribute("role")).toBe("alert");
+    expect(kg.textContent).toContain("failed 1");
+    expect(kg.textContent).toContain("contrato.pdf: provider exploded");
+    expect(writes().map((wire) => `${wire.method} ${wire.url}`)).toEqual([
+      `POST /api/stacks/${STACK}/compile`,
+      `POST /api/stacks/${STACK}/compile-kg`,
+      `POST /api/stacks/${STACK}/lint-kg`,
+      "POST /api/lint/corpus",
+    ]);
+    expect(rowState(container, "failed")).not.toBeNull();
+    expect(rowState(container, "done")).toBeNull();
+    expect(summaryNode(container).textContent).toBe("wiki ok · kg falló · lints ok");
+  });
+
+  it("KG 200 with an absent body, and with a non-JSON body: unknown, never ok, and never a fabricated zero", async () => {
+    const bodies: Array<[string, () => Response]> = [
+      ["absent", () => new Response("", { status: 200 })],
+      [
+        "non-JSON",
+        () =>
+          new Response("<html>gateway</html>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          }),
+      ],
+    ];
+    for (const [name, body] of bodies) {
+      const rendered = await runRemix(answerStep(`/api/stacks/${STACK}/compile-kg`, body));
+      const { container } = rendered;
+
+      const kg = stepNode(container, `kg`);
+      expect(kg.getAttribute("data-recompile-step-state"), name).toBe("unknown");
+      expect(kg.getAttribute("role"), name).toBe("alert");
+      expect(kg.textContent, name).toBe(
+        ingestText("recompileStepUnknown")(ingestText("recompileStepKg")),
+      );
+      expect(summaryNode(container).textContent, name).toBe(
+        "wiki ok · kg estado desconocido · lints ok",
+      );
+      rendered.unmount();
+    }
+  });
+
+  it("KG skipped-all without a reason reads alert, «2 documentos skipped» and a non-green summary", async () => {
+    const { client } = honestSequenceClient(
+      answerStep(`/api/stacks/${STACK}/compile-kg`, () =>
+        jsonResponse({
+          stackId: STACK,
+          documents: [
+            { documentId: "d1", filename: "contrato.pdf", status: "skipped" },
+            { documentId: "d2", filename: "anexo.pdf", status: "skipped" },
+          ],
+          totals: {
+            documents: 2,
+            compiled: 0,
+            skipped: 2,
+            failed: 0,
+            findingsCreated: 0,
+            durationMs: 3,
+          },
+        }),
+      ),
+    );
+    const { container } = await runRemix(() => undefined, client);
+
+    const kg = stepNode(container, "kg");
+    expect(kg.getAttribute("data-recompile-step-state")).toBe("skipped");
+    expect(kg.getAttribute("role")).toBe("alert");
+    expect(kg.textContent).toContain("2 documentos skipped");
+    // No reason was published, so none is rendered beside the count.
+    expect(kg.textContent).not.toContain("skipped (");
+    expect(summaryNode(container).textContent).toBe(
+      "wiki ok · kg sin compilar (2 skipped) · lints ok",
+    );
+  });
+});

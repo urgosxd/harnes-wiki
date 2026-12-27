@@ -5,6 +5,7 @@ import {
   entityOverridesAssessmentMessage,
   entityOverridesUpdateWikiStateMessage,
   ingestText,
+  recompileSummaryText,
 } from "../lib/ingest-texts.ts";
 import type { DocumentSourceUpdateResult } from "../lib/relationships.ts";
 import {
@@ -490,10 +491,12 @@ function SourceUpdateAction({
  *
  * Each line carries its own state in a machine-readable attribute family
  * (`data-recompile-step` / `data-recompile-step-state`) BESIDE the sentence the texts module picks
- * by `kind`, never instead of it. `role="alert"` marks the one kind the reader has to act on (a
- * failed or busy step); every other line is `status`, like the rest of this surface. The state
- * container around these lines is the caller's, so a sequence in flight can show what already
- * settled under the same «Recompilando…» the row has always shown.
+ * by `kind`, never instead of it. ONLY a clean `ok` is `status`: `warning` (a wiki compile with
+ * `errors[]`), `skipped` (a KG compile that compiled nothing), `unknown` (a 200 whose outcome could
+ * not be read), `failed` and `busy` all announce as `alert`, because those are the ones the reader
+ * has to look at (recompile-todo-honest-status S3). The state container around these lines is the
+ * caller's, so a sequence in flight can show what already settled under the same «Recompilando…»
+ * the row has always shown.
  */
 function RecompileSteps({ steps }: { steps: DocumentRecompileOutcome["steps"] }): ReactElement {
   return (
@@ -903,10 +906,11 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
 
                     None of the four steps mints a job, so in flight the row says «Recompilando…»
                     and already lists the steps that settled; once the sequence ends the container
-                    wears the settled verdict and each step its own line
-                    (`documentRecompileStepText`, selected by that step's `kind`). A failed or busy
-                    step announces as `alert`, because that is the one the reader has to act on;
-                    every other line is `status`.
+                    wears the settled verdict, the SUMMARY of what the click actually did
+                    (`recompileSummaryText`, recompile-todo-honest-status S4) and each step's own
+                    line (`documentRecompileStepText`, selected by that step's `kind`). Only a
+                    clean `ok` announces as `status`; every other kind announces as `alert`,
+                    because that is the one the reader has to look at.
                   */}
                   {recompiling && (
                     <span
@@ -929,6 +933,9 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                         className={`document-list__recompile document-list__recompile--${recompileOutcome.kind}`}
                         data-recompile-state={recompileOutcome.kind}
                       >
+                        <span className="document-list__recompile-summary" data-recompile-summary="">
+                          {recompileSummaryText(recompileOutcome.steps)}
+                        </span>
                         <RecompileSteps steps={recompileOutcome.steps} />
                       </span>
                     ))}

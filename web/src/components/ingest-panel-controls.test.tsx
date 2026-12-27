@@ -327,4 +327,105 @@ describe("IngestJobsPanel: the re-compile row's four states", () => {
     expect(failed.querySelectorAll("[data-recompile-step]")).toHaveLength(2);
     expect(rowState(container, "done")).toBeNull();
   });
+
+  /** The settled summary the row draws beside its steps (S4). */
+  function summaryNode(container: HTMLElement): HTMLElement {
+    return container.querySelector("[data-recompile-summary]") as HTMLElement;
+  }
+
+  it("the summary is drawn only once the sequence settled, and only an ok step is a status", () => {
+    // Mid-sequence: the settled steps are shown under «Recompilando…», and no summary claims the
+    // sequence is over.
+    const running = panel({
+      documents: [storedDocument()],
+      recompilingIds: new Set(["d1"]),
+      recompileOutcomes: {
+        d1: {
+          documentId: "d1",
+          kind: "running",
+          steps: [{ kind: "ok", step: "wiki", result: { compiled: 0, skipped: 1, deleted: 0 } }],
+        },
+      },
+    });
+    expect(summaryNode(running.container)).toBeNull();
+
+    // Settled with a skipped-all KG compile: the summary states the real outcome instead of four
+    // green oks, and every non-ok step announces as an alert.
+    const outcome: DocumentRecompileOutcome = {
+      documentId: "d1",
+      kind: "done",
+      steps: [
+        { kind: "ok", step: "wiki", result: { compiled: 0, skipped: 1, deleted: 0 } },
+        {
+          kind: "skipped",
+          step: "kg",
+          kg: {
+            documents: 2,
+            compiled: 0,
+            skipped: 2,
+            failed: 0,
+            skippedGroups: [{ count: 2, reason: "no_chunks" }],
+            failedNotes: [],
+          },
+        },
+        { kind: "ok", step: "lintKg" },
+        { kind: "ok", step: "lintCorpus" },
+      ],
+    };
+    const { container } = panel({
+      documents: [storedDocument()],
+      recompileOutcomes: { d1: outcome },
+    });
+
+    const done = rowState(container, "done")!;
+    expect(summaryNode(container).textContent).toBe(
+      "wiki ok · kg sin compilar (2 skipped) · lints ok",
+    );
+    const kg = stepNode(container, "kg");
+    expect(kg.getAttribute("data-recompile-step-state")).toBe("skipped");
+    expect(kg.getAttribute("role")).toBe("alert");
+    expect(kg.textContent).toContain("2 documentos skipped (no_chunks)");
+    expect(stepNode(container, "wiki").getAttribute("role")).toBe("status");
+    expect(done.querySelectorAll("[data-recompile-step]")).toHaveLength(4);
+  });
+
+  it("warning, skipped and unknown steps all announce as alerts, and the wiki warning quotes «con errores (N)»", () => {
+    const cases: Array<{ step: DocumentRecompileOutcome["steps"][number]; text: string }> = [
+      {
+        step: {
+          kind: "warning",
+          step: "wiki",
+          result: { compiled: 0, skipped: 1, deleted: 0, errors: ["page boom"] },
+        },
+        text: "con errores (1)",
+      },
+      {
+        step: {
+          kind: "skipped",
+          step: "kg",
+          kg: {
+            documents: 1,
+            compiled: 0,
+            skipped: 1,
+            failed: 0,
+            skippedGroups: [{ count: 1, reason: "no_chunks" }],
+            failedNotes: [],
+          },
+        },
+        text: "1 documento skipped (no_chunks)",
+      },
+      { step: { kind: "unknown", step: "kg" }, text: "estado desconocido" },
+    ];
+    for (const entry of cases) {
+      const { container, unmount } = panel({
+        documents: [storedDocument()],
+        recompileOutcomes: { d1: { documentId: "d1", kind: "done", steps: [entry.step] } },
+      });
+      const node = stepNode(container, entry.step.step);
+      expect(node.getAttribute("role")).toBe("alert");
+      expect(node.textContent).toBe(documentRecompileStepText(entry.step));
+      expect(node.textContent).toContain(entry.text);
+      unmount();
+    }
+  });
 });

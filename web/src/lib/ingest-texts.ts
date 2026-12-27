@@ -71,6 +71,14 @@
 import type { DocumentSourceAssessment, DocumentSourceWikiState } from "./relationships.ts";
 
 /**
+ * TYPE-ONLY as well, and erased for the same reason: the settled summary dispatches on the CLOSED
+ * union the hook publishes, so a step kind with no summary part is a compile error here rather than
+ * a step that silently disappears from the sentence. `use-ingest.ts` imports this module at run
+ * time and this file imports only its TYPE, so there is no runtime cycle.
+ */
+import type { RecompileStepOutcome } from "./use-ingest.ts";
+
+/**
  * A COUNT AND THE WORD IT COUNTS, in both shapes.
  *
  * ENGLISH HAS A SINGULAR, and plural-only copy is a bug at the FIRST number a human reads: `1
@@ -92,6 +100,18 @@ function chunkCountWord(count: number): string {
 
 function requestCountWord(count: number): string {
   return count === 1 ? "1 request" : `${count} requests`;
+}
+
+/**
+ * How many DOCUMENTS a KG compile skipped, in both shapes, for the same reason as the counted nouns
+ * above.
+ *
+ * `documento` is prose and is translated (the Spec quotes «N documentos skipped (reason)» verbatim);
+ * `skipped` and the reason beside it are the payload's own vocabulary and stay as the wire spells
+ * them.
+ */
+function documentCountWord(count: number): string {
+  return count === 1 ? "1 documento" : `${count} documentos`;
 }
 
 /**
@@ -225,6 +245,105 @@ export const INGEST_TEXTS = {
      * host's own sentence (`another compile is in progress`), both quoted as they arrived.
      */
     recompileStepBusy: (label: string, message: string) => `${label}: busy — ${message}`,
+    /**
+     * THE WIKI COMPILE'S REAL COUNTS (recompile-todo-honest-status S2/S3).
+     *
+     * Only the numbers the payload published are printed, and `compiled` is printed only when the
+     * answer carried a NUMBER: the legacy producer sent a boolean and a boolean is not a count, so
+     * the sentence then stays silent about counts instead of inventing a 0. An empty string means
+     * "nothing readable here" and the caller appends no detail at all.
+     */
+    recompileWikiCounts: (counts: {
+      readonly compiled: number | undefined;
+      readonly skipped: number | undefined;
+      readonly deleted: number | undefined;
+    }) => {
+      const parts: string[] = [];
+      if (counts.compiled !== undefined) parts.push(`compiled ${counts.compiled}`);
+      if (counts.skipped !== undefined) parts.push(`skipped ${counts.skipped}`);
+      if (counts.deleted !== undefined) parts.push(`deleted ${counts.deleted}`);
+      return parts.join(", ");
+    },
+    /**
+     * THE KG COMPILE'S REAL COUNTS, same rule as the wiki ones: only what the payload published,
+     * never a fabricated zero.
+     */
+    recompileStepKgCounts: (counts: {
+      readonly compiled: number | undefined;
+      readonly skipped: number | undefined;
+      readonly failed: number | undefined;
+      readonly documents: number | undefined;
+    }) => {
+      const parts: string[] = [];
+      if (counts.compiled !== undefined) parts.push(`compiled ${counts.compiled}`);
+      if (counts.skipped !== undefined) parts.push(`skipped ${counts.skipped}`);
+      if (counts.failed !== undefined) parts.push(`failed ${counts.failed}`);
+      if (counts.documents !== undefined) parts.push(`documents ${counts.documents}`);
+      return parts.join(", ");
+    },
+    /**
+     * «N documentos skipped (reason)»: the grouped count and the payload's own reason, quoted
+     * verbatim. An unreadable reason leaves the count alone: nothing is invented for it.
+     */
+    recompileStepKgSkippedGroup: (count: number, reason: string | undefined) =>
+      reason === undefined
+        ? `${documentCountWord(count)} skipped`
+        : `${documentCountWord(count)} skipped (${reason})`,
+    /** A KG compile with 0 documents had nothing to compile; that is a complete, honest zero. */
+    recompileKgNothingToCompile: "nada para compilar",
+    /** One failed document's own account: its name and the error the payload published. */
+    recompileKgFailedNote: (name: string | undefined, said: string) =>
+      name === undefined ? said : `${name}: ${said}`,
+    /** The failed documents' accounts, separated by semicolons inside one step sentence. */
+    recompileKgFailedDocuments: (notes: readonly string[]) => notes.join("; "),
+    /** The separator this surface puts between the facts of one step. */
+    recompileDetailJoin: (parts: readonly string[]) =>
+      parts.filter((part) => part !== "").join(" · "),
+    /**
+     * THE WIKI COMPILE ANSWERED 200 WITH `errors[]` NON-EMPTY (S3): «con errores (N)», never a
+     * clean ok. `N` is the number of readable errors the payload carried.
+     */
+    recompileStepWarning: (label: string, errors: number) => `${label}: con errores (${errors})`,
+    /** The same warning with the real counts beside it. */
+    recompileStepWarningDetail: (label: string, errors: number, detail: string) =>
+      `${label}: con errores (${errors}) · ${detail}`,
+    /**
+     * THE KG COMPILE COMPILED NOTHING WHILE THERE WERE DOCUMENTS TO COMPILE (S3): an ATTENTION
+     * state, never ok. The detail beside it is the skipped groups.
+     */
+    recompileStepSkipped: (label: string) => `${label}: sin compilar`,
+    recompileStepSkippedDetail: (label: string, detail: string) =>
+      `${label}: sin compilar · ${detail}`,
+    /**
+     * A 200 WHOSE BODY COULD NOT BE READ (S1/S3): the outcome is unknown. It says what happened —
+     * the answer reported no result — and invents no count.
+     */
+    recompileStepUnknown: (label: string) =>
+      `${label}: estado desconocido — la respuesta no informó el resultado`,
+    /**
+     * THE SETTLED SUMMARY OF ONE «RECOMPILAR TODO» CLICK (S4).
+     *
+     * `wiki`, `kg` and `lints` are the wire's own names and stay as the Spec quotes them; only the
+     * state words around them are prose. The summary is ONE sentence, so its pieces are joined with
+     * the same `·` this surface already uses between facts.
+     */
+    recompileSummaryWikiName: "wiki",
+    recompileSummaryKgName: "kg",
+    recompileSummaryLintKgName: "lint kg",
+    recompileSummaryLintCorpusName: "lint corpus",
+    recompileSummaryPart: (name: string, state: string) => `${name} ${state}`,
+    recompileSummaryJoin: (parts: readonly string[]) => parts.join(" · "),
+    recompileSummaryStateOk: "ok",
+    recompileSummaryStateWarning: (errors: number) => `con errores (${errors})`,
+    recompileSummaryStateFailed: "falló",
+    recompileSummaryStateBusy: "busy",
+    recompileSummaryStateSkipped: "sin compilar",
+    recompileSummaryStateUnknown: "estado desconocido",
+    /** «kg sin compilar (N skipped)»: the skipped count when it is readable, and nothing invented. */
+    recompileSummaryKgSkipped: (skipped: number | undefined) =>
+      skipped === undefined ? "sin compilar" : `sin compilar (${skipped} skipped)`,
+    /** Both lints answered ok: one grouped part instead of two. */
+    recompileSummaryLintsOk: "lints ok",
     referenceHint:
       "Para usar una referencia en lugar de una subida: una URL la descarga el servicio de ingestión, y una ruta se resuelve en la máquina que lo ejecuta, no dentro de esta aplicación.",
     recentJobsLabel: "Trabajos recientes",
@@ -2009,6 +2128,87 @@ export function entityOverridesAssessmentMessage(
   return said
     ? INGEST_TEXTS.es.entityOverridesAssessmentFailed(said)
     : INGEST_TEXTS.es.entityOverridesAssessmentFailedNoDetail;
+}
+
+/**
+ * THE STATE WORD OF ONE STEP IN THE SETTLED SUMMARY, from its kind alone (S4).
+ *
+ * A `switch` over the closed union, no `default`: a step kind added without a summary word does not
+ * compile, so it can never vanish from the sentence a reader uses to decide whether the click did
+ * anything.
+ */
+function recompileSummaryStateWord(outcome: RecompileStepOutcome): string {
+  switch (outcome.kind) {
+    case "ok":
+      return INGEST_TEXTS.es.recompileSummaryStateOk;
+    case "warning":
+      return INGEST_TEXTS.es.recompileSummaryStateWarning(outcome.result.errors?.length ?? 0);
+    case "skipped":
+      return INGEST_TEXTS.es.recompileSummaryStateSkipped;
+    case "unknown":
+      return INGEST_TEXTS.es.recompileSummaryStateUnknown;
+    case "failed":
+      return INGEST_TEXTS.es.recompileSummaryStateFailed;
+    case "busy":
+      return INGEST_TEXTS.es.recompileSummaryStateBusy;
+  }
+}
+
+/**
+ * THE SETTLED SUMMARY OF A «RECOMPILAR TODO» CLICK (recompile-todo-honest-status S4).
+ *
+ * Pure, and the ONLY place the sentence is composed, so the panel draws what the steps actually
+ * settled as instead of inventing a green verdict. It reads the SETTLED sequence:
+ *
+ *  - `wiki` first, then `kg`, then the lints — the order the sequence runs them;
+ *  - a step that never ran (the sequence aborted on the lock) is simply absent from the sentence;
+ *  - a KG compile that skipped every document reads «kg sin compilar (N skipped)», never «kg ok»;
+ *  - the two lints are grouped as «lints ok» ONLY when both ran and both are ok; otherwise each
+ *    settled lint is named with its own state, so a non-ok lint is never swallowed by a group.
+ *
+ * A green all-ok sentence is therefore produced only when the wiki answered clean, the KG compile
+ * compiled something and failed nothing, and both lints are ok.
+ */
+export function recompileSummaryText(steps: readonly RecompileStepOutcome[]): string {
+  const parts: string[] = [];
+  const wiki = steps.find((step) => step.step === "wiki");
+  if (wiki !== undefined) {
+    parts.push(
+      INGEST_TEXTS.es.recompileSummaryPart(
+        INGEST_TEXTS.es.recompileSummaryWikiName,
+        recompileSummaryStateWord(wiki),
+      ),
+    );
+  }
+  const kg = steps.find((step) => step.step === "kg");
+  if (kg !== undefined) {
+    parts.push(
+      INGEST_TEXTS.es.recompileSummaryPart(
+        INGEST_TEXTS.es.recompileSummaryKgName,
+        kg.kind === "skipped"
+          ? INGEST_TEXTS.es.recompileSummaryKgSkipped(kg.kg.skipped)
+          : recompileSummaryStateWord(kg),
+      ),
+    );
+  }
+  const lints = steps.filter((step) => step.step === "lintKg" || step.step === "lintCorpus");
+  if (lints.length > 0) {
+    if (lints.length === 2 && lints.every((lint) => lint.kind === "ok")) {
+      parts.push(INGEST_TEXTS.es.recompileSummaryLintsOk);
+    } else {
+      for (const lint of lints) {
+        parts.push(
+          INGEST_TEXTS.es.recompileSummaryPart(
+            lint.step === "lintKg"
+              ? INGEST_TEXTS.es.recompileSummaryLintKgName
+              : INGEST_TEXTS.es.recompileSummaryLintCorpusName,
+            recompileSummaryStateWord(lint),
+          ),
+        );
+      }
+    }
+  }
+  return INGEST_TEXTS.es.recompileSummaryJoin(parts);
 }
 
 /** The locales this build ships. Derived from the map, so it cannot list a locale that is not one. */
