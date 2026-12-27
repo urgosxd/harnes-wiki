@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { ApiClient } from "./api.ts";
 import { ingestText, recompileSummaryText } from "./ingest-texts.ts";
@@ -1009,5 +1009,468 @@ describe("useIngest recompileDocument: the honest per-step outcome (S1/S2/S3)", 
     const kgBusy = outcome.steps[1]!;
     expect(documentRecompileStepText(kgBusy)).toContain("busy");
     expect(documentRecompileStepText(kgBusy)).toContain(BUSY);
+  });
+});
+
+/**
+ * THE LOCAL, EPHEMERAL «RECOMPILAR TODO» ENTRY (local-recompile-entry S1/S2/S3/S8).
+ *
+ * «Recompilar todo» is four synchronous POSTs and mints no job, so the recent list — whatever the
+ * server answered to `GET /ingest/jobs?stackId=` — never carried it. The hook derives ONE local
+ * entry per target Stack, OUTSIDE `jobs`, under the exact key `local:recompile:<stackId>` with the
+ * Stack captured at click time: there from the click, still there after a list refresh, settled
+ * with the same `DocumentRecompileOutcome` the document row already holds, and gone with the
+ * component because nothing is persisted. These cases drive the REAL client over a recording
+ * transport and read the requests it actually serialized.
+ */
+describe("useIngest: the local, ephemeral «Recompilar todo» entry (S1/S2/S3/S8)", () => {
+  /** A settled server job, so nothing auto-resumes when the server's list carries it. */
+  const SERVER_JOB = {
+    id: "job_server_1",
+    source: "https://example.com/a",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    ingest: { status: "succeeded", stage: "committing", attempts: [] },
+    compile: { status: "succeeded", stage: "finalize", progress: null },
+  };
+
+  interface Gate {
+    readonly client: ApiClient;
+    readonly seen: Recorded[];
+    /** What `GET /ingest/jobs?stackId=` answers; the test pushes onto it to move the list. */
+    readonly serverJobs: unknown[];
+    release(): void;
+    posts(): string[];
+    localRequests(): Recorded[];
+  }
+
+  /**
+   * A real client over a recording transport.
+   *
+   * With `gateCompile` the wiki compile stays OPEN until `release()` is called, so the entry's
+   * running state is observable deterministically — no timers, no sleeps. Every other route
+   * answers at once, and the server's job list is `options.jobs` (the caller's own array, never
+   * the local entry).
+   */
+  function gatedClient(
+    stackId: string,
+    options: {
+      jobs?: unknown[];
+      gateCompile?: boolean;
+      answer?: (record: Recorded) => Response | undefined;
+    } = {},
+  ): Gate {
+    const seen: Recorded[] = [];
+    const serverJobs = options.jobs ?? [];
+    let release: (response: Response) => void = () => {};
+    const pendingCompile = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const href = String(url);
+      const method = init?.method ?? "GET";
+      const record: Recorded = {
+        method,
+        url: href,
+        body: init?.body,
+        headers: { ...((init?.headers as Record<string, string> | undefined) ?? {}) },
+      };
+      seen.push(record);
+
+      const custom = options.answer?.(record);
+      if (custom) return custom;
+
+      if (method === "POST" && /\/stacks\/[^/]+\/compile$/.test(href)) {
+        if (options.gateCompile) return pendingCompile;
+        return json({ compiled: true, dimensions: { source: { status: "done", chunks: 2 } } });
+      }
+      if (method === "POST" && /\/stacks\/[^/]+\/compile-kg$/.test(href)) {
+        return json({
+          stackId,
+          documents: [{ documentId: "d1", filename: "a.md", status: "compiled" }],
+          totals: {
+            documents: 1,
+            compiled: 1,
+            skipped: 0,
+            failed: 0,
+            findingsCreated: 1,
+            durationMs: 4,
+          },
+        });
+      }
+      if (method === "POST" && /\/stacks\/[^/]+\/lint-kg$/.test(href)) return json({ stackId });
+      if (method === "POST" && href === "/api/lint/corpus") {
+        return json({ ranAt: "2026-01-01T00:00:00.000Z" });
+      }
+      if (method === "GET" && href.endsWith("/stacks")) return json({ stackIds: [stackId] });
+      if (method === "GET" && href.endsWith("/documents")) return json({ documents: [] });
+      if (method === "GET" && href.startsWith("/api/ingest/jobs?")) {
+        return json({ jobs: serverJobs });
+      }
+      if (method === "GET" && /\/ingest\/jobs\/[^?]+/.test(href)) return json(SERVER_JOB);
+      return json({ jobs: [] });
+    }) as unknown as typeof fetch;
+
+    const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
+    return {
+      client,
+      seen,
+      serverJobs,
+      release: () =>
+        release(json({ compiled: true, dimensions: { source: { status: "done", chunks: 2 } } })),
+      posts: () =>
+        seen
+          .filter((record) => record.method === "POST")
+          .map((record) => `${record.method} ${record.url}`),
+      localRequests: () => seen.filter((record) => record.url.includes("local:recompile")),
+    };
+  }
+
+  it("appears the moment the sequence starts, keyed by the Stack captured at click time, and settles in place", async () => {
+    const h = gatedClient("A", { gateCompile: true });
+    const view = renderHook(() => useIngest({ client: h.client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    // The click names Stack B: the entry belongs to B — the Stack `recompileDocument` resolved
+    // for THIS run, not the link's A that a later render would resolve.
+    let run: Promise<void> = Promise.resolve();
+    await act(async () => {
+      run = view.result.current.recompileDocument("d1", { stackId: "B" });
+    });
+    expect(view.result.current.localRecompiles).toEqual([
+      {
+        key: "local:recompile:B",
+        stackId: "B",
+        outcome: { documentId: "d1", kind: "running", steps: [] },
+      },
+    ]);
+    // The jobs list is still the server's own: the local entry never enters `jobs`.
+    expect(view.result.current.jobs).toEqual([]);
+
+    await act(async () => {
+      h.release();
+      await run;
+    });
+
+    expect(view.result.current.localRecompiles).toEqual([
+      {
+        key: "local:recompile:B",
+        stackId: "B",
+        outcome: view.result.current.recompileOutcomes["d1"],
+      },
+    ]);
+    expect(view.result.current.localRecompiles?.[0]?.outcome.kind).toBe("done");
+    expect(view.result.current.localRecompiles?.[0]?.outcome.steps).toHaveLength(4);
+    expect(view.result.current.jobs).toEqual([]);
+    expect(h.localRequests()).toEqual([]);
+  });
+
+  it("survives a list refresh that returns only the server's jobs, and invents no request on its behalf", async () => {
+    const h = gatedClient("A");
+    const view = renderHook(() => useIngest({ client: h.client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+    expect(view.result.current.localRecompiles).toHaveLength(1);
+
+    // The server now reports a job of its own, and never carries the local entry: the list read
+    // is the server's answer and nothing else.
+    h.serverJobs.push(SERVER_JOB);
+    const before = h.seen.length;
+    await act(async () => {
+      await view.result.current.refreshList();
+    });
+
+    // The refresh really happened — exactly the one list read — and it only touched `jobs`.
+    expect(h.seen.slice(before).map((record) => `${record.method} ${record.url}`)).toEqual([
+      "GET /api/ingest/jobs?stackId=A",
+    ]);
+    expect(view.result.current.jobs.map((job) => job.id)).toEqual([SERVER_JOB.id]);
+    expect(view.result.current.localRecompiles).toEqual([
+      {
+        key: "local:recompile:A",
+        stackId: "A",
+        outcome: view.result.current.recompileOutcomes["d1"],
+      },
+    ]);
+    expect(h.localRequests()).toEqual([]);
+  });
+
+  it("settles the local entry with the outcome the document row already holds: ok, skipped, failed and busy", async () => {
+    const BUSY = "another compile is in progress";
+    const cases: Array<{
+      name: string;
+      answer: (record: Recorded) => Response | undefined;
+      kind: string;
+      summary: string;
+    }> = [
+      { name: "ok", answer: () => undefined, kind: "done", summary: "wiki ok · kg ok · lints ok" },
+      {
+        name: "skipped",
+        answer: (record) =>
+          record.method === "POST" && record.url === "/api/stacks/A/compile-kg"
+            ? json({
+                stackId: "A",
+                documents: [
+                  { documentId: "d1", filename: "a.md", status: "skipped", reason: "no_chunks" },
+                  { documentId: "d2", filename: "b.md", status: "skipped", reason: "no_chunks" },
+                ],
+                totals: {
+                  documents: 2,
+                  compiled: 0,
+                  skipped: 2,
+                  failed: 0,
+                  findingsCreated: 0,
+                  durationMs: 2,
+                },
+              })
+            : undefined,
+        kind: "done",
+        summary: "wiki ok · kg sin compilar (2 skipped) · lints ok",
+      },
+      {
+        name: "failed",
+        answer: (record) =>
+          record.method === "POST" && record.url === "/api/stacks/A/compile-kg"
+            ? json({ error: { code: "internal_error", message: "kg compile blew up" } }, 500)
+            : undefined,
+        kind: "failed",
+        summary: "wiki ok · kg falló · lints ok",
+      },
+      {
+        name: "busy",
+        answer: (record) =>
+          record.method === "POST" && record.url === "/api/stacks/A/compile"
+            ? json({ error: { code: "busy", message: BUSY } }, 409)
+            : undefined,
+        kind: "busy",
+        summary: "wiki busy",
+      },
+    ];
+
+    for (const entry of cases) {
+      const h = gatedClient("A", { answer: entry.answer });
+      const view = renderHook(() => useIngest({ client: h.client, stackId: "A" }));
+      await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+      await act(async () => {
+        await view.result.current.recompileDocument("d1");
+      });
+
+      const local = view.result.current.localRecompiles ?? [];
+      expect(local, entry.name).toHaveLength(1);
+      expect(local[0]!.key, entry.name).toBe("local:recompile:A");
+      expect(local[0]!.stackId, entry.name).toBe("A");
+      // The local entry carries the SAME outcome the document row holds: reused, never recomposed.
+      expect(local[0]!.outcome, entry.name).toEqual(view.result.current.recompileOutcomes["d1"]);
+      expect(local[0]!.outcome.kind, entry.name).toBe(entry.kind);
+      // The summary sentence is the existing one, unchanged.
+      expect(recompileSummaryText(local[0]!.outcome.steps), entry.name).toBe(entry.summary);
+      // The server's own list never carries it, and no request names it.
+      expect(view.result.current.jobs, entry.name).toEqual([]);
+      expect(h.localRequests(), entry.name).toEqual([]);
+      view.unmount();
+    }
+  });
+
+  it("keeps ONE entry per Stack: a second click updates the same entry, and another Stack gets its own", async () => {
+    const h = gatedClient("A");
+    const view = renderHook(() => useIngest({ client: h.client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+    expect(view.result.current.localRecompiles).toHaveLength(1);
+
+    // A second click on another document of the SAME Stack updates that one entry: one per Stack.
+    await act(async () => {
+      await view.result.current.recompileDocument("d2");
+    });
+    const afterSecond = view.result.current.localRecompiles ?? [];
+    expect(afterSecond.map((entry) => entry.key)).toEqual(["local:recompile:A"]);
+    expect(afterSecond[0]!.outcome.documentId).toBe("d2");
+
+    // A different target Stack keeps its own entry beside the first one.
+    await act(async () => {
+      await view.result.current.recompileDocument("d3", { stackId: "B" });
+    });
+    const keys = (view.result.current.localRecompiles ?? []).map((entry) => entry.key).sort();
+    expect(keys).toEqual(["local:recompile:A", "local:recompile:B"]);
+  });
+
+  it("reports the unresolved Stack notice and creates no entry when no Stack resolves", async () => {
+    const { seen, view } = await renderIngest(null);
+    const before = seen.length;
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    expect(view.result.current.localRecompiles).toEqual([]);
+    // The one notice this state reports, and nothing else on the wire.
+    expect(view.result.current.pollNotice).toEqual({
+      kind: "error",
+      message: ingestText("unresolvedStackIdNotice"),
+    });
+    // Nothing ran: no step left the browser.
+    expect(seen.slice(before)).toEqual([]);
+  });
+
+  /**
+   * THE 5 s-POLLING SURVIVAL, TIMER-DRIVEN (local-recompile-entry S2/S3/S8).
+   *
+   * The other survival case refreshes the list explicitly; this one lets the REAL interval drive
+   * it through the `listRefreshMs` seam while `setListLive(true)` says the panel is on screen, and
+   * requires at least TWO rounds of `GET /ingest/jobs?stackId=` to land while the run is gated. The
+   * server never returns the local entry — the list is its own answer — so what this pins is that
+   * the entry lives OUTSIDE `jobs` and nothing about it is persisted or ever sent as a request.
+   */
+  it("survives the interval list polling while the run is gated, and nothing is persisted", async () => {
+    const h = gatedClient("A", { gateCompile: true });
+    const listReads = () =>
+      h.seen.filter(
+        (record) => record.method === "GET" && record.url.startsWith("/api/ingest/jobs?"),
+      ).length;
+    // Any attempt to persist the entry would land here; the storage assertion below is the backstop.
+    const storageWrites: string[] = [];
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      storageWrites.push(key);
+    });
+    try {
+      const view = renderHook(() =>
+        useIngest({ client: h.client, stackId: "A", listRefreshMs: 20 }),
+      );
+      await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+      const before = listReads();
+
+      // The panel is open, so the interval is live; the run names Stack B and its first step hangs.
+      act(() => view.result.current.setListLive(true));
+      let run: Promise<void> = Promise.resolve();
+      await act(async () => {
+        run = view.result.current.recompileDocument("d1", { stackId: "B" });
+      });
+
+      // At least TWO poll rounds land while the run is still in flight, each answering only the
+      // server's own list (empty). The local entry is not in that answer and is not erased by it.
+      await waitFor(() => expect(listReads()).toBeGreaterThanOrEqual(before + 2), {
+        timeout: 2_000,
+      });
+      expect(view.result.current.jobs).toEqual([]);
+      expect(view.result.current.localRecompiles).toEqual([
+        {
+          key: "local:recompile:B",
+          stackId: "B",
+          outcome: { documentId: "d1", kind: "running", steps: [] },
+        },
+      ]);
+
+      // The server's list moves to a job of its own, and still never carries the local entry.
+      h.serverJobs.push(SERVER_JOB);
+      await waitFor(
+        () => expect(view.result.current.jobs.map((job) => job.id)).toEqual([SERVER_JOB.id]),
+        { timeout: 2_000 },
+      );
+
+      act(() => view.result.current.setListLive(false));
+      await act(async () => {
+        h.release();
+        await run;
+      });
+
+      const local = view.result.current.localRecompiles ?? [];
+      expect(local).toHaveLength(1);
+      expect(local[0]!.key).toBe("local:recompile:B");
+      // The entry holds the SAME object the document row holds, not a copy of it.
+      expect(local[0]!.outcome).toBe(view.result.current.recompileOutcomes["d1"]);
+      expect(recompileSummaryText(local[0]!.outcome.steps)).toBe("wiki ok · kg ok · lints ok");
+      // `jobs` is still the server's own list, untouched by the local entry.
+      expect(view.result.current.jobs.map((job) => job.id)).toEqual([SERVER_JOB.id]);
+      // No request ever names the local entry, and nothing was stored.
+      expect(h.localRequests()).toEqual([]);
+      expect(storageWrites).toEqual([]);
+      expect(window.localStorage.length).toBe(0);
+      expect(window.sessionStorage.length).toBe(0);
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  /**
+   * THE CLICK-TIME KEY WHEN THE STACK MOVES MID-RUN (local-recompile-entry S8).
+   *
+   * The key's suffix is the Stack `recompileDocument` resolved AT THE CLICK, never the render-time
+   * `resolvedStackId`: moving the panel's Stack control while the four steps run changes
+   * `resolvedStackId` and must not relabel the run already in flight.
+   */
+  it("keeps the click-time key when the Stack changes while the run is in flight", async () => {
+    const h = gatedClient("A", { gateCompile: true });
+    const view = renderHook(() => useIngest({ client: h.client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    let run: Promise<void> = Promise.resolve();
+    await act(async () => {
+      run = view.result.current.recompileDocument("d1", { stackId: "B" });
+    });
+    expect(view.result.current.resolvedStackId).toBe("A");
+
+    // The Stack control moves to C while the run is out: the render-time Stack is C now...
+    act(() => view.result.current.chooseStackId("C"));
+    expect(view.result.current.resolvedStackId).toBe("C");
+    // ...and the entry still names B, the Stack captured at click time.
+    expect(view.result.current.localRecompiles).toEqual([
+      {
+        key: "local:recompile:B",
+        stackId: "B",
+        outcome: { documentId: "d1", kind: "running", steps: [] },
+      },
+    ]);
+
+    await act(async () => {
+      h.release();
+      await run;
+    });
+    const local = view.result.current.localRecompiles ?? [];
+    expect(local.map((entry) => entry.key)).toEqual(["local:recompile:B"]);
+    expect(local[0]!.stackId).toBe("B");
+  });
+
+  /**
+   * A 409 BUSY IS ONE ROW, ONE STEP, ONE REQUEST (local-recompile-entry S1/S3).
+   *
+   * The lock stops the sequence at the first step, so the local entry holds exactly that one busy
+   * step with the host's own sentence, the summary says `wiki busy`, and the other three POSTs
+   * never leave the browser.
+   */
+  it("reflects a 409 busy once, with one busy step and only the first request issued", async () => {
+    const BUSY = "another compile is in progress";
+    const h = gatedClient("A", {
+      answer: (record) =>
+        record.method === "POST" && record.url === "/api/stacks/A/compile"
+          ? json({ error: { code: "busy", message: BUSY } }, 409)
+          : undefined,
+    });
+    const view = renderHook(() => useIngest({ client: h.client, stackId: "A" }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+
+    await act(async () => {
+      await view.result.current.recompileDocument("d1");
+    });
+
+    const local = view.result.current.localRecompiles ?? [];
+    expect(local).toHaveLength(1);
+    expect(local[0]!.outcome.kind).toBe("busy");
+    expect(local[0]!.outcome.steps).toEqual([{ kind: "busy", step: "wiki", message: BUSY }]);
+    expect(local[0]!.outcome).toBe(view.result.current.recompileOutcomes["d1"]);
+    expect(recompileSummaryText(local[0]!.outcome.steps)).toBe("wiki busy");
+    // The lock stopped the sequence there: only the wiki compile left the browser.
+    expect(h.posts()).toEqual(["POST /api/stacks/A/compile"]);
+    expect(view.result.current.pollNotice).toBeNull();
+    expect(h.localRequests()).toEqual([]);
   });
 });

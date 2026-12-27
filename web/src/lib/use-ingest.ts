@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiClient,
   ApiError,
@@ -565,6 +565,69 @@ export interface DocumentRecompileOutcome {
   readonly steps: readonly RecompileStepOutcome[];
 }
 
+/**
+ * THE STABLE KEY OF THE LOCAL, EPHEMERAL «RECOMPILAR TODO» ENTRY OF ONE STACK
+ * (local-recompile-entry S2/S8).
+ *
+ * The key names the TARGET Stack captured at click time — the same value `recompileDocument`
+ * already resolves for that run — and never the render-time `resolvedStackId`, so switching the
+ * panel's Stack control does not relabel a run already in flight. One entry per Stack: a second
+ * click in the same Stack updates this same key rather than adding another row, and no server job
+ * id is ever minted for it.
+ */
+export function localRecompileKey(stackId: string): string {
+  return `local:recompile:${stackId}`;
+}
+
+/**
+ * ONE LOCAL «Recompilar todo» ENTRY OF THE RECENT LIST (local-recompile-entry S1-S3/S8).
+ *
+ * It is NOT an `IngestJob`: it has no server id, it is not followable through `follow()`, and it is
+ * never passed to `describeJob`, `isJobSettled` or `mostRecentlyUpdatedRunning`, which keep
+ * receiving the server's own jobs. It carries the SAME `DocumentRecompileOutcome` the document row
+ * already holds — reused, never recomposed — so the row renders the live per-step state while the
+ * four steps run and the honest settled outcome afterwards.
+ */
+export interface LocalRecompileEntry {
+  /** `local:recompile:<stackId>`, the row's stable key. */
+  readonly key: string;
+  /** The Stack captured at click time, which is also the key's suffix. */
+  readonly stackId: string;
+  /** The run's state: the document row's own record, from the click to the settled verdict. */
+  readonly outcome: DocumentRecompileOutcome;
+}
+
+/**
+ * ONE ROW OF THE LIST THE PANEL RENDERS: a server job, or the local recompile entry.
+ *
+ * A discriminated union on purpose, so the render decider in the panel can never treat the local
+ * entry as an `IngestJob`: it has no `id`, no status pair, and nothing to follow. The server's own
+ * rows stay `IngestJob` untouched, and the empty state is decided on the MERGED list's length.
+ */
+export type JobListEntry =
+  | { readonly kind: "job"; readonly job: IngestJob }
+  | { readonly kind: "localRecompile"; readonly entry: LocalRecompileEntry };
+
+/**
+ * THE MERGED LIST: the local entries and the server's jobs, in that order.
+ *
+ * Derived on every render from two separate sources — the local entry never lives inside
+ * `jobs` — so the 5 s `refreshList` poll, which only ever writes `setJobs`, cannot erase it
+ * (local-recompile-entry S2). A hand-built result object that predates the entry passes
+ * `undefined`, which merges as no local rows.
+ */
+export function jobListEntries(
+  jobs: readonly IngestJob[],
+  localRecompiles: readonly LocalRecompileEntry[] | undefined,
+): JobListEntry[] {
+  return [
+    ...(localRecompiles ?? []).map(
+      (entry): JobListEntry => ({ kind: "localRecompile", entry }),
+    ),
+    ...jobs.map((job): JobListEntry => ({ kind: "job", job })),
+  ];
+}
+
 export interface UseIngestResult {
   /**
    * The tenant Stack, read once from the link and never defaulted or remembered.
@@ -650,6 +713,20 @@ export interface UseIngestResult {
    * Stack or a dropped second click leaves it alone.
    */
   recompileSettled: number;
+  /**
+   * THE LOCAL, EPHEMERAL «Recompilar todo» ENTRIES, ONE PER TARGET STACK
+   * (local-recompile-entry S1/S2/S3/S8).
+   *
+   * Derived in the hook from its own state and OUTSIDE `jobs`, which stays the server's list
+   * verbatim: the 5 s `refreshList` poll writes `setJobs` and can never touch these. Ephemeral by
+   * construction — nothing is persisted, so a reload loses them. Keyed `local:recompile:<stackId>`
+   * with the Stack captured at click time, so a second click in the same Stack updates the same
+   * entry.
+   *
+   * Optional only so a hand-built result object written before the entry existed still satisfies
+   * the type; the hook always sets it, to `[]` until a click.
+   */
+  localRecompiles?: readonly LocalRecompileEntry[];
   /** Set when an upload or listing failed. Distinct from a poll notice. */
   documentsNotice: IngestNotice;
   /**
@@ -781,6 +858,17 @@ export function useIngest({
   const [recompileOutcomes, setRecompileOutcomes] = useState<
     Readonly<Record<string, DocumentRecompileOutcome>>
   >({});
+  /**
+   * THE LOCAL «Recompilar todo» ENTRIES, BY TARGET STACK (local-recompile-entry S1/S2/S3/S8).
+   *
+   * A map keyed by the Stack captured at click time — one entry per Stack, so a second click in the
+   * same Stack updates it instead of adding a row. Held APART from `jobs` on purpose: the server's
+   * list is the only thing `refreshList` writes. In-memory state and nothing else: no
+   * `localStorage`, no `sessionStorage`, no wire contract, so a reload loses it by construction.
+   */
+  const [localRecompiles, setLocalRecompiles] = useState<
+    Readonly<Record<string, LocalRecompileEntry>>
+  >({});
   /** Monotonic: how many sequences settled, so the findings panel has a token to consume. */
   const [recompileSettled, setRecompileSettled] = useState(0);
   /**
@@ -844,6 +932,15 @@ export function useIngest({
 
   // The one place the order lives for this surface: the choice, then the link.
   const resolvedStackId = effectiveStackId(chosenStackId ?? undefined, stackId);
+
+  /**
+   * The local entries as the panel consumes them, derived here and OUTSIDE `setJobs`.
+   *
+   * `Object.values` of the map built by every `recompileDocument` run: one entry per Stack, in
+   * insertion order. The identity only changes when the state does, so the panel's merged list is
+   * stable across the 5 s list poll.
+   */
+  const localRecompileEntries = useMemo(() => Object.values(localRecompiles), [localRecompiles]);
 
   const stackIds = mergeStackIds(knownStackIds, resolvedStackId);
 
@@ -1164,6 +1261,10 @@ export function useIngest({
    *    at the same moment: it described the run before this click;
    *  - `recompileOutcomes[id]` is `running` while the sequence runs and is rewritten after every
    *    step, so a long sequence shows what already settled;
+   *  - the SAME record is published as the local, ephemeral entry of the TARGET Stack in
+   *    `localRecompiles`, keyed `local:recompile:<stackId>` (local-recompile-entry S1/S2/S8): the
+   *    entry is in memory only, is derived outside `jobs` so the 5 s list refresh cannot erase
+   *    it, and a second click in the same Stack updates it instead of adding a row;
    *  - when the last step settles, the record carries the verdict and every step's own result, and
    *    `recompileSettled` moves once so the findings panel re-lists what the compile changed.
    *
@@ -1195,13 +1296,26 @@ export function useIngest({
       setPollNotice(null);
 
       const steps: RecompileStepOutcome[] = [];
-      /** Publish what the row shows NOW: the steps that settled, under the current phase. */
+      /**
+       * Publish what the row shows NOW, to BOTH readers of the same record: the document row's
+       * `recompileOutcomes[id]` and the local entry of the TARGET Stack, under its stable key.
+       * The outcome object is the same one, so the two rows can never disagree.
+       */
       const publish = (kind: DocumentRecompileVerdict): void => {
-        setRecompileOutcomes((current) => ({
+        const outcome: DocumentRecompileOutcome = { documentId: id, kind, steps: [...steps] };
+        setRecompileOutcomes((current) => ({ ...current, [id]: outcome }));
+        setLocalRecompiles((current) => ({
           ...current,
-          [id]: { documentId: id, kind, steps: [...steps] },
+          [targetStackId]: {
+            key: localRecompileKey(targetStackId),
+            stackId: targetStackId,
+            outcome,
+          },
         }));
       };
+
+      // The local entry is there from the click, with the run in flight and no step settled yet.
+      publish("running");
 
       /**
        * ONE step, from its call to its outcome.
@@ -1432,6 +1546,7 @@ export function useIngest({
     recompilingIds,
     recompileOutcomes,
     recompileSettled,
+    localRecompiles: localRecompileEntries,
     documentsNotice,
     documentsOutcome,
     jobs,

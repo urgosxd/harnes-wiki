@@ -351,6 +351,20 @@ export const INGEST_TEXTS = {
     refresh: "Actualizar",
     loading: "Cargando…",
     noJobs: "Todavía no hay trabajos.",
+    /**
+     * THE LOCAL, EPHEMERAL «Recompilar todo» ENTRY INSIDE THE RECENT LIST (local-recompile-entry
+     * S1/S3/S8).
+     *
+     * «Recompilar todo» is four synchronous POSTs and creates no job, so this row is NOT an ingest
+     * job: it belongs to the browser session, has no job id, and cannot be followed. The row's own
+     * name is the existing `recompileDocument` verb, the state words are the existing `recompiling`
+     * and the per-step/summary sentences, and only the discrete mark and the sentence explaining
+     * what «local» means are new. `local` is the mark as it reads on screen; the hint is the
+     * `title`, so what the mark means is one hover away and is never a second visible notice.
+     */
+    localRecompileMark: "local",
+    localRecompileHint:
+      "Entrada local de esta sesión: no es un trabajo de ingestión, no tiene id de trabajo y no se conserva al recargar la página.",
     /** A closed job is a fact about the FOLLOW, not a status of the job, so it is its own word. */
     live: "en vivo",
     jobDetailLabel: "Detalle del trabajo",

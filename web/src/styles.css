@@ -1031,6 +1031,40 @@ body {
   color: var(--accent);
 }
 
+/*
+ * THE LOCAL «Recompilar todo» ROW OF THE SAME LIST (local-recompile-entry S1/S3/S8).
+ *
+ * One row in the job list that is NOT an ingest job: a dashed border and the discrete «local» mark
+ * say so at a glance, and it is not a button because there is no server job to follow. The state
+ * and summary inside it are the document row's own (`document-list__recompile*`), reused as-is.
+ */
+.job-list__local {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+.job-list__local-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.job-list__local-mark {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
 /* ---------- One job ---------- */
 
 .job {

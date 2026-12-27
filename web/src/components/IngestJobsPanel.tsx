@@ -12,7 +12,10 @@ import {
   mostRecentlyUpdatedRunning,
   documentOutcomeText,
   documentRecompileStepText,
+  jobListEntries,
   type DocumentRecompileOutcome,
+  type JobListEntry,
+  type LocalRecompileEntry,
   type UseIngestResult,
 } from "../lib/use-ingest.ts";
 import { ContradictionActions } from "./contradiction-actions.tsx";
@@ -517,6 +520,108 @@ function RecompileSteps({ steps }: { steps: DocumentRecompileOutcome["steps"] })
 }
 
 /**
+ * THE LOCAL, EPHEMERAL «Recompilar todo» ROW OF THE RECENT LIST
+ * (local-recompile-entry S1/S2/S3/S4/S8).
+ *
+ * ONE row in the SAME list the server's jobs render in, and visibly NOT an ingest job: its name is
+ * the existing «Recompilar todo» verb, the discrete mark beside it comes from the texts module,
+ * and there is no job id — no `<code>`, no follow button, nothing to press, because there is no
+ * server job behind it to follow. It is derived from the hook's own state, OUTSIDE the server's
+ * list, so the 5 s `refreshList` poll cannot erase it, and it lives only in memory, so a reload
+ * loses it by construction.
+ *
+ * Its state is the document row's own record (`DocumentRecompileOutcome`), rendered with the same
+ * machinery: `documentRecompileStepText` per step, `recompileSummaryText` for the settled summary,
+ * the same `data-recompile-*` attributes, and the same role rule — only a clean `ok` announces as
+ * `status`; every other kind announces as `alert`. No new toast or notice slot: the row is the
+ * notice.
+ */
+function LocalRecompileRow({ entry }: { entry: LocalRecompileEntry }): ReactElement {
+  const outcome = entry.outcome;
+  const running = outcome.kind === "running";
+  return (
+    <li className="job-list__local" data-local-recompile={entry.key}>
+      <span className="job-list__local-head">
+        <span className="job-list__summary">{ingestText("recompileDocument")}</span>
+        <span className="job-list__local-mark" title={ingestText("localRecompileHint")}>
+          {ingestText("localRecompileMark")}
+        </span>
+      </span>
+      {running ? (
+        <span
+          className="document-list__recompile"
+          role="status"
+          data-recompile-state="running"
+        >
+          {ingestText("recompiling")}
+        </span>
+      ) : (
+        <span
+          className={`document-list__recompile document-list__recompile--${outcome.kind}`}
+          data-recompile-state={outcome.kind}
+        >
+          <span className="document-list__recompile-summary" data-recompile-summary="">
+            {recompileSummaryText(outcome.steps)}
+          </span>
+        </span>
+      )}
+      {outcome.steps.length > 0 && (
+        <span className="document-list__recompile document-list__recompile--running">
+          <RecompileSteps steps={outcome.steps} />
+        </span>
+      )}
+    </li>
+  );
+}
+
+/**
+ * THE RENDER DECIDER OF ONE ROW OF THE RECENT LIST (local-recompile-entry S8).
+ *
+ * The list is a local discriminated union — a server `IngestJob` row or the local recompile entry —
+ * and this `switch` is the ONE place that decides which is drawn. The server branch keeps exactly
+ * the row it always drew (its `describeJob` summary, its id and its `follow()` control); the local
+ * branch cannot reach `follow()`, `isJobSettled` or `mostRecentlyUpdatedRunning`, because the
+ * entry it receives carries no job id and no status pair.
+ */
+function JobListRow({
+  entry,
+  activeId,
+  onFollow,
+}: {
+  entry: JobListEntry;
+  activeId: string | null;
+  onFollow(id: string): void;
+}): ReactElement {
+  switch (entry.kind) {
+    case "localRecompile":
+      return <LocalRecompileRow entry={entry.entry} />;
+    case "job": {
+      const job = entry.job;
+      return (
+        <li>
+          <button
+            type="button"
+            className={`job-list__row${job.id === activeId ? " job-list__row--active" : ""}`}
+            onClick={() => onFollow(job.id)}
+            title={job.source}
+          >
+            <span className="job-list__summary">{describeJob(job)}</span>
+            <span className="job-list__meta">
+              <code>{job.id}</code>
+              {/* A closed job is a fact about the poll, not a status of
+                  the job, so it is a separate word. */}
+              {!isJobSettled(job) && (
+                <span className="job-list__live">{ingestText("live")}</span>
+              )}
+            </span>
+          </button>
+        </li>
+      );
+    }
+  }
+}
+
+/**
  * The ingest-status surface: start a job, watch it, read what happened.
  *
  * Every notice here names which fact produced it, because the three failure-ish
@@ -562,6 +667,16 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   // The job the user is looking at. Read once so the controls below cannot act on a
   // different id than the one on screen.
   const active = ingest.activeJob;
+
+  /**
+   * THE RECENT LIST, MERGED OUTSIDE THE SERVER'S OWN STATE (local-recompile-entry S1/S2/S8).
+   *
+   * `ingest.jobs` stays the server's answer verbatim — that is what `refreshList` writes, and what
+   * `mostRecentlyUpdatedRunning` and the follow controls keep receiving. The local «Recompilar
+   * todo» entries are derived beside it, so the 5 s poll cannot erase them and the empty state is
+   * decided on the merged length.
+   */
+  const jobList = jobListEntries(ingest.jobs, ingest.localRecompiles);
 
   /*
     The list refreshes on an interval only while this panel is on screen. The hook cannot
@@ -989,29 +1104,19 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
 
           {ingest.loadingList ? (
             <p className="jobs-panel__empty">{ingestText("loading")}</p>
-          ) : ingest.jobs.length === 0 ? (
+          ) : jobList.length === 0 ? (
+            // The empty state is decided on the MERGED list, not on `ingest.jobs`: a local entry
+            // on its own is still a row, so the list is not empty while it is on screen.
             <p className="jobs-panel__empty">{ingestText("noJobs")}</p>
           ) : (
             <ul className="job-list">
-              {ingest.jobs.map((job) => (
-                <li key={job.id}>
-                  <button
-                    type="button"
-                    className={`job-list__row${job.id === ingest.activeId ? " job-list__row--active" : ""}`}
-                    onClick={() => ingest.follow(job.id)}
-                    title={job.source}
-                  >
-                    <span className="job-list__summary">{describeJob(job)}</span>
-                    <span className="job-list__meta">
-                      <code>{job.id}</code>
-                      {/* A closed job is a fact about the poll, not a status of
-                          the job, so it is a separate word. */}
-                      {!isJobSettled(job) && (
-                        <span className="job-list__live">{ingestText("live")}</span>
-                      )}
-                    </span>
-                  </button>
-                </li>
+              {jobList.map((entry) => (
+                <JobListRow
+                  key={entry.kind === "job" ? entry.job.id : entry.entry.key}
+                  entry={entry}
+                  activeId={ingest.activeId}
+                  onFollow={(id) => ingest.follow(id)}
+                />
               ))}
             </ul>
           )}

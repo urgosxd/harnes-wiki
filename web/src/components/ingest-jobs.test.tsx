@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
 import { LINT_RUNS_TESTID } from "./lint-runs.tsx";
@@ -2688,9 +2688,13 @@ describe("IngestJobsPanel: «Recompilar todo» runs the four steps in sequence",
       name: ingestText("recompileDocumentLabel")("contrato.pdf"),
     }) as Promise<HTMLButtonElement>;
 
-  /** Every settled step the row draws, in the order it draws them. */
+  /** Every settled step the DOCUMENT ROW draws, in the order it draws them. */
   function stepNodes(container: HTMLElement): HTMLElement[] {
-    return [...container.querySelectorAll("[data-recompile-step]")] as HTMLElement[];
+    // Scoped to the document row: since local-recompile-entry S1/S3 the panel draws the same
+    // `data-recompile-*` family on the local entry in the jobs list as well.
+    return [
+      ...container.querySelectorAll('[data-testid="document-list-row"] [data-recompile-step]'),
+    ] as HTMLElement[];
   }
 
   /** `[step, state]` per drawn step, so a missing or reordered step is visible at a glance. */
@@ -2703,7 +2707,9 @@ describe("IngestJobsPanel: «Recompilar todo» runs the four steps in sequence",
 
   /** The per-document state element the row renders, by the state it declares. */
   function rowState(container: HTMLElement, state: string): HTMLElement | null {
-    return container.querySelector(`[data-recompile-state="${state}"]`);
+    return container.querySelector(
+      `[data-testid="document-list-row"] [data-recompile-state="${state}"]`,
+    );
   }
 
   /**
@@ -4098,11 +4104,17 @@ describe("IngestJobsPanel: honest per-step state for «Recompilar todo» (S1/S2/
     }) as Promise<HTMLButtonElement>;
 
   function stepNodes(container: HTMLElement): HTMLElement[] {
-    return [...container.querySelectorAll("[data-recompile-step]")] as HTMLElement[];
+    // Scoped to the document row: the local entry in the jobs list (local-recompile-entry S1/S3)
+    // draws the same `data-recompile-*` family.
+    return [
+      ...container.querySelectorAll('[data-testid="document-list-row"] [data-recompile-step]'),
+    ] as HTMLElement[];
   }
 
   function stepNode(container: HTMLElement, step: string): HTMLElement {
-    return container.querySelector(`[data-recompile-step="${step}"]`) as HTMLElement;
+    return container.querySelector(
+      `[data-testid="document-list-row"] [data-recompile-step="${step}"]`,
+    ) as HTMLElement;
   }
 
   function stepOutcomes(container: HTMLElement): Array<[string | null, string | null]> {
@@ -4113,11 +4125,15 @@ describe("IngestJobsPanel: honest per-step state for «Recompilar todo» (S1/S2/
   }
 
   function rowState(container: HTMLElement, state: string): HTMLElement | null {
-    return container.querySelector(`[data-recompile-state="${state}"]`);
+    return container.querySelector(
+      `[data-testid="document-list-row"] [data-recompile-state="${state}"]`,
+    );
   }
 
   function summaryNode(container: HTMLElement): HTMLElement {
-    return container.querySelector("[data-recompile-summary]") as HTMLElement;
+    return container.querySelector(
+      '[data-testid="document-list-row"] [data-recompile-summary]',
+    ) as HTMLElement;
   }
 
   /**
@@ -4404,5 +4420,433 @@ describe("IngestJobsPanel: honest per-step state for «Recompilar todo» (S1/S2/
     expect(summaryNode(container).textContent).toBe(
       "wiki ok · kg sin compilar (2 skipped) · lints ok",
     );
+  });
+});
+
+/**
+ * THE LOCAL, EPHEMERAL «Recompilar todo» ENTRY IN THE SAME LIST (local-recompile-entry S1-S4, S8).
+ *
+ * «Recompilar todo» runs four synchronous POSTs and creates no job, so the recent list — whatever
+ * the server answers to `GET /ingest/jobs?stackId=` — never carried it. The panel now draws ONE
+ * local row beside the server's jobs, derived outside that list's state under the exact key
+ * `local:recompile:<stackId>`, marked visibly local: there while the steps run, still there after a
+ * list refresh that does not return it, settled with the honest outcome already implemented, gone
+ * with the component, and never a job (no server id, no `follow()`).
+ *
+ * Every case renders the REAL panel over the REAL hook and the REAL client on a recording
+ * transport — no mocked client method — and reads the local row from the DOM
+ * (`data-local-recompile`, `data-recompile-state`, `data-recompile-step*`, `data-recompile-summary`).
+ */
+describe("IngestJobsPanel: the local «Recompilar todo» entry in the jobs list (S1-S4, S8)", () => {
+  const STACK = "A";
+  const LOCAL_KEY = `local:recompile:${STACK}`;
+  const STEP_ORDER = [
+    `POST /api/stacks/${STACK}/compile`,
+    `POST /api/stacks/${STACK}/compile-kg`,
+    `POST /api/stacks/${STACK}/lint-kg`,
+    "POST /api/lint/corpus",
+  ];
+  const BUSY = "another compile is in progress";
+
+  const recompileButton = () =>
+    screen.findByRole("button", {
+      name: ingestText("recompileDocumentLabel")("contrato.pdf"),
+    }) as Promise<HTMLButtonElement>;
+
+  /** Every local row in the DOM. There is one per Stack, and never two for the same click. */
+  function localEntries(container: HTMLElement): HTMLElement[] {
+    return [...container.querySelectorAll("[data-local-recompile]")] as HTMLElement[];
+  }
+
+  function localEntry(container: HTMLElement): HTMLElement {
+    return container.querySelector("[data-local-recompile]") as HTMLElement;
+  }
+
+  /** The rows of the ONE job list, server jobs and the local entry together. */
+  function jobListRows(container: HTMLElement): HTMLElement[] {
+    return [...container.querySelectorAll(".job-list > li")] as HTMLElement[];
+  }
+
+  /** The local row's own state element, by the state it declares (`running` or a verdict). */
+  function entryState(entry: HTMLElement): HTMLElement | null {
+    return entry.querySelector("[data-recompile-state]");
+  }
+
+  function entrySteps(entry: HTMLElement): HTMLElement[] {
+    return [...entry.querySelectorAll("[data-recompile-step]")] as HTMLElement[];
+  }
+
+  function entrySummary(entry: HTMLElement): HTMLElement | null {
+    return entry.querySelector("[data-recompile-summary]");
+  }
+
+  /**
+   * A real client over a recording transport that also owns the server's job list.
+   *
+   * `serverJobs` is what `GET /ingest/jobs?stackId=` answers, and the test mutates it to move the
+   * list; `gateCompile` holds the wiki compile open until `releaseCompile()` so the running entry
+   * is observable deterministically, with no timers.
+   */
+  function localEntryClient(
+    options: {
+      answer?: (wire: Wire) => Response | undefined;
+      gateCompile?: boolean;
+    } = {},
+  ) {
+    const seen: Wire[] = [];
+    const serverJobs: unknown[] = [];
+    let releaseCompile: (response: Response) => void = () => {};
+    const pendingCompile = new Promise<Response>((resolve) => {
+      releaseCompile = resolve;
+    });
+    const compileOk = () =>
+      jsonResponse({
+        compiled: 1,
+        skipped: 0,
+        deleted: 0,
+        concepts: 1,
+        pages: 1,
+        errors: [],
+        dimensions: { source: { status: "done", chunks: 7 } },
+      });
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const href = String(url);
+      const method = init?.method ?? "GET";
+      const wire: Wire = {
+        method,
+        url: href,
+        body:
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined,
+        headers: { ...((init?.headers as Record<string, string> | undefined) ?? {}) },
+      };
+      seen.push(wire);
+
+      const custom = options.answer?.(wire);
+      if (custom) return custom;
+
+      if (method === "GET" && href.endsWith("/documents")) {
+        return jsonResponse({ documents: [listedDocument()] });
+      }
+      if (method === "GET" && href.endsWith("/stacks")) {
+        return jsonResponse({ stackIds: [STACK] });
+      }
+      if (method === "GET" && href === `/api/stacks/${STACK}/contradictions`) {
+        return jsonResponse([]);
+      }
+      if (method === "GET" && href.includes("/relationships")) {
+        return jsonResponse({ relationships: [] });
+      }
+      // The server's own list: it answers with the jobs it has, never with the local entry.
+      if (method === "GET" && href.startsWith("/api/ingest/jobs?")) {
+        return jsonResponse({ jobs: serverJobs });
+      }
+      if (method === "GET" && /\/ingest\/jobs\/[^?]+/.test(href)) {
+        return jsonResponse(SETTLED_JOB);
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/compile`) {
+        if (options.gateCompile) return pendingCompile;
+        return compileOk();
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/compile-kg`) {
+        return jsonResponse({
+          stackId: STACK,
+          documents: [{ documentId: "d1", filename: "contrato.pdf", status: "compiled" }],
+          totals: {
+            documents: 1,
+            compiled: 1,
+            skipped: 0,
+            failed: 0,
+            findingsCreated: 1,
+            durationMs: 3,
+          },
+        });
+      }
+      if (method === "POST" && href === `/api/stacks/${STACK}/lint-kg`) {
+        return jsonResponse({ stackId: STACK });
+      }
+      if (method === "POST" && href === "/api/lint/corpus") {
+        return jsonResponse({ ranAt: "2026-01-01T00:00:00.000Z" });
+      }
+      return jsonResponse({ jobs: [] });
+    }) as unknown as typeof fetch;
+
+    const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
+    return {
+      client,
+      seen,
+      serverJobs,
+      releaseCompile: () => releaseCompile(compileOk()),
+      posts: () =>
+        seen
+          .filter((wire) => wire.method === "POST")
+          .map((wire) => `${wire.method} ${wire.url}`),
+      listReads: () =>
+        seen.filter((wire) => wire.method === "GET" && wire.url.startsWith("/api/ingest/jobs?")),
+      localRequests: () => seen.filter((wire) => wire.url.includes("local:recompile")),
+    };
+  }
+
+  it("appears in the jobs list the moment the run starts, visibly local, with the running state and each step as it settles", async () => {
+    const h = localEntryClient({ gateCompile: true });
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+    const before = h.listReads().length;
+
+    fireEvent.click(await recompileButton());
+
+    // ONE row in the SAME list the server's jobs render in, under the exact stable key.
+    const running = await waitFor(() => {
+      const node = localEntry(container);
+      expect(node).not.toBeNull();
+      return node;
+    });
+    expect(jobListRows(container)).toEqual([running]);
+    expect(running.getAttribute("data-local-recompile")).toBe(LOCAL_KEY);
+    // «Recompilar todo» plus the discrete local mark, and NO job id of any kind.
+    expect(running.textContent).toContain(ingestText("recompileDocument"));
+    expect(running.textContent).toContain(ingestText("localRecompileMark"));
+    expect(running.querySelector("code")).toBeNull();
+    // Running, with no step settled yet, and the row is NOT a follow control.
+    expect(entryState(running)?.getAttribute("data-recompile-state")).toBe("running");
+    expect(entryState(running)?.getAttribute("role")).toBe("status");
+    expect(running.querySelector("button")).toBeNull();
+    expect(entrySteps(running)).toHaveLength(0);
+
+    // Release the wiki compile: each step lands as it settles, then the verdict does.
+    await act(async () => {
+      h.releaseCompile();
+    });
+    const settled = await waitFor(() => {
+      const node = localEntry(container);
+      expect(entryState(node)?.getAttribute("data-recompile-state")).toBe("done");
+      return node;
+    });
+    expect(entrySteps(settled).map((node) => [
+      node.getAttribute("data-recompile-step"),
+      node.getAttribute("data-recompile-step-state"),
+    ])).toEqual([
+      ["wiki", "ok"],
+      ["kg", "ok"],
+      ["lintKg", "ok"],
+      ["lintCorpus", "ok"],
+    ]);
+    expect(entrySteps(settled).every((node) => node.getAttribute("role") === "status")).toBe(true);
+    // The summary is the EXISTING one (`recompileSummaryText`), the same sentence the document row shows.
+    expect(entrySummary(settled)?.textContent).toBe("wiki ok · kg ok · lints ok");
+    const documentSummary = container.querySelector(
+      '[data-testid="document-list-row"] [data-recompile-summary]',
+    ) as HTMLElement;
+    expect(entrySummary(settled)?.textContent).toBe(documentSummary.textContent);
+    // ONE sequence left the browser, in the four-step order; no extra or invented request.
+    expect(h.posts()).toEqual(STEP_ORDER);
+    expect(h.listReads()).toHaveLength(before);
+    expect(h.localRequests()).toEqual([]);
+  });
+
+  it("survives a server list refresh that returns only the server's jobs, beside the server's row", async () => {
+    const h = localEntryClient();
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+    fireEvent.click(await recompileButton());
+    await waitFor(() =>
+      expect(entryState(localEntry(container))?.getAttribute("data-recompile-state")).toBe("done"),
+    );
+
+    // The server now reports a job of its own, and its list never carries the local entry.
+    h.serverJobs.push(SETTLED_JOB);
+    const before = h.listReads().length;
+    fireEvent.click(screen.getByRole("button", { name: ingestText("refresh") }));
+    await waitFor(() => expect(h.listReads().length).toBe(before + 1));
+
+    // Both rows in the ONE list: the server's job and still exactly ONE local entry, same key.
+    await waitFor(() => expect(jobListRows(container)).toHaveLength(2));
+    expect(localEntries(container)).toHaveLength(1);
+    expect(localEntry(container).getAttribute("data-local-recompile")).toBe(LOCAL_KEY);
+    // The server row keeps its own id and its follow control; the local row keeps none.
+    const serverRow = jobListRows(container).find(
+      (row) => row.getAttribute("data-local-recompile") === null,
+    ) as HTMLElement;
+    expect(serverRow.textContent).toContain(SETTLED_JOB.id);
+    expect(serverRow.querySelector("button")).not.toBeNull();
+    expect(localEntry(container).textContent).not.toContain(SETTLED_JOB.id);
+    expect(entrySummary(localEntry(container))?.textContent).toBe("wiki ok · kg ok · lints ok");
+    expect(h.localRequests()).toEqual([]);
+  });
+
+  it("settles to skipped (KG skipped every document): the step is an alert and the summary is not green", async () => {
+    const h = localEntryClient({
+      answer: (wire) =>
+        wire.method === "POST" && wire.url === `/api/stacks/${STACK}/compile-kg`
+          ? jsonResponse({
+              stackId: STACK,
+              documents: [
+                {
+                  documentId: "d1",
+                  filename: "contrato.pdf",
+                  status: "skipped",
+                  reason: "no_chunks",
+                },
+                {
+                  documentId: "d2",
+                  filename: "anexo.pdf",
+                  status: "skipped",
+                  reason: "no_chunks",
+                },
+              ],
+              totals: {
+                documents: 2,
+                compiled: 0,
+                skipped: 2,
+                failed: 0,
+                findingsCreated: 0,
+                durationMs: 4,
+              },
+            })
+          : undefined,
+    });
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+    fireEvent.click(await recompileButton());
+
+    await waitFor(() => expect(entrySteps(localEntry(container))).toHaveLength(4));
+    const entry = localEntry(container);
+    expect(entryState(entry)?.getAttribute("data-recompile-state")).toBe("done");
+    const kg = entry.querySelector('[data-recompile-step="kg"]') as HTMLElement;
+    expect(kg.getAttribute("data-recompile-step-state")).toBe("skipped");
+    expect(kg.getAttribute("role")).toBe("alert");
+    expect(kg.textContent).toContain("2 documentos skipped (no_chunks)");
+    expect(entrySummary(entry)?.textContent).toBe(
+      "wiki ok · kg sin compilar (2 skipped) · lints ok",
+    );
+    // The document row shows the SAME sentence: the summary is reused, never recomposed.
+    expect(
+      (container.querySelector('[data-testid="document-list-row"] [data-recompile-summary]') as HTMLElement)
+        .textContent,
+    ).toBe(entrySummary(entry)?.textContent);
+  });
+
+  it("settles to failed when a step fails, with the backend's own sentence and an alert", async () => {
+    const SAID = "kg compile blew up";
+    const h = localEntryClient({
+      answer: (wire) =>
+        wire.method === "POST" && wire.url === `/api/stacks/${STACK}/compile-kg`
+          ? jsonResponse({ error: { code: "internal_error", message: SAID } }, 500)
+          : undefined,
+    });
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+    fireEvent.click(await recompileButton());
+
+    await waitFor(() => expect(entrySteps(localEntry(container))).toHaveLength(4));
+    const entry = localEntry(container);
+    expect(entryState(entry)?.getAttribute("data-recompile-state")).toBe("failed");
+    const kg = entry.querySelector('[data-recompile-step="kg"]') as HTMLElement;
+    expect(kg.getAttribute("data-recompile-step-state")).toBe("failed");
+    expect(kg.getAttribute("role")).toBe("alert");
+    expect(kg.textContent).toContain(SAID);
+    expect(entrySummary(entry)?.textContent).toBe("wiki ok · kg falló · lints ok");
+    // The failure aborted nothing: the four steps still ran, in order.
+    expect(h.posts()).toEqual(STEP_ORDER);
+  });
+
+  it("reflects a 409 busy outcome with the host's own sentence, and stops the sequence there", async () => {
+    const h = localEntryClient({
+      answer: (wire) =>
+        wire.method === "POST" && wire.url === `/api/stacks/${STACK}/compile`
+          ? jsonResponse({ error: { code: "busy", message: BUSY } }, 409)
+          : undefined,
+    });
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+    fireEvent.click(await recompileButton());
+
+    await waitFor(() =>
+      expect(entryState(localEntry(container))?.getAttribute("data-recompile-state")).toBe("busy"),
+    );
+    const entry = localEntry(container);
+    const steps = entrySteps(entry);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.getAttribute("data-recompile-step")).toBe("wiki");
+    expect(steps[0]!.getAttribute("data-recompile-step-state")).toBe("busy");
+    expect(steps[0]!.getAttribute("role")).toBe("alert");
+    expect(steps[0]!.textContent).toContain(BUSY);
+    expect(entrySummary(entry)?.textContent).toBe("wiki busy");
+    expect(h.posts()).toEqual([`POST /api/stacks/${STACK}/compile`]);
+  });
+
+  it("a second click updates the same entry and never duplicates it", async () => {
+    const h = localEntryClient();
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+    const button = await recompileButton();
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(entrySteps(localEntry(container))).toHaveLength(4));
+    // Still ONE local row, under the same stable key.
+    expect(localEntries(container)).toHaveLength(1);
+    expect(localEntries(container).map((node) => node.getAttribute("data-local-recompile"))).toEqual([
+      LOCAL_KEY,
+    ]);
+    // And ONE sequence left the browser: the second click was dropped, not queued.
+    expect(h.posts()).toEqual(STEP_ORDER);
+    expect(h.localRequests()).toEqual([]);
+  });
+
+  it("is ephemeral: unmount and a fresh render lose it, and nothing is stored", async () => {
+    const h = localEntryClient();
+    const first = render(<StackPanel client={h.client} stackId={STACK} />);
+    fireEvent.click(await recompileButton());
+    await waitFor(() => expect(entrySteps(localEntry(first.container))).toHaveLength(4));
+    expect(localEntries(first.container)).toHaveLength(1);
+    first.unmount();
+
+    // Nothing persisted anywhere.
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+
+    // A fresh mount is a natural reload: the server's list is the only source, and it never
+    // carried the local entry.
+    const second = render(<StackPanel client={h.client} stackId={STACK} />);
+    await waitFor(() => expect(screen.getByText(ingestText("noJobs"))).toBeDefined());
+    expect(localEntries(second.container)).toHaveLength(0);
+    expect(h.localRequests()).toEqual([]);
+  });
+
+  it("keeps the server's job rows followable in the same list, and the local entry is not a job", async () => {
+    const h = localEntryClient();
+    h.serverJobs.push(SETTLED_JOB);
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+
+    // The server's row is there before any recompile click, with its own id and follow control.
+    const serverRow = await waitFor(() => {
+      const button = container.querySelector(".job-list button") as HTMLButtonElement | null;
+      expect(button).not.toBeNull();
+      return button as HTMLButtonElement;
+    });
+    expect(serverRow.textContent).toContain(SETTLED_JOB.id);
+
+    fireEvent.click(await recompileButton());
+    await waitFor(() => expect(entrySteps(localEntry(container))).toHaveLength(4));
+
+    // Two rows in the ONE list: the server's job and the local entry.
+    expect(jobListRows(container)).toHaveLength(2);
+    const local = localEntry(container);
+    expect(local.querySelector("button")).toBeNull();
+    expect(local.querySelector("code")).toBeNull();
+    expect(local.textContent).not.toContain(SETTLED_JOB.id);
+
+    // The server row still follows what it always followed.
+    fireEvent.click(serverRow);
+    await waitFor(() =>
+      expect(h.seen.some((wire) => wire.method === "GET" && wire.url.includes(`/ingest/jobs/${SETTLED_JOB.id}`))).toBe(true),
+    );
+    expect(h.localRequests()).toEqual([]);
+  });
+
+  it("with no recompile and no server jobs, the empty state is still the list's own", async () => {
+    const h = localEntryClient();
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+
+    await waitFor(() => expect(screen.getByText(ingestText("noJobs"))).toBeDefined());
+    expect(localEntries(container)).toHaveLength(0);
+    expect(jobListRows(container)).toHaveLength(0);
   });
 });
