@@ -337,6 +337,7 @@ if (inCheckout) {
         "ingest-follow-resilience.md",
         "ingest-markdown-local-tool.md",
         "ingest-operator-controls.md",
+        "local-recompile-entry.md",
         "mcp-list-pages.md",
         "mcp-request-timeout.md",
         "multitenant-stackId.md",
