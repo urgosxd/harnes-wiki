@@ -2,7 +2,7 @@
 
 «Recompilar todo» must show up as ONE local, ephemeral entry inside the same list that renders the server's ingest jobs: there while its four steps run, still there after the 5 s list refresh, and settled with the honest per-step outcome already implemented — reusing that logic, inventing no server job id and changing no wire.
 
-Status: in progress
+Status: done
 Branch: feat/local-recompile-entry
 Base: main = f647708026a0fd86246df5e0df39f4b1d21d3afd
 Created: 2026-12-27
@@ -40,10 +40,10 @@ Consumer-only note. This repository is the consumer (the AgentDocumentor UI) and
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Feature document `odd/tasks/local-recompile-entry.md` with its `## Pair` note and its census entry in `server/test/feature-doc.test.ts`, in the same commit | S6, S7 | gentle-ai-worker | pending close-out |
-| T2 | Derived local ephemeral «Recompilar todo» entry in `use-ingest`/`IngestJobsPanel`, reuse of `recompileOutcomes`/`recompileSummaryText`, copy in `ingest-texts.ts` and jsdom tests | S1, S2, S3, S4, S8 | gentle-ai-worker | pending close-out |
-| T3 | Verification gates: web `npm test` twice plus typecheck, server typecheck, focal tests and the full suite with failure-name parity against f6477080 | S5 | gentle-ai-verify | pending |
-| T4 | Docs-only close-out: header `Status done`, real Commit SHAs, Log evidence | S6 | gentle-ai-worker | pending |
+| T1 | Feature document `odd/tasks/local-recompile-entry.md` with its `## Pair` note and its census entry in `server/test/feature-doc.test.ts`, in the same commit | S6, S7 | gentle-ai-worker | cef25ef56f2313260dc6916e4aadab2540813b3b |
+| T2 | Derived local ephemeral «Recompilar todo» entry in `use-ingest`/`IngestJobsPanel`, reuse of `recompileOutcomes`/`recompileSummaryText`, copy in `ingest-texts.ts` and jsdom tests | S1, S2, S3, S4, S8 | gentle-ai-worker | d33e26a7298beee796a33e1bf4f6bb272842abdf |
+| T3 | Verification gates: web `npm test` twice plus typecheck, server typecheck, focal tests and the full suite with failure-name parity against f6477080 | S5 | gentle-ai-verify | no blockers; verified head d33e26a7298beee796a33e1bf4f6bb272842abdf |
+| T4 | Docs-only close-out: header `Status done`, real Commit SHAs, Log evidence | S6 | gentle-ai-worker | this commit |
 
 ## Log
 
@@ -100,3 +100,12 @@ L4 (T2 follow-up, gentle-ai-worker; slice boundary: the verifier's independent p
 - Scratch paths left outside the worktree: `/tmp/t2-followup-focal.log`, `/tmp/t2-focal.log`, `/tmp/t2-full.log`, `/tmp/t2-typecheck.log`. No source file touched in this slice (`git diff --stat` adds only `web/src/lib/use-ingest.test.ts` lines and this entry).
 
 Convention: unchanged from L3 — key `local:recompile:<stackId>` captured at click time, derived outside `setJobs`, local discriminated union in `use-ingest`/`IngestJobsPanel`, copy in `web/src/lib/ingest-texts.ts`, reuse of `DocumentRecompileOutcome` / `documentRecompileStepText` / `recompileSummaryText`.
+
+L5 (T4 evidence, gentle-ai-worker; docs-only close-out — this entry plus the header and the four Commit cells, no source, no tests, no other entry touched, no commit, so the T4 cell reads `this commit`):
+
+- Header `Status: in progress` -> `Status: done`; Commit cells filled from the verified commits only — T1 `cef25ef56f2313260dc6916e4aadab2540813b3b`, T2 `d33e26a7298beee796a33e1bf4f6bb272842abdf`, T3 `no blockers; verified head d33e26a7298beee796a33e1bf4f6bb272842abdf`, T4 `this commit`. No cell reads `pending` any more, the five-column shape and the Task/Route cells are unchanged, and `## Specs`, `## Pair` and L1-L4 are byte-for-byte as they were.
+- Feature close verdict: independent verifier pass `t3-gates` (a verifier, not an implementer) returned NO blockers at verified head `d33e26a7298beee796a33e1bf4f6bb272842abdf` with per-spec verdict S1-S8 met. The verdict is reused here, not re-run.
+- Gates observed by that pass, reported as measured (NOT a green server suite): `cd web && npm test` quiescent, twice -> 35 files / 1223 pass / 0 fail (baseline 35 files / 1206 pass / 0 fail; +17 cases, 0 new files); `cd web && npm run typecheck` -> exit 0; `cd server && npm run typecheck` -> exit 0; `cd server && node --experimental-strip-types --test test/feature-doc.test.ts` -> 92 tests / 88 pass / 4 fail, all four failures pre-existing with identical names at base `f647708026a0fd86246df5e0df39f4b1d21d3afd`, and both `local-recompile-entry.md` per-document tests pass; `cd server && npm test` (full suite) -> 863 tests / 762 pass / 6 fail / 95 skipped, with failure-name parity exact against base (861 / 760 / 6 / 95; the delta is +2 pass, the two new per-document checks). The 6 full-suite failures and the 4 focal-file failures are pre-existing at base and were not touched; the four focal failure names are recorded in L2 (the full-suite ones were matched by name against base, not enumerated here). the worktree was clean, the forbidden paths (`llm-wiki-compiler/test-wiki-agent/core/par/evidence`) were absent, the primary checkout was untouched and nothing was pushed.
+- Advisory, recorded not resolved: one web `npm test` run under concurrent load showed 5 unrelated 5000 ms timeouts; the quiescent runs are the gate evidence, so no test was changed for it.
+- Provisioning declaration: `web/node_modules` and `server/node_modules` are local symlinks to `/home/urgosxd/Desktop/ofk/AgentDocumentor/web/node_modules` and `/home/urgosxd/Desktop/ofk/AgentDocumentor/server/node_modules`, ignored through `.git/info/exclude` (lines 8-9); neither is tracked or staged, and no scratch path lives in the worktree.
+- Final commit identity: a docs-only close-out commit follows this entry (this document only); its SHA is recorded by the Manager in the report, not invented here. Next step: Manager acceptance. No push.
