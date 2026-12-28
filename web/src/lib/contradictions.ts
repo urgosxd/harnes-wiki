@@ -63,8 +63,9 @@ export type ContradictionClass = "entity" | "relationship";
  * Exported so the MEDIUM surface enumerates THIS list: the enum is the backend's, and a second
  * hand-written copy at a call site is how a value the backend rejects gets a button.
  *
- * `refuted` is the PROVISIONAL seventh literal (S1/S2), appended LAST so the six statuses the R2
- * contract already published keep their values and their order.
+ * `refuted` is the seventh literal, published by the provider's resolve contract (and now
+ * forwarded by the BFF too), appended LAST so the six statuses the R2 contract already published
+ * keep their values and their order.
  */
 export const CONTRADICTION_RESOLVE_STATUSES = [
   "keep_both",

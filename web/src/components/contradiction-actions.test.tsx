@@ -2,12 +2,13 @@ import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ContradictionActions } from "./contradiction-actions.tsx";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
-import { ApiClient } from "../lib/api.ts";
+import { ApiClient, ApiError } from "../lib/api.ts";
 import {
   CONTRADICTION_BLOCK_RESOLUTIONS,
   CONTRADICTION_RESOLVE_STATUSES,
   type ContradictionBlock,
   type ContradictionFinding,
+  type ContradictionResolveStatus,
 } from "../lib/contradictions.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import type { UseIngestResult } from "../lib/use-ingest.ts";
@@ -566,10 +567,48 @@ function openBlock(overrides: Partial<ContradictionBlock> = {}): ContradictionBl
 }
 
 /**
+ * The R2 resolve path: `/contradictions/<findingId>/resolve` and NEVER R5's
+ * `/contradiction-blocks/<token>/resolve`, which only shares the `/resolve` tail.
+ */
+const R2_RESOLVE_URL = /\/contradictions\/[^/]+\/resolve$/;
+
+/**
+ * The BFF's own enum check for the R2 resolve body, extracted so it can be asserted directly
+ * and so the write stub cannot accept a status the BFF would reject.
+ *
+ * Returns the 400 `{error, message}` answer the BFF sends for a status outside
+ * `CONTRADICTION_RESOLVE_STATUSES`, or `null` when the status is one of the seven literals.
+ * The parity of that imported web constant with the BFF `RESOLVE_STATUSES` is pinned
+ * server-side by the S5 contract test (`server/test/contradiction-actions.test.ts`).
+ */
+function invalidResolveStatus(body: unknown): { error: "invalid_status"; message: string } | null {
+  const status =
+    typeof body === "object" && body !== null && !Array.isArray(body)
+      ? (body as Record<string, unknown>).status
+      : undefined;
+  if (
+    typeof status === "string" &&
+    (CONTRADICTION_RESOLVE_STATUSES as readonly string[]).includes(status)
+  ) {
+    return null;
+  }
+  const quoted = CONTRADICTION_RESOLVE_STATUSES.map((value) => JSON.stringify(value));
+  const list = `${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1) ?? ""}`;
+  return {
+    error: "invalid_status",
+    message: `status must be exactly ${list} (case-sensitive, untrimmed), got ${JSON.stringify(status)}`,
+  };
+}
+
+/**
  * A transport that routes by the contract's two GETs and hands every write to `onWrite`.
  *
  * Routing on the URL instead of a call index keeps an assertion failure about the CONTRACT (a
  * missing `?status=open`, a wrong finding segment) instead of about stub ordering.
+ *
+ * The R2 resolve write is validated against `CONTRADICTION_RESOLVE_STATUSES` first, exactly as
+ * the BFF does: an out-of-enum status answers 400 `invalid_status` and `onWrite` is never
+ * called. The R5 write path is untouched by that guard.
  */
 function surface(options: {
   findings: readonly ContradictionFinding[];
@@ -581,6 +620,11 @@ function surface(options: {
       return json(options.blocks ?? []);
     }
     if (request.method === "GET") return json(options.findings);
+    if (request.method === "POST" && R2_RESOLVE_URL.test(request.url)) {
+      const parsed: unknown = request.body === undefined ? null : JSON.parse(request.body);
+      const invalid = invalidResolveStatus(parsed);
+      if (invalid !== null) return json(invalid, 400);
+    }
     return options.onWrite
       ? options.onWrite(request)
       : json({ detail: `unexpected ${request.method} ${request.url}` }, 500);
@@ -1750,5 +1794,153 @@ describe("ContradictionActions: auto_retired findings are not actionable (S1/S2)
       `GET /api/stacks/${STACK_ID}/contradictions`,
       `GET /api/stacks/${STACK_ID}/contradiction-blocks?status=open`,
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 11. S6: the resolve-status stub guard and the refuted provider flow
+// ---------------------------------------------------------------------------
+
+describe("ContradictionActions: the stub validates the resolve status enum (S6)", () => {
+  it("accepts each of the seven literals, refuted included, and rejects an out-of-enum status directly", () => {
+    expect([...CONTRADICTION_RESOLVE_STATUSES]).toEqual([
+      "keep_both",
+      "mark_disputed",
+      "supersede",
+      "reject_claim",
+      "request_more_evidence",
+      "human_review",
+      "refuted",
+    ]);
+    for (const status of CONTRADICTION_RESOLVE_STATUSES) {
+      expect(invalidResolveStatus({ status })).toBeNull();
+    }
+    for (const status of ["reported", "bogus"]) {
+      const invalid = invalidResolveStatus({ status });
+      expect(invalid).not.toBeNull();
+      expect(invalid?.error).toBe("invalid_status");
+      for (const literal of CONTRADICTION_RESOLVE_STATUSES) {
+        expect(invalid?.message).toContain(JSON.stringify(literal));
+      }
+    }
+  });
+
+  it("answers 400 invalid_status for an out-of-enum status on /contradictions/<id>/resolve and never calls onWrite", async () => {
+    const onWrite = vi.fn(() => json({ detail: "onWrite must not be reached" }, 500));
+    const { client, seen } = surface({ findings: [mediumFinding()], onWrite });
+
+    const failure = await client
+      .resolveContradiction(STACK_ID, FINDING_ID, {
+        status: "bogus" as ContradictionResolveStatus,
+      })
+      .then(
+        () => undefined,
+        (error: unknown) => error as ApiError,
+      );
+
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure?.status).toBe(400);
+    expect(failure?.code).toBe("invalid_status");
+    for (const literal of CONTRADICTION_RESOLVE_STATUSES) {
+      expect(failure?.message).toContain(JSON.stringify(literal));
+    }
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(seen.filter((entry) => entry.method === "POST")).toEqual([
+      {
+        method: "POST",
+        url: REFUTE_URL,
+        body: JSON.stringify({ status: "bogus" }),
+        contentType: "application/json",
+      },
+    ]);
+  });
+
+  it("leaves the R5 /contradiction-blocks/<token>/resolve path untouched by the guard", async () => {
+    const said = "block answered justified";
+    const onWrite = vi.fn(() =>
+      json({
+        outcome: "resolved",
+        token: TOKEN,
+        findingId: HIGH_FINDING_ID,
+        status: "justified",
+        reason: "chosen",
+        note: null,
+        resolvedAt: null,
+        message: said,
+      }),
+    );
+    const { client, seen } = surface({
+      findings: [highFinding()],
+      blocks: [openBlock()],
+      onWrite,
+    });
+
+    const answer = await client.resolveContradictionBlock(STACK_ID, TOKEN, {
+      resolution: "justified",
+      reason: "la fuente manda",
+      actor: "ana",
+    });
+
+    expect(answer.message).toBe(said);
+    expect(onWrite).toHaveBeenCalledTimes(1);
+    expect(seen.filter((entry) => entry.method === "POST")).toEqual([
+      {
+        method: "POST",
+        url: `/api/stacks/${STACK_ID}/contradiction-blocks/${encodeURIComponent(TOKEN)}/resolve`,
+        body: JSON.stringify({ resolution: "justified", reason: "la fuente manda", actor: "ana" }),
+        contentType: "application/json",
+      },
+    ]);
+  });
+});
+
+describe("ContradictionActions: the refuted flow through the guarded stub (S6)", () => {
+  it("submits {status, reason, actor} with no refutedBy key and consumes the provider payload with refutedRelationshipIds", async () => {
+    const said = `finding '${FINDING_ID}' refuted`;
+    const onWrite = vi.fn(() =>
+      json({
+        outcome: "resolved",
+        findingId: FINDING_ID,
+        status: "refuted",
+        reason: "chosen",
+        resolvedAt: "2026-12-28T10:00:00.000Z",
+        message: said,
+        refutedRelationshipIds: ["rel:only"],
+      }),
+    );
+    const { client, seen } = surface({
+      findings: [mediumFinding({ affectedRelationshipIds: ["rel:only"] })],
+      onWrite,
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+    fillRefute(form, { reason: "la fuente manda", actor: "ana" });
+    fireEvent.click(within(form).getByTestId("contradiction-actions-refute-submit"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("contradiction-actions-refute-outcome").textContent).toBe(said);
+      expect(seen.filter((entry) => entry.method === "GET")).toHaveLength(2);
+    });
+
+    const posts = seen.filter((entry) => entry.method === "POST");
+    expect(posts).toEqual([
+      {
+        method: "POST",
+        url: REFUTE_URL,
+        body: JSON.stringify({ status: "refuted", reason: "la fuente manda", actor: "ana" }),
+        contentType: "application/json",
+      },
+    ]);
+    const body = JSON.parse(posts[0]!.body as string) as Record<string, unknown>;
+    expect(Object.keys(body)).toEqual(["status", "reason", "actor"]);
+    expect(Object.prototype.hasOwnProperty.call(body, "refutedBy")).toBe(false);
+    expect(onWrite).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("contradiction-actions-refute-retired").textContent).toBe(
+      ingestText("lintContradictionsActionsRefuteRetired")("rel:only"),
+    );
+    expect(screen.queryByTestId("contradiction-actions-refute-error")).toBeNull();
+    expect(screen.queryByTestId("contradiction-actions-action-error")).toBeNull();
   });
 });
