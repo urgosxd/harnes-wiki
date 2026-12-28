@@ -2,7 +2,7 @@
 
 Make the AgentDocumentor BFF accept and forward the provider's seventh resolve verdict, `refuted`, end to end: BFF enum, conditional body validation, ingest client types and forwarding, plus tests that pin the new status, the upstream refusals and the web/BFF enum parity so the desync cannot recur.
 
-Status: in progress
+Status: done
 Branch: fix/refuted-resolve-contract
 Created: 2026-12-28
 Requester: Manager (project assignment, branch fix/refuted-resolve-contract off main 1662fd6a175b913d6251a583eb62ecac4aa11470)
@@ -33,10 +33,10 @@ S10 (conventions selected). Mandatory skill `/home/urgosxd/.pi/agent/skills/agen
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Create the feature document and add its census line | S3, S9 | gentle-ai-worker | pending close-out |
-| T2 | Server fix: BFF enum, conditional validation, forwarding, ingest client types, server tests and enum parity contract test | S1, S2, S3, S4, S5 | gentle-ai-worker | pending close-out |
-| T3 | Web tests: stub enum guard and refuted flow test | S6 | gentle-ai-worker | pending close-out |
-| T4 | Gates verification and close-out with real SHAs | S7, S8, S9 | gentle-ai-verify + gentle-ai-worker | pending close-out |
+| T1 | Create the feature document and add its census line | S3, S9 | gentle-ai-worker | 131abd43e6d27ea10280d0fbfdf9dfddf77d6baa |
+| T2 | Server fix: BFF enum, conditional validation, forwarding, ingest client types, server tests and enum parity contract test | S1, S2, S3, S4, S5 | gentle-ai-worker | c250dc10fe349d87f1a2a2b9a5cbb2eae7de8d99 |
+| T3 | Web tests: stub enum guard and refuted flow test | S6 | gentle-ai-worker | 0caaf148b610232ffb92bd1105316f9d7b31becc |
+| T4 | Gates verification and close-out with real SHAs | S7, S8, S9 | gentle-ai-verify + gentle-ai-worker | this commit |
 
 ## Provider contract
 
@@ -174,3 +174,11 @@ L5 (T3 close - web tests: stub enum guard and refuted flow test; slice boundary:
 - `web/node_modules` symlink to `/home/urgosxd/Desktop/ofk/AgentDocumentor/web/node_modules` already existed, is git-ignored and was never committed; `git status --short` shows only `M web/src/components/contradiction-actions.test.tsx`, `M web/src/lib/contradictions.ts` and this doc edit, no tool cache or scratch path.
 - Risk: none. Scratch files outside the worktree (not deleted): `/tmp/t3-red.log`, `/tmp/t3-green.log`, `/tmp/t3-suite.log`, `/tmp/t3-typecheck.log`.
 - T3 row left as `| T3 | Web tests: stub enum guard and refuted flow test | S6 | gentle-ai-worker | pending close-out |`; no commit, no push, no amend, no SHA invented.
+
+L6 (T4 close - whole-feature independent verification and close-out; slice boundary: docs-only close-out, no source changes; final feature head 0caaf148b610232ffb92bd1105316f9d7b31becc):
+
+- T4 closed: Commit cells filled with the real ship SHAs - T1 `131abd43e6d27ea10280d0fbfdf9dfddf77d6baa`, T2 `c250dc10fe349d87f1a2a2b9a5cbb2eae7de8d99`, T3 `0caaf148b610232ffb92bd1105316f9d7b31becc`; T4 is this docs-only close-out commit (`Commit: this commit`); header `Status:` set to `done`.
+- Independent verification (gentle-ai-verify, not the implementer) over the whole document and every S1-S10 on commit range `1662fd6a175b913d6251a583eb62ecac4aa11470..0caaf148b610232ffb92bd1105316f9d7b31becc`: verdicts S1 MET, S2 MET, S3 MET (provider quotes and citations re-checked against llm-wiki-compiler @ e4ae36f7b39c03f61d9527da604f8c6f5cdb4d55, no divergence), S4 MET, S5 MET (parity test ran, not skipped; a scratch mutation of the web enum made it fail, proving it catches drift), S6 MET, S7 MET, S8 MET, S9 MET, S10 MET. Blockers: none.
+- Gates observed (isolated scratch copies; `server/node_modules` and `web/node_modules` symlinked from the primary checkout, git-ignored and never committed): `cd server && npm run typecheck` exit 0; `cd server && node --experimental-strip-types --test test/contradiction-actions.test.ts` exit 0 (45/45); `cd server && node --experimental-strip-types --test test/*.test.ts` exit 1 with 6 failing names and 95 skipped, IDENTICAL failing-name set and skip-name set to the `1662fd6a` baseline run under the same scratch conditions (delta +12 tests / +12 pass); `cd web && npm test` twice, exit 0 both runs (35 files / 1233 pass / 0 fail; baseline 35 files / 1229 pass / 0 fail); `cd web && npm run typecheck` exit 0.
+- Pre-existing failures (present identically at 1662fd6a, not caused by this change): `every citation in the feature document resolves to a real, non-empty line`, `chat-mermaid-codeblocks.md: the rows and the header agree about what is pending`, `every task-shaped table is evaluated, so a new shape cannot slip in unread`, `every feature document satisfies the structural rules it is subject to`, `the declared legacy exemption is exactly the corpus, in both directions`, `a turn whose model step throws reports the real message`. Skipped tests: 95 in scratch baseline and HEAD alike. No failed or pending check attributable to this feature.
+- Not performed by design: no push, no PR, no merge; llm-wiki-compiler left untouched at e4ae36f7b39c03f61d9527da604f8c6f5cdb4d55; test-wiki-agent/pairs/evidence untouched.
