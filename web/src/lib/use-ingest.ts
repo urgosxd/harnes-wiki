@@ -8,6 +8,11 @@ import {
   type StackCompileResult,
   type UploadedDocument,
 } from "./api.ts";
+import type {
+  CompileJob,
+  CompileJobAccepted,
+  CompileJobStatus,
+} from "./compile-job.ts";
 import {
   compileBlockedByIngestFailure,
   isJobSettled,
@@ -88,6 +93,55 @@ export type IngestNotice = {
  * lockstep.
  */
 export const LIST_REFRESH_MS = 5_000;
+
+/**
+ * THE COMPILE-JOB POLL WINDOW (compile-job-consumer S4): 3 s → 5 s with backoff, no SSE.
+ *
+ * The first wait is the floor of the window and the ceiling is its top; each wait grows by
+ * half its current value and never crosses the ceiling. Exported so a test can prove the curve
+ * with an injected sleep instead of waiting three seconds.
+ */
+export const COMPILE_JOB_POLL_INITIAL_MS = 3_000;
+export const COMPILE_JOB_POLL_MAX_MS = 5_000;
+
+/**
+ * How many consecutive failed reads a compile-job follow tolerates before it stops.
+ *
+ * A dead host cannot poll forever: the follow stops after this many consecutive failures (a
+ * readable snapshot resets the count) and keeps the last readable snapshot on screen. Nothing
+ * is marked settled — only a terminal job status settles.
+ */
+export const COMPILE_JOB_MAX_CONSECUTIVE_FAILURES = 5;
+
+/** The statuses that end a compile job; polling stops at the first readable one. */
+const COMPILE_JOB_TERMINAL_STATUSES: ReadonlySet<CompileJobStatus> = new Set([
+  "ok",
+  "warning",
+  "skipped",
+  "unknown",
+  "failed",
+]);
+
+/** The next wait in the 3-5 s curve: grow by half, never above the ceiling. */
+function nextCompileJobPollDelay(current: number): number {
+  return Math.min(COMPILE_JOB_POLL_MAX_MS, Math.ceil(current * 1.5));
+}
+
+/** The real timer behind `pollSleep`, abortable so an unmount ends the wait at once. */
+function defaultPollSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /**
  * The copy for the two blocked cases is the texts module's, and this file only picks which
@@ -695,6 +749,17 @@ export interface UseIngestResult {
    * re-ingests, no `POST /ingest/jobs` is made and nothing is followed.
    */
   recompileDocument(id: string, options?: IngestWriteOptions): Promise<void>;
+  /**
+   * Create a compile job for this Stack and follow it (compile-job-consumer S4). Optional only
+   * so hand-built result objects written before this action existed still satisfy the type.
+   */
+  startCompileJob?(stackId: string): Promise<CompileJobAccepted | undefined>;
+  /**
+   * Follow one compile job with 3-5 s backoff polling (compile-job-consumer S4). Stops at a
+   * terminal status or after a bounded run of consecutive read failures. Optional for the same
+   * type-compatibility reason as `startCompileJob`.
+   */
+  followCompileJob?(jobId: string, stackId: string): Promise<void>;
   /** Ids with a sequence in flight, so ONE row disables its own control and nothing else. */
   recompilingIds: ReadonlySet<string>;
   /**
@@ -713,6 +778,23 @@ export interface UseIngestResult {
    * Stack or a dropped second click leaves it alone.
    */
   recompileSettled: number;
+  /**
+   * HOW MANY COMPILE JOBS SETTLED, ever (compile-job-consumer S4).
+   *
+   * Bumped once per terminal compile-job status together with `recompileSettled`, so a findings
+   * surface that watches either token re-lists what the compile changed. Optional only so a
+   * hand-built result object written before this counter existed still satisfies the type; the
+   * hook always sets it, to 0 until a job settles.
+   */
+  findingsRefresh?: number;
+  /**
+   * THE ACTIVE COMPILE JOB (compile-job-consumer S4): the latest readable snapshot, or
+   * `undefined` until one arrives. It survives across renders and unrelated actions until a new
+   * compile job starts, and is never synthesised: every key comes from the tolerant reader.
+   * Optional only so a hand-built result object written before it existed still satisfies the
+   * type; the hook always sets it.
+   */
+  activeCompileJob?: CompileJob | undefined;
   /**
    * THE LOCAL, EPHEMERAL «Recompilar todo» ENTRIES, ONE PER TARGET STACK
    * (local-recompile-entry S1/S2/S3/S8).
@@ -794,12 +876,18 @@ export function useIngest({
   client,
   stackId,
   listRefreshMs = LIST_REFRESH_MS,
+  pollSleep = defaultPollSleep,
 }: {
   client: ApiClient;
   /** The tenant, already resolved from the link. `null` blocks the whole surface. */
   stackId: string | null;
   /** Injection seam for tests: how often the list is re-read while it is live. */
   listRefreshMs?: number;
+  /**
+   * Injection seam for tests: the wait between two compile-job polls. Defaults to a real
+   * timer; a test injects a deterministic sleep and never uses fake timers (S4/S7).
+   */
+  pollSleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }): UseIngestResult {
   // Read once and never mutated: the link is the only source, so there is no
   // selection to track and nothing a later render could contradict.
@@ -871,6 +959,12 @@ export function useIngest({
   >({});
   /** Monotonic: how many sequences settled, so the findings panel has a token to consume. */
   const [recompileSettled, setRecompileSettled] = useState(0);
+  /** The latest readable compile-job snapshot, kept until a new job starts (S4). */
+  const [activeCompileJob, setActiveCompileJob] = useState<CompileJob | undefined>(undefined);
+  /** Monotonic: how many compile jobs settled, bumped beside `recompileSettled` (S4). */
+  const [findingsRefresh, setFindingsRefresh] = useState(0);
+  /** The compile-job follow's own abort, independent from the ingest-job follow. */
+  const compileAbortRef = useRef<AbortController | null>(null);
   /**
    * The same ids, as a guard rather than as a render input.
    *
@@ -1042,7 +1136,13 @@ export function useIngest({
 
   // A poll loop outliving the view would keep calling a component that no longer
   // exists; the abort is what actually ends it.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      compileAbortRef.current?.abort();
+    },
+    [],
+  );
 
   const stopFollowing = useCallback(() => {
     abortRef.current?.abort();
@@ -1239,12 +1339,122 @@ export function useIngest({
   );
 
   /**
-   * «RECOMPILAR TODO»: the whole Stack, step by step, in ONE click (recompile-todo S6/S7).
+   * Follow ONE compile job (compile-job-consumer S4).
    *
-   * FOUR body-less POSTs, in this order: `POST /stacks/:stackId/compile` (wiki),
+   * Polling, never SSE: `GET /stacks/:stackId/compile-jobs/:jobId`, waiting 3 s → 5 s with
+   * backoff between reads. It updates `activeCompileJob` with every readable snapshot and stops
+   * when the tolerant-read `status` is terminal (`ok`, `warning`, `skipped`, `unknown`, `failed`),
+   * bumping `recompileSettled` and `findingsRefresh` once so the findings surface re-lists what
+   * the compile changed.
+   *
+   * A 404, 409 or 501 read is a stated answer (the job or the route is gone or refused), so the
+   * follow stops without throwing and keeps the last readable snapshot. Any other failed read —
+   * or an unreadable body — counts toward a bounded consecutive-failure budget so a dead host
+   * cannot poll forever. Nothing is published into `recompileOutcomes`: a compile job is not the
+   * synchronous sequence.
+   */
+  const followCompileJob = useCallback(
+    async (jobId: string, stackId: string): Promise<void> => {
+      const targetStackId = stackId?.trim();
+      if (!jobId.trim() || !targetStackId) return;
+      compileAbortRef.current?.abort();
+      const controller = new AbortController();
+      compileAbortRef.current = controller;
+      let delay = COMPILE_JOB_POLL_INITIAL_MS;
+      let consecutiveFailures = 0;
+
+      for (;;) {
+        if (controller.signal.aborted) return;
+        let snapshot: CompileJob | undefined;
+        let refused = false;
+        try {
+          snapshot = await client.getCompileJob(jobId, targetStackId);
+        } catch (error) {
+          if (
+            error instanceof ApiError &&
+            (error.status === 404 || error.status === 409 || error.status === 501)
+          ) {
+            refused = true;
+          }
+        }
+        // A superseded or unmounted follow writes nothing.
+        if (controller.signal.aborted) return;
+        if (refused) {
+          if (compileAbortRef.current === controller) compileAbortRef.current = null;
+          return;
+        }
+        if (snapshot === undefined) {
+          consecutiveFailures += 1;
+        } else {
+          consecutiveFailures = 0;
+          setActiveCompileJob(snapshot);
+          if (
+            snapshot.status !== undefined &&
+            COMPILE_JOB_TERMINAL_STATUSES.has(snapshot.status)
+          ) {
+            if (compileAbortRef.current === controller) compileAbortRef.current = null;
+            setRecompileSettled((count) => count + 1);
+            setFindingsRefresh((count) => count + 1);
+            return;
+          }
+        }
+        if (consecutiveFailures >= COMPILE_JOB_MAX_CONSECUTIVE_FAILURES) {
+          if (compileAbortRef.current === controller) compileAbortRef.current = null;
+          return;
+        }
+        await pollSleep(delay, controller.signal);
+        delay = nextCompileJobPollDelay(delay);
+      }
+    },
+    [client, pollSleep],
+  );
+
+  /**
+   * Create a compile job for one Stack and follow it (compile-job-consumer S4).
+   *
+   * The create is NOT a sync-flow step: an accepted job (a readable `jobId`) is followed and
+   * nothing is published into `recompileOutcomes`. A refusal travels through `noticeFor`, like
+   * every other write the hook performs.
+   */
+  const startCompileJob = useCallback(
+    async (stackId: string): Promise<CompileJobAccepted | undefined> => {
+      const targetStackId = effectiveStackId(stackId, resolvedStackId);
+      if (!targetStackId) {
+        setPollNotice(unresolvedStackIdNotice());
+        return undefined;
+      }
+      setPollNotice(null);
+      let accepted: CompileJobAccepted | undefined;
+      try {
+        accepted = await client.createCompileJob(targetStackId);
+      } catch (error) {
+        setPollNotice(noticeFor(error));
+        return undefined;
+      }
+      if (accepted === undefined) return undefined;
+      setActiveCompileJob(accepted);
+      await followCompileJob(accepted.jobId, targetStackId);
+      return accepted;
+    },
+    [client, followCompileJob, resolvedStackId],
+  );
+
+  /**
+   * «RECOMPILAR TODO»: the whole Stack, step by step, in ONE click (recompile-todo S6/S7;
+   * compile-job-consumer S4).
+   *
+   * It ATTEMPTS the compile job first: `POST /stacks/:stackId/compile-jobs` (body-less). When the
+   * create is accepted with a readable `jobId`, the hook FOLLOWS that job instead of running the
+   * four sync POSTs, publishes nothing into `recompileOutcomes`, and bumps `recompileSettled`
+   * and `findingsRefresh` once the job settles.
+   *
+   * FALLBACK to the unchanged synchronous flow — `POST /stacks/:stackId/compile` (wiki),
    * `POST /stacks/:stackId/compile-kg` (stack-wide KG compile), `POST /stacks/:stackId/lint-kg`
-   * (KG lint) and `POST /lint/corpus` (the corpus lint, which keeps its `x-stack-id` header). It
-   * does NOT re-ingest: no `POST /ingest/jobs` is made and no job is followed.
+   * (KG lint) and `POST /lint/corpus` (the corpus lint, which keeps its `x-stack-id` header) —
+   * runs in EXACTLY two cases: the create answered `404` or `501` (the route does not exist), or
+   * it answered without a readable `jobId` (a stubbed or route-less BFF answers `200 {jobs: []}`).
+   * Any other refusal (`409 busy`, a `500/502`) keeps today's verdict for that status and never
+   * triggers the fallback. It does NOT re-ingest: no `POST /ingest/jobs` is made.
    *
    * ## Failure is per step, and only the lock stops the sequence
    *
@@ -1314,7 +1524,64 @@ export function useIngest({
         }));
       };
 
-      // The local entry is there from the click, with the run in flight and no step settled yet.
+      /**
+       * THE CREATE CALL IS NOT A SYNC-FLOW STEP (compile-job-consumer S4).
+       *
+       * The exact sync fallback below runs in ONLY two cases: the create refused with `404` or
+       * `501` (the route does not exist on this host), or it answered without a readable `jobId`
+       * (a stubbed or route-less BFF answers `200 {jobs: []}` — the honest signal that the
+       * compile-job route is absent). Any OTHER refusal — `409 busy`, a `500/502` — keeps
+       * today's verdict for that status and never triggers the fallback.
+       */
+      let accepted: CompileJobAccepted | undefined;
+      let createError: unknown;
+      let createThrew = false;
+      try {
+        accepted = await client.createCompileJob(targetStackId);
+      } catch (error) {
+        createError = error;
+        createThrew = true;
+      }
+      const useFallback = createThrew
+        ? createError instanceof ApiError &&
+          (createError.status === 404 || createError.status === 501)
+        : accepted === undefined;
+
+      if (!useFallback) {
+        try {
+          if (createThrew) {
+            // A non-fallback refusal keeps today's verdict for that STATUS: the lock is
+            // `busy`, anything else is a `failed` first step, in the backend's own words, and
+            // the four sync POSTs stay unissued.
+            const message =
+              createError instanceof ApiError
+                ? compileRefusalMessage(createError)
+                : createError instanceof Error
+                  ? createError.message
+                  : String(createError);
+            const outcome: RecompileStepOutcome = isBusyRefusal(createError)
+              ? { kind: "busy", step: "wiki", message }
+              : { kind: "failed", step: "wiki", message };
+            steps.push(outcome);
+            publish(recompileVerdictOf(steps));
+            setRecompileSettled((count) => count + 1);
+            return;
+          }
+          // Accepted: follow the job instead of the four sync POSTs. The settle bump happens
+          // inside `followCompileJob` once the job reaches a terminal status.
+          if (accepted !== undefined) {
+            setActiveCompileJob(accepted);
+            await followCompileJob(accepted.jobId, targetStackId);
+          }
+          return;
+        } finally {
+          inFlight.current.delete(key);
+          setRecompilingIds((current) => withoutId(current, id));
+        }
+      }
+
+      // Exact sync fallback (unchanged): the local entry is there from the click, with the run
+      // in flight and no step settled yet.
       publish("running");
 
       /**
@@ -1378,7 +1645,7 @@ export function useIngest({
         setRecompileSettled((count) => count + 1);
       }
     },
-    [client, resolvedStackId],
+    [client, followCompileJob, resolvedStackId],
   );
 
   const start = useCallback(
@@ -1543,6 +1810,10 @@ export function useIngest({
     retractDocument,
     ingestDocument,
     recompileDocument,
+    startCompileJob,
+    followCompileJob,
+    activeCompileJob,
+    findingsRefresh,
     recompilingIds,
     recompileOutcomes,
     recompileSettled,

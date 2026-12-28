@@ -1666,7 +1666,8 @@ describe("useIngest: recompileDocument runs the four-step «Recompilar todo» se
 
   const writes = (calls: readonly CompileCall[]) =>
     calls
-      .filter((call) => call.method !== "GET")
+      // compile-job-consumer S4: the create attempt is not a sync-flow step, so the sync-flow pins see only the four POSTs.
+      .filter((call) => call.method !== "GET" && !call.url.includes("/compile-jobs"))
       .map((call) => `${call.method} ${call.url}`);
 
   function recordingHarness(
@@ -1734,7 +1735,8 @@ describe("useIngest: recompileDocument runs the four-step «Recompilar todo» se
       await view.result.current.recompileDocument("d1", { stackId: "B" });
     });
 
-    const afterClick = seen.slice(before);
+    // compile-job-consumer S4: the create attempt precedes the sync POSTs; these pins read only the sync steps.
+    const afterClick = seen.slice(before).filter((call) => !call.url.includes("/compile-jobs"));
     expect(writes(afterClick)).toEqual([
       "POST /api/stacks/B/compile",
       "POST /api/stacks/B/compile-kg",

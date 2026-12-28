@@ -130,7 +130,8 @@ describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => 
   /** Every request the click left, as `METHOD url`, so order and count are visible. */
   const writes = (records: readonly Recorded[]) =>
     records
-      .filter((record) => record.method !== "GET")
+      // compile-job-consumer S4: the create attempt is not a sync-flow step, so the sync-flow pins see only the four POSTs.
+      .filter((record) => record.method !== "GET" && !record.url.includes("/compile-jobs"))
       .map((record) => `${record.method} ${record.url}`);
 
   it("runs the four steps in order with the resolved Stack, every one body-less and none touching /ingest/jobs", async () => {
@@ -141,7 +142,8 @@ describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => 
       await view.result.current.recompileDocument("d1", { stackId: "B" });
     });
 
-    const afterClick = seen.slice(before);
+    // compile-job-consumer S4: the create attempt precedes the sync POSTs; these pins read only the sync steps.
+    const afterClick = seen.slice(before).filter((record) => !record.url.includes("/compile-jobs"));
     // FOUR requests, in the order S6 names them, and nothing else written after the click.
     expect(writes(afterClick)).toEqual([
       "POST /api/stacks/B/compile",
@@ -292,7 +294,9 @@ describe("useIngest recompileDocument: the «Recompilar todo» sequence", () => 
   it("a 409 busy stops the sequence there and records the host's sentence verbatim", async () => {
     const BUSY = "another compile is in progress";
     const { seen, jobRequests, view } = await renderIngest("A", (record) =>
-      record.method === "POST" && record.url.includes("/compile")
+      // compile-job-consumer S4: the create attempt keeps the route-less 200 `{jobs: []}` so the
+      // fallback reaches the sync wiki step this pin names.
+      record.method === "POST" && record.url === "/api/stacks/A/compile"
         ? json({ error: { code: "busy", message: BUSY } }, 409)
         : undefined,
     );
@@ -487,7 +491,8 @@ describe("probe T3: recompileDocument stays body-less even with a contract optio
       });
     });
 
-    const afterClick = seen.slice(before);
+    // compile-job-consumer S4: the create attempt precedes the sync POSTs; these pins read only the sync steps.
+    const afterClick = seen.slice(before).filter((record) => !record.url.includes("/compile-jobs"));
     // All four steps stay body-less: the contract choice rides on no recompile request.
     expect(afterClick).toHaveLength(4);
     for (const record of afterClick) {
@@ -519,7 +524,8 @@ describe("useIngest recompileDocument: the honest per-step outcome (S1/S2/S3)", 
 
   const writes = (records: readonly Recorded[]) =>
     records
-      .filter((record) => record.method !== "GET")
+      // compile-job-consumer S4: the create attempt is not a sync-flow step, so the sync-flow pins see only the four POSTs.
+      .filter((record) => record.method !== "GET" && !record.url.includes("/compile-jobs"))
       .map((record) => `${record.method} ${record.url}`);
 
   /** Answers the KG compile with `body` and leaves every other route to the harness. */
@@ -1120,7 +1126,8 @@ describe("useIngest: the local, ephemeral «Recompilar todo» entry (S1/S2/S3/S8
         release(json({ compiled: true, dimensions: { source: { status: "done", chunks: 2 } } })),
       posts: () =>
         seen
-          .filter((record) => record.method === "POST")
+          // compile-job-consumer S4: the create attempt is not a sync-flow step, so the sync-flow pins see only the four POSTs.
+          .filter((record) => record.method === "POST" && !record.url.includes("/compile-jobs"))
           .map((record) => `${record.method} ${record.url}`),
       localRequests: () => seen.filter((record) => record.url.includes("local:recompile")),
     };

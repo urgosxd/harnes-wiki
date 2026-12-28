@@ -2781,7 +2781,8 @@ describe("IngestJobsPanel: «Recompilar todo» runs the four steps in sequence",
     return {
       client,
       seen,
-      writes: () => seen.filter((wire) => wire.method !== "GET"),
+      // compile-job-consumer S4/sync-fallback: the create attempt is not a sync-flow step; the sync pins see only the four POSTs.
+      writes: () => seen.filter((wire) => wire.method !== "GET" && !wire.url.includes("/compile-jobs")),
       contradictionReads: () =>
         seen.filter((wire) => wire.method === "GET" && wire.url === CONTRADICTIONS_PATH),
     };
@@ -4204,7 +4205,8 @@ describe("IngestJobsPanel: honest per-step state for «Recompilar todo» (S1/S2/
     }) as unknown as typeof fetch;
 
     const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
-    return { client, seen, writes: () => seen.filter((wire) => wire.method !== "GET") };
+    // compile-job-consumer S4/sync-fallback: the create attempt is not a sync-flow step; the sync pins see only the four POSTs.
+    return { client, seen, writes: () => seen.filter((wire) => wire.method !== "GET" && !wire.url.includes("/compile-jobs")) };
   }
 
   const answerStep =
@@ -4580,7 +4582,8 @@ describe("IngestJobsPanel: the local «Recompilar todo» entry in the jobs list 
       releaseCompile: () => releaseCompile(compileOk()),
       posts: () =>
         seen
-          .filter((wire) => wire.method === "POST")
+          // compile-job-consumer S4/sync-fallback: the create attempt is not a sync-flow step; the sync pins see only the four POSTs.
+          .filter((wire) => wire.method === "POST" && !wire.url.includes("/compile-jobs"))
           .map((wire) => `${wire.method} ${wire.url}`),
       listReads: () =>
         seen.filter((wire) => wire.method === "GET" && wire.url.startsWith("/api/ingest/jobs?")),
