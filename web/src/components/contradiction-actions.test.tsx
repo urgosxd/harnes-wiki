@@ -1944,3 +1944,182 @@ describe("ContradictionActions: the refuted flow through the guarded stub (S6)",
     expect(screen.queryByTestId("contradiction-actions-action-error")).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// 12. The prose provenance block (provider db2e29ca): copy, triggers and partial fields
+// ---------------------------------------------------------------------------
+
+const PROSE = {
+  documentId: null,
+  page: "policy",
+  line: 3,
+  claim: "La regla se cumple.",
+  citation: "notes.md:4-5",
+  fragment: "linea uno\nlinea dos",
+};
+
+const PROSE_FINDING_ID = "kgf:0123456789abcdef";
+
+function proseFinding(overrides: Partial<ContradictionFinding> = {}): ContradictionFinding {
+  return mediumFinding({
+    findingId: PROSE_FINDING_ID,
+    rule: "prose-contradiction",
+    subject: "policy",
+    prose: PROSE,
+    ...overrides,
+  });
+}
+
+const PROSE_BASE_FIELDS: ReadonlyArray<[string, string]> = [
+  ["findingId", `findingId: ${PROSE_FINDING_ID}`],
+  ["subject", "subject: policy"],
+  ["threat", "threat: MEDIUM"],
+  ["status", "status: reported"],
+];
+
+describe("ContradictionActions: the prose provenance block (provider db2e29ca)", () => {
+  it("renders the wiki chip, page:line location, claim, citation and fragment on a prose finding", async () => {
+    const { client } = transport(() => json([proseFinding()]));
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    const provenance = within(row).getByTestId("contradiction-actions-prose");
+
+    expect(ingestText("lintContradictionsActionsProseChip")).toBe("wiki");
+    const chip = within(provenance).getByTestId("contradiction-actions-prose-chip");
+    expect(chip.textContent).toBe("wiki");
+    expect(chip.textContent).toBe(ingestText("lintContradictionsActionsProseChip"));
+
+    expect(within(provenance).getByTestId("contradiction-actions-prose-location").textContent).toBe(
+      ingestText("lintContradictionsActionsProseLocation")("policy:3"),
+    );
+    expect(within(provenance).getByTestId("contradiction-actions-prose-claim").textContent).toBe(
+      ingestText("lintContradictionsActionsProseClaim")("La regla se cumple."),
+    );
+    expect(within(provenance).getByTestId("contradiction-actions-prose-citation").textContent).toBe(
+      ingestText("lintContradictionsActionsProseCitation")("notes.md:4-5"),
+    );
+    expect(within(provenance).getByTestId("contradiction-actions-prose-fragment").textContent).toBe(
+      ingestText("lintContradictionsActionsProseFragment")("linea uno\nlinea dos"),
+    );
+
+    // The flat field rows are untouched: the provenance block never reuses their testid.
+    expect(fieldEntries(row)).toEqual(PROSE_BASE_FIELDS);
+    expect(provenance.textContent).not.toContain("null");
+    expect(provenance.textContent).not.toContain("undefined");
+  });
+
+  it("renders no prose provenance on a KG finding", async () => {
+    const { client } = transport(() => json([mediumFinding()]));
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    expect(within(row).queryByTestId("contradiction-actions-prose")).toBeNull();
+    expect(within(row).queryByTestId("contradiction-actions-prose-chip")).toBeNull();
+    expect(within(row).queryByTestId("contradiction-actions-prose-location")).toBeNull();
+    expect(within(row).queryByTestId("contradiction-actions-prose-claim")).toBeNull();
+    expect(within(row).queryByTestId("contradiction-actions-prose-citation")).toBeNull();
+    expect(within(row).queryByTestId("contradiction-actions-prose-fragment")).toBeNull();
+  });
+
+  it("keeps exactly the existing action buttons on a prose finding and never calls prose-audit", async () => {
+    const said = `finding '${PROSE_FINDING_ID}' accepted`;
+    const { client, seen } = transport((request) =>
+      request.method === "GET"
+        ? json([proseFinding()])
+        : json({
+            outcome: "accepted",
+            findingId: PROSE_FINDING_ID,
+            rule: "prose-contradiction",
+            reason: "kept",
+            findingCount: 1,
+            acceptedCount: 1,
+            message: said,
+          }),
+    );
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    await screen.findByTestId("contradiction-actions-row");
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(CONTRADICTION_RESOLVE_STATUSES.length + 1);
+    expect(screen.getAllByTestId(/^contradiction-actions-resolve-/)).toHaveLength(
+      CONTRADICTION_RESOLVE_STATUSES.length,
+    );
+    expect(screen.getByTestId("contradiction-actions-accept").textContent).toBe(
+      ingestText("lintContradictionsActionsAccept"),
+    );
+    for (const button of buttons) {
+      expect(button.textContent ?? "").not.toMatch(/auditar prosa/i);
+    }
+
+    fireEvent.click(screen.getByTestId("contradiction-actions-accept"));
+    await waitFor(() =>
+      expect(screen.getByTestId("contradiction-actions-outcome").textContent).toBe(said),
+    );
+    expect(seen.some((entry) => entry.url.includes("prose-audit"))).toBe(false);
+    expect(seen.map((entry) => entry.method).sort()).toEqual(["GET", "GET", "POST"]);
+  });
+
+  it("composes the location as page:line and handles the partial page/line cases", async () => {
+    const cases: ReadonlyArray<{
+      prose: NonNullable<ContradictionFinding["prose"]>;
+      expected: string | null;
+    }> = [
+      { prose: { page: "policy", line: 3 }, expected: "policy:3" },
+      { prose: { page: "policy" }, expected: "policy" },
+      { prose: { line: 3 }, expected: "3" },
+      { prose: { claim: "solo claim" }, expected: null },
+    ];
+
+    for (const { prose, expected } of cases) {
+      const { client } = transport(() => json([proseFinding({ prose })]));
+      const view = render(<ContradictionActions client={client} stackId={STACK_ID} />);
+      const row = await screen.findByTestId("contradiction-actions-row");
+      const location = within(row).queryByTestId("contradiction-actions-prose-location");
+      if (expected === null) {
+        expect(location).toBeNull();
+        expect(
+          within(row).getByTestId("contradiction-actions-prose-claim").textContent,
+        ).toBe(ingestText("lintContradictionsActionsProseClaim")("solo claim"));
+      } else {
+        expect(location?.textContent).toBe(
+          ingestText("lintContradictionsActionsProseLocation")(expected),
+        );
+        expect(location?.textContent).not.toContain("undefined");
+        expect(location?.textContent).not.toContain("page:");
+      }
+      view.unmount();
+    }
+  });
+
+  it("renders the provenance block for rule prose-contradiction even without a published prose object", async () => {
+    const { client } = transport(() => json([mediumFinding({ rule: "prose-contradiction" })]));
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    const provenance = within(row).getByTestId("contradiction-actions-prose");
+    expect(
+      within(provenance).getByTestId("contradiction-actions-prose-chip").textContent,
+    ).toBe("wiki");
+    expect(within(provenance).queryByTestId("contradiction-actions-prose-location")).toBeNull();
+    expect(within(provenance).queryByTestId("contradiction-actions-prose-claim")).toBeNull();
+    expect(within(provenance).queryByTestId("contradiction-actions-prose-citation")).toBeNull();
+    expect(within(provenance).queryByTestId("contradiction-actions-prose-fragment")).toBeNull();
+  });
+
+  it("renders the provenance block when prose is published on a non-prose rule", async () => {
+    const { client } = transport(() =>
+      json([mediumFinding({ prose: { claim: "solo claim" } })]),
+    );
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const row = await screen.findByTestId("contradiction-actions-row");
+    const provenance = within(row).getByTestId("contradiction-actions-prose");
+    expect(within(provenance).getByTestId("contradiction-actions-prose-chip").textContent).toBe(
+      "wiki",
+    );
+    expect(within(provenance).getByTestId("contradiction-actions-prose-claim").textContent).toBe(
+      ingestText("lintContradictionsActionsProseClaim")("solo claim"),
+    );
+  });
+});

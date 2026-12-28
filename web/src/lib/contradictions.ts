@@ -54,8 +54,11 @@
 /** The threat vocabulary the lint's contradiction findings use. Closed: a value outside it is not guessed. */
 export type ContradictionThreat = "HIGH" | "MEDIUM" | "LOW";
 
-/** What a contradiction is between: one entity, or a relationship. */
-export type ContradictionClass = "entity" | "relationship";
+/**
+ * What a contradiction is between: one entity, a relationship, or — for a prose contradiction — the
+ * wiki prose of a page (provider `db2e29ca`).
+ */
+export type ContradictionClass = "entity" | "relationship" | "prose";
 
 /**
  * The R2 resolve statuses, in the contract's order.
@@ -125,12 +128,13 @@ export type ContradictionBlockResolution = (typeof CONTRADICTION_BLOCK_RESOLUTIO
 /**
  * One contradiction finding, as `GET /stacks/:stackId/contradictions` (R1) reports it.
  *
- * The keys are the contract's list and no others: `stackId`, `findingId`, `rule`, `threat`,
- * `tier`, `class`, `subject`, `message`, `confidence`, `classification`, `severityBand`,
- * `explanation`, `evidenceFingerprint`, `status`, `resolvedAt`, `runs`, `firstSeenAt`,
- * `lastSeenAt`, plus the three PROVISIONAL refuted-contract keys `documentId`,
- * `affectedRelationshipIds` and `refutedRelationshipIds` (S1/S3). There is NO `token` and NO
- * `relationshipId` on a finding.
+ * The keys are the contract's list and no others: the 21 keys `stackId`, `findingId`, `rule`,
+ * `threat`, `tier`, `class`, `subject`, `message`, `confidence`, `classification`,
+ * `severityBand`, `explanation`, `evidenceFingerprint`, `status`, `resolvedAt`, `runs`,
+ * `firstSeenAt`, `lastSeenAt`, plus the three PROVISIONAL refuted-contract keys `documentId`,
+ * `affectedRelationshipIds` and `refutedRelationshipIds` (S1/S3). The optional `prose` provenance
+ * object (provider `db2e29ca`) is appended LAST — after `refutedRelationshipIds` — and only when
+ * the stored value is not null. There is NO `token` and NO `relationshipId` on a finding.
  *
  * All optional because this is the READER's output, not a promise about the producer: read a
  * payload through {@link readContradictionFindings}, and gate any action on the presence of the
@@ -172,6 +176,19 @@ export interface ContradictionFinding {
   readonly affectedRelationshipIds?: readonly string[];
   /** The relationships already retired for this finding (PROVISIONAL, S1/S3), read-only. */
   readonly refutedRelationshipIds?: readonly string[];
+  /**
+   * The prose provenance of a prose contradiction (provider `db2e29ca`), ABSENT when the payload
+   * did not publish an object. Its six keys are all optional; `documentId` preserves `null` only
+   * when the wire sent `null`, and `line` is a finite number (1-based). Appended LAST on the wire.
+   */
+  readonly prose?: {
+    readonly documentId?: string | null;
+    readonly page?: string;
+    readonly line?: number;
+    readonly claim?: string;
+    readonly citation?: string;
+    readonly fragment?: string;
+  };
 }
 
 /**
@@ -282,7 +299,7 @@ export interface ContradictionBlockResolveResult {
 // ---------------------------------------------------------------------------
 
 const THREATS: readonly ContradictionThreat[] = ["HIGH", "MEDIUM", "LOW"];
-const CLASSES: readonly ContradictionClass[] = ["entity", "relationship"];
+const CLASSES: readonly ContradictionClass[] = ["entity", "relationship", "prose"];
 
 /** One payload value as a plain record, or `undefined` when it is not one. */
 function asFields(value: unknown): Record<string, unknown> | undefined {
@@ -340,6 +357,41 @@ function stringListField(
   const value = fields[key];
   if (!Array.isArray(value)) return undefined;
   return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+/**
+ * The prose provenance object of a finding (provider `db2e29ca`), or `undefined` when the payload
+ * did not publish an object at all.
+ *
+ * Reads ONLY the six declared keys (never a spread of the published object): `documentId` is
+ * nullable (a `null` is preserved only when the wire sent `null`), `page`, `claim`, `citation`
+ * and `fragment` are strings, and `line` is a finite number. Any other key inside `prose` is
+ * dropped, and a published empty object stays `{}`.
+ */
+function readProse(value: unknown): ContradictionFinding["prose"] | undefined {
+  const fields = asFields(value);
+  if (fields === undefined) return undefined;
+
+  const prose: {
+    -readonly [K in keyof NonNullable<ContradictionFinding["prose"]>]: NonNullable<
+      ContradictionFinding["prose"]
+    >[K];
+  } = {};
+
+  const documentId = nullableTextField(fields, "documentId");
+  if (documentId !== undefined) prose.documentId = documentId;
+  const page = textField(fields, "page");
+  if (page !== undefined) prose.page = page;
+  const line = numberField(fields, "line");
+  if (line !== undefined) prose.line = line;
+  const claim = textField(fields, "claim");
+  if (claim !== undefined) prose.claim = claim;
+  const citation = textField(fields, "citation");
+  if (citation !== undefined) prose.citation = citation;
+  const fragment = textField(fields, "fragment");
+  if (fragment !== undefined) prose.fragment = fragment;
+
+  return prose;
 }
 
 /** Every readable entry of a payload that should be an array; anything else is an empty list. */
@@ -410,6 +462,9 @@ function readContradictionFinding(value: unknown): ContradictionFinding | undefi
   const refutedRelationshipIds = stringListField(fields, "refutedRelationshipIds");
   if (refutedRelationshipIds !== undefined)
     finding.refutedRelationshipIds = refutedRelationshipIds;
+  // LAST, so the reader's key order is the contract's 21 keys and then `prose`.
+  const prose = readProse(fields.prose);
+  if (prose !== undefined) finding.prose = prose;
 
   return finding;
 }

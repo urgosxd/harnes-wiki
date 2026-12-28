@@ -1582,6 +1582,32 @@ export const INGEST_TEXTS = {
      * publish has no row at all — absence is drawn as absence, never as an invented word.
      */
     lintContradictionsActionsFieldRow: (field: string, value: string) => `${field}: ${value}`,
+    /**
+     * THE PROSE PROVENANCE CHIP, drawn on the provenance block a prose-contradiction finding wears.
+     * `wiki` is glossary vocabulary and stays untranslated.
+     */
+    lintContradictionsActionsProseChip: "wiki",
+    /**
+     * THE PROSE LOCATION: the wire's `page` and `line`, composed by the caller as `page:line` when
+     * both arrived (a lone page or lone line stands alone). `ubicación` is our own label and is
+     * translated; the locator itself is the payload's values verbatim.
+     */
+    lintContradictionsActionsProseLocation: (location: string) => `ubicación: ${location}`,
+    /**
+     * THE PROSE CLAIM, verbatim from the payload. `claim` is the wire field name and stays
+     * untranslated.
+     */
+    lintContradictionsActionsProseClaim: (claim: string) => `claim: ${claim}`,
+    /**
+     * THE PROSE CITATION, verbatim from the payload. `citation` is the wire field name and stays
+     * untranslated.
+     */
+    lintContradictionsActionsProseCitation: (citation: string) => `citation: ${citation}`,
+    /**
+     * THE PROSE FRAGMENT, verbatim from the payload. `fragment` is the wire field name and stays
+     * untranslated.
+     */
+    lintContradictionsActionsProseFragment: (fragment: string) => `fragment: ${fragment}`,
     /** The R3 trigger. `finding` is vocabulary and stays English. */
     lintContradictionsActionsAccept: "Aceptar el finding",
     /** While one request of the row is out: its buttons are disabled and this says why. */

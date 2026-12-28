@@ -119,7 +119,13 @@ export interface IngestClientOptions {
  * `UpstreamResponse`; these interfaces exist so a consumer reads the contract as written.
  */
 
-/** R1: one contradiction finding, exactly the keys the backend publishes. */
+/**
+ * R1: one contradiction finding, exactly the keys the backend publishes.
+ *
+ * `prose` is the optional provenance object (provider `db2e29ca`) appended LAST on the wire —
+ * after `refutedRelationshipIds` — and only when the stored value is not null; its six keys are
+ * all optional.
+ */
 export interface ContradictionFinding {
   stackId: string;
   findingId: string;
@@ -139,6 +145,14 @@ export interface ContradictionFinding {
   runs: unknown;
   firstSeenAt: string;
   lastSeenAt: string;
+  prose?: {
+    documentId?: string | null;
+    page?: string;
+    line?: number;
+    claim?: string;
+    citation?: string;
+    fragment?: string;
+  };
 }
 
 /** R2: the seven literals the resolve act admits, matched case-sensitively and untrimmed. */

@@ -459,3 +459,140 @@ describe("readContradictionBlockResolveResult (R5)", () => {
     }
   });
 });
+
+/**
+ * THE PROSE PROVENANCE CONTRACT (provider `db2e29ca`).
+ *
+ * A prose-contradiction finding carries one optional `prose` object after the contract's 21 keys,
+ * and only when it stores a value that is not null. The reader copies ONLY the six declared keys
+ * of that object (never a spread) and keeps the same rule as every other field: a value whose
+ * wire type contradicts the contract stays ABSENT rather than being coerced, and a published
+ * object — even an empty one — is the object the payload said.
+ */
+describe("prose provenance contract (provider db2e29ca)", () => {
+  const PROSE = {
+    documentId: null,
+    page: "policy",
+    line: 3,
+    claim: "La regla se cumple.",
+    citation: "notes.md:4-5",
+    fragment: "linea uno\nlinea dos",
+  };
+
+  const CONTRACT_KEYS = [
+    "stackId",
+    "findingId",
+    "rule",
+    "threat",
+    "tier",
+    "class",
+    "subject",
+    "message",
+    "confidence",
+    "classification",
+    "severityBand",
+    "explanation",
+    "evidenceFingerprint",
+    "status",
+    "resolvedAt",
+    "runs",
+    "firstSeenAt",
+    "lastSeenAt",
+    "documentId",
+    "affectedRelationshipIds",
+    "refutedRelationshipIds",
+  ];
+
+  // The example JSON from the agreed contract (Pair, provider db2e29ca).
+  const CONTRACT_FINDING = {
+    stackId: "stack-1",
+    findingId: "kgf:0123456789abcdef",
+    rule: "prose-contradiction",
+    threat: "MEDIUM",
+    tier: "provider-judgement",
+    class: "prose",
+    subject: "policy",
+    message: '"La regla se cumple." contradicts "la regla no se cumple"',
+    confidence: 0.8,
+    classification: "contradicted",
+    severityBand: "moderate",
+    explanation: "both cannot hold",
+    evidenceFingerprint: "fp-prose",
+    status: "reported",
+    resolvedAt: null,
+    runs: 1,
+    firstSeenAt: "2026-12-28T00:00:00.000Z",
+    lastSeenAt: "2026-12-28T00:00:00.000Z",
+    documentId: "doc:policy",
+    affectedRelationshipIds: [],
+    refutedRelationshipIds: [],
+    prose: PROSE,
+  };
+
+  it("reads the contract example: the 21 keys in order plus prose last, and round-trips every value", () => {
+    const [reading] = readContradictionFindings([CONTRACT_FINDING]);
+
+    expect(CONTRACT_KEYS).toHaveLength(21);
+    expect(Object.keys(reading ?? {})).toEqual([...CONTRACT_KEYS, "prose"]);
+    expect(Object.keys(reading?.prose ?? {})).toEqual([
+      "documentId",
+      "page",
+      "line",
+      "claim",
+      "citation",
+      "fragment",
+    ]);
+    expect(reading).toEqual(CONTRACT_FINDING);
+    expect(reading?.prose).toEqual(PROSE);
+  });
+
+  it("keeps the complete prose object and drops unknown keys inside prose", () => {
+    const [reading] = readContradictionFindings([
+      { findingId: "f-1", prose: { ...PROSE, extra: "drop me", relationshipId: "r-1" } },
+    ]);
+
+    expect(reading?.prose).toEqual(PROSE);
+    expect("extra" in (reading?.prose ?? {})).toBe(false);
+    expect("relationshipId" in (reading?.prose ?? {})).toBe(false);
+  });
+
+  it("leaves prose absent when omitted or when the wire value is not an object", () => {
+    for (const prose of [undefined, "x", 3, [], null, true]) {
+      const [reading] = readContradictionFindings([
+        prose === undefined ? { findingId: "f-1" } : { findingId: "f-1", prose },
+      ]);
+      expect(reading).toEqual({ findingId: "f-1" });
+      expect("prose" in (reading ?? {})).toBe(false);
+    }
+  });
+
+  it("keeps a published empty prose object as an empty object", () => {
+    const [reading] = readContradictionFindings([{ findingId: "f-1", prose: {} }]);
+
+    expect(reading).toEqual({ findingId: "f-1", prose: {} });
+    expect("prose" in (reading ?? {})).toBe(true);
+  });
+
+  it("preserves prose documentId null and drops mistyped prose values", () => {
+    const [nullable] = readContradictionFindings([
+      { findingId: "f-1", prose: { documentId: null, line: "3" } },
+    ]);
+    expect(nullable?.prose).toEqual({ documentId: null });
+    expect("line" in (nullable?.prose ?? {})).toBe(false);
+
+    const [stringId] = readContradictionFindings([
+      { findingId: "f-2", prose: { documentId: "doc:policy" } },
+    ]);
+    expect(stringId?.prose).toEqual({ documentId: "doc:policy" });
+
+    const [mistyped] = readContradictionFindings([
+      {
+        findingId: "f-3",
+        prose: { documentId: 5, page: 4, line: "3", claim: [], citation: {}, fragment: null },
+      },
+    ]);
+    expect(mistyped?.prose).toEqual({});
+    expect("documentId" in (mistyped?.prose ?? {})).toBe(false);
+    expect("line" in (mistyped?.prose ?? {})).toBe(false);
+  });
+});

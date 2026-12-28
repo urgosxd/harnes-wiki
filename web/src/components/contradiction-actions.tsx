@@ -61,6 +61,15 @@
  * array is drawn as the empty list it is, while an ABSENT key has no row at all. Nothing here
  * derives an id list from the payload: the wire's value is the value on screen.
  *
+ * ## A prose contradiction carries its provenance in its own block (provider `db2e29ca`)
+ *
+ * A finding wears the prose provenance block when `rule === "prose-contradiction"` OR when the
+ * reader published a `prose` object — exactly those two triggers and no third. The block draws the
+ * `wiki` chip plus the composed `page:line` location, `claim`, `citation` and `fragment`, each
+ * ONLY when present and never `null`/`undefined`. Its elements have their own testids and never
+ * reuse the flat field rows' one. No control is added: the existing resolve, refute and accept
+ * actions already work on a prose finding, and nothing here calls a prose-audit route.
+ *
  * ## The HIGH half is a QUARANTINE, and it is only requested when one exists
  *
  * A HIGH finding is not resolved by picking an action: the compile QUARANTINES it, and the block
@@ -569,6 +578,19 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
             const refuteState = findingId === undefined ? undefined : refuteStates[findingId];
             const refutePending = refuteState?.kind === "pending";
             const rowBusy = pending || refutePending;
+            /** The prose provenance, when the payload published one (provider `db2e29ca`). */
+            const prose = finding.prose;
+            /** `page:line` when both arrived; a lone page or lone line stands alone. */
+            const proseLocation =
+              prose === undefined
+                ? undefined
+                : prose.page !== undefined && prose.line !== undefined
+                  ? `${prose.page}:${prose.line}`
+                  : prose.page !== undefined
+                    ? prose.page
+                    : prose.line !== undefined
+                      ? `${prose.line}`
+                      : undefined;
 
             return (
               <li
@@ -684,6 +706,46 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
                     </span>
                   )}
                 </SpacedParts>
+
+                {/*
+                  THE PROSE PROVENANCE (provider db2e29ca): drawn when the rule IS
+                  `prose-contradiction` or when the payload published a `prose` object — those
+                  two triggers and no third. Each datum is present only when published, never
+                  `null`/`undefined`, and none reuses the flat field rows' testid.
+                */}
+                {(finding.rule === "prose-contradiction" || finding.prose != null) && (
+                  <div
+                    className="contradiction-actions__fields"
+                    data-testid="contradiction-actions-prose"
+                  >
+                    <span
+                      className="contradiction-actions__badge"
+                      data-testid="contradiction-actions-prose-chip"
+                    >
+                      {ingestText("lintContradictionsActionsProseChip")}
+                    </span>
+                    {proseLocation !== undefined && (
+                      <span data-testid="contradiction-actions-prose-location">
+                        {ingestText("lintContradictionsActionsProseLocation")(proseLocation)}
+                      </span>
+                    )}
+                    {prose?.claim !== undefined && (
+                      <span data-testid="contradiction-actions-prose-claim">
+                        {ingestText("lintContradictionsActionsProseClaim")(prose.claim)}
+                      </span>
+                    )}
+                    {prose?.citation !== undefined && (
+                      <span data-testid="contradiction-actions-prose-citation">
+                        {ingestText("lintContradictionsActionsProseCitation")(prose.citation)}
+                      </span>
+                    )}
+                    {prose?.fragment !== undefined && (
+                      <span data-testid="contradiction-actions-prose-fragment">
+                        {ingestText("lintContradictionsActionsProseFragment")(prose.fragment)}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {/*
                   The controls: ONLY for an ACTIONABLE MEDIUM finding that published a
