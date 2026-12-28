@@ -207,14 +207,19 @@ export interface ContradictionRouteDeps {
   documents?: ContradictionDocumentStore;
 }
 
-/** R2's resolve literals, exactly and case-sensitively. */
-const RESOLVE_STATUSES = [
+/**
+ * R2's resolve literals, exactly and case-sensitively, in the provider's order.
+ *
+ * Exported so the parity contract test (S5) can pin it against the web enum.
+ */
+export const RESOLVE_STATUSES = [
   "keep_both",
   "mark_disputed",
   "supersede",
   "reject_claim",
   "request_more_evidence",
   "human_review",
+  "refuted",
 ] as const;
 
 /** R4's `?status=` filter literals. */
@@ -256,6 +261,37 @@ function requireRawString(raw: unknown, code: string, label: string): string {
     throw new HttpError(400, code, `${label} must be a non-empty string`);
   }
   return raw;
+}
+
+/**
+ * Refuse a missing, non-string or blank string before any upstream call.
+ *
+ * The accepted value is returned RAW, never trimmed: the route forwards what the caller sent.
+ */
+function requireNonBlankString(raw: unknown, code: string, label: string): string {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    throw new HttpError(400, code, `${label} must be a non-blank string`);
+  }
+  return raw;
+}
+
+/**
+ * Validate an OPTIONAL array of strings before any upstream call.
+ *
+ * Absent stays absent (returned `undefined`); present must be an array whose every entry is a
+ * string. An empty array is admitted and passed through: the domain refusal belongs to the
+ * provider, not to this proxy. Values travel RAW, never trimmed.
+ */
+function optionalStringArray(
+  raw: unknown,
+  code: string,
+  label: string,
+): readonly string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== "string")) {
+    throw new HttpError(400, code, `${label} must be an array of strings`);
+  }
+  return raw as readonly string[];
 }
 
 /** A JSON body read as a key bag; anything else is an empty one (every field then missing). */
@@ -387,9 +423,24 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
     const stackId = ctx.params.stackId ?? "";
     const findingId = ctx.params.findingId ?? "";
     const body = asRecord(await ctx.body());
-    const input: ResolveContradictionInput = {
-      status: requireEnumField(body.status, "invalid_status", "status", RESOLVE_STATUSES),
-    };
+    const status = requireEnumField(body.status, "invalid_status", "status", RESOLVE_STATUSES);
+    // Conditional body validation: ONLY `refuted` carries `reason`, `actor` and the optional
+    // `refutedBy`; for the other six statuses the body stays `{ status }` alone and unknown
+    // keys are dropped exactly as before. Everything here happens BEFORE any upstream call.
+    let input: ResolveContradictionInput;
+    if (status === "refuted") {
+      const reason = requireNonBlankString(body.reason, "invalid_reason", "reason");
+      const actor = requireNonBlankString(body.actor, "invalid_actor", "actor");
+      const refutedBy = optionalStringArray(body.refutedBy, "invalid_refuted_by", "refutedBy");
+      input = {
+        status,
+        reason,
+        actor,
+        ...(refutedBy === undefined ? {} : { refutedBy }),
+      };
+    } else {
+      input = { status };
+    }
     await forward(ctx.res, (c) => c.resolveContradiction(stackId, findingId, input));
   });
 

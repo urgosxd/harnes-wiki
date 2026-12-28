@@ -1,9 +1,12 @@
 import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { IngestClient } from "../src/ingest/client.ts";
-import { registerContradictionRoutes } from "../src/api/contradiction-routes.ts";
+import { registerContradictionRoutes, RESOLVE_STATUSES } from "../src/api/contradiction-routes.ts";
 import { createRouter } from "../src/http/router.ts";
 import { createAuthenticator } from "../src/http/auth.ts";
 
@@ -30,6 +33,17 @@ import { createAuthenticator } from "../src/http/auth.ts";
 
 const USER = "test-user";
 const TOKEN = "test-token-value-1234";
+
+// S5: the parity contract reads the web file from the checkout, the established cross-tree
+// contract pattern (`feature-doc.test.ts`): there is no root workspace and the web CI image
+// carries no server tree, so the server side is the only place the two files can meet.
+const REPO_ROOT =
+  process.env.CI_REPO_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const WEB_CONTRADICTIONS = join(REPO_ROOT, "web", "src", "lib", "contradictions.ts");
+const inCheckout = existsSync(WEB_CONTRADICTIONS);
+const skipParity = inCheckout
+  ? false
+  : "needs the repository checkout (web/src/lib/contradictions.ts)";
 
 interface SeenRequest {
   method: string;
@@ -320,6 +334,292 @@ describe("the contradiction actions proxy", () => {
       assert.equal(res.status, next.status, next.text);
       assert.equal(res.text, next.text);
     }
+  });
+
+  test("R2 refuses a status outside the seven literals, naming refuted, with zero upstream calls", async () => {
+    const before = host.seen.length;
+    const res = await call({
+      method: "POST",
+      path: "/stacks/s1/contradictions/f1/resolve",
+      body: { status: "reported" },
+    });
+    assert.equal(res.status, 400);
+    const parsed = res.body as { error?: string; message?: string };
+    assert.equal(parsed.error, "invalid_status");
+    for (const literal of [
+      "keep_both",
+      "mark_disputed",
+      "supersede",
+      "reject_claim",
+      "request_more_evidence",
+      "human_review",
+      "refuted",
+    ]) {
+      assert.ok(
+        (parsed.message ?? "").includes(JSON.stringify(literal)),
+        `message quotes ${literal}`,
+      );
+    }
+    assert.equal(host.seen.length, before, "zero upstream requests");
+  });
+
+  test("R2 refuted refusals are local 400s with zero upstream calls", async () => {
+    const cases: ReadonlyArray<readonly [string, unknown, string, string]> = [
+      ["missing reason", { status: "refuted", actor: "u1" }, "invalid_reason", "reason must be a non-blank string"],
+      ["blank reason", { status: "refuted", reason: "   ", actor: "u1" }, "invalid_reason", "reason must be a non-blank string"],
+      ["non-string reason", { status: "refuted", reason: 5, actor: "u1" }, "invalid_reason", "reason must be a non-blank string"],
+      ["missing actor", { status: "refuted", reason: "stale" }, "invalid_actor", "actor must be a non-blank string"],
+      ["blank actor", { status: "refuted", reason: "stale", actor: " " }, "invalid_actor", "actor must be a non-blank string"],
+      ["non-string actor", { status: "refuted", reason: "stale", actor: null }, "invalid_actor", "actor must be a non-blank string"],
+      ["refutedBy not an array", { status: "refuted", reason: "stale", actor: "u1", refutedBy: "rel-1" }, "invalid_refuted_by", "refutedBy must be an array of strings"],
+      ["refutedBy null", { status: "refuted", reason: "stale", actor: "u1", refutedBy: null }, "invalid_refuted_by", "refutedBy must be an array of strings"],
+      ["refutedBy non-string element", { status: "refuted", reason: "stale", actor: "u1", refutedBy: ["rel-1", 2] }, "invalid_refuted_by", "refutedBy must be an array of strings"],
+    ];
+    for (const [label, body, code, message] of cases) {
+      const before = host.seen.length;
+      const res = await call({
+        method: "POST",
+        path: "/stacks/s1/contradictions/f1/resolve",
+        body,
+      });
+      assert.equal(res.status, 400, label);
+      const parsed = res.body as { error?: string; message?: string };
+      assert.equal(parsed.error, code, label);
+      assert.equal(parsed.message, message, label);
+      assert.equal(host.seen.length, before, `${label}: zero upstream requests`);
+    }
+  });
+
+  test("R2 keeps the other six statuses unchanged: only {status} is forwarded and no refuted validation fires", async () => {
+    const statuses = [
+      "keep_both",
+      "mark_disputed",
+      "supersede",
+      "reject_claim",
+      "request_more_evidence",
+      "human_review",
+    ];
+    for (const status of statuses) {
+      host.next = { status: 200, text: `{"outcome":"resolved","status":"${status}"}` };
+      const before = host.seen.length;
+      const res = await call({
+        method: "POST",
+        path: "/stacks/s1/contradictions/f1/resolve",
+        body: { status, reason: "dropped", actor: "dropped", refutedBy: ["x"] },
+      });
+      assert.equal(res.status, 200, status);
+      const seen = host.seen[before];
+      assert.equal(seen?.body, JSON.stringify({ status }), status);
+      assert.deepEqual(Object.keys(JSON.parse(seen?.body ?? "null")), ["status"], status);
+    }
+    // Refuted-only validation must not fire for the six: even refuted-invalid values are dropped.
+    host.next = { status: 200, text: "{}" };
+    const before = host.seen.length;
+    const res = await call({
+      method: "POST",
+      path: "/stacks/s1/contradictions/f1/resolve",
+      body: { status: "supersede", reason: "", actor: "   ", refutedBy: "not-an-array" },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(host.seen.length - before, 1);
+    assert.equal(host.seen[before]?.body, JSON.stringify({ status: "supersede" }));
+  });
+
+  test("R2 refuted forwards {status, reason, actor} with no refutedBy key when absent", async () => {
+    host.next = { status: 200, text: "{}" };
+    const before = host.seen.length;
+    const res = await call({
+      method: "POST",
+      path: "/stacks/s1/contradictions/f1/resolve",
+      body: { status: "refuted", reason: "stale", actor: "u1" },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(host.seen.length - before, 1);
+    const seen = host.seen[before];
+    assert.equal(seen?.body, JSON.stringify({ status: "refuted", reason: "stale", actor: "u1" }));
+    const parsed = JSON.parse(seen?.body ?? "null") as Record<string, unknown>;
+    assert.deepEqual(Object.keys(parsed), ["status", "reason", "actor"]);
+    assert.equal("refutedBy" in parsed, false, "no refutedBy key when absent");
+
+    // Admitted strings travel RAW, never trimmed.
+    const beforeRaw = host.seen.length;
+    const raw = await call({
+      method: "POST",
+      path: "/stacks/s1/contradictions/f1/resolve",
+      body: { status: "refuted", reason: "  stale  ", actor: " u1 " },
+    });
+    assert.equal(raw.status, 200);
+    assert.equal(
+      host.seen[beforeRaw]?.body,
+      JSON.stringify({ status: "refuted", reason: "  stale  ", actor: " u1 " }),
+    );
+  });
+
+  test("R2 refuted forwards refutedBy when present, preserving the array and an empty one", async () => {
+    host.next = { status: 200, text: "{}" };
+    const before = host.seen.length;
+    const res = await call({
+      method: "POST",
+      path: "/stacks/s1/contradictions/f1/resolve",
+      body: { status: "refuted", reason: "stale", actor: "u1", refutedBy: ["rel-1", "rel-2"] },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(host.seen.length - before, 1);
+    const seen = host.seen[before];
+    assert.equal(
+      seen?.body,
+      JSON.stringify({ status: "refuted", reason: "stale", actor: "u1", refutedBy: ["rel-1", "rel-2"] }),
+    );
+    assert.deepEqual(
+      (JSON.parse(seen?.body ?? "null") as { refutedBy?: unknown }).refutedBy,
+      ["rel-1", "rel-2"],
+    );
+
+    // An empty array is passed through so the provider owns the domain refusal.
+    const beforeEmpty = host.seen.length;
+    const empty = await call({
+      method: "POST",
+      path: "/stacks/s1/contradictions/f1/resolve",
+      body: { status: "refuted", reason: "stale", actor: "u1", refutedBy: [] },
+    });
+    assert.equal(empty.status, 200);
+    assert.equal(
+      host.seen[beforeEmpty]?.body,
+      JSON.stringify({ status: "refuted", reason: "stale", actor: "u1", refutedBy: [] }),
+    );
+  });
+
+  test("R2 refuted real flow: 200 keeps every provider key including refutedRelationshipIds", async () => {
+    const text =
+      '{"outcome":"resolved","findingId":"f1","status":"refuted","reason":"resolved",' +
+      '"resolvedAt":"2026-01-02T00:00:00.000Z","message":"finding refuted",' +
+      '"refutedRelationshipIds":["rel-1"]}';
+    host.next = { status: 200, text };
+    const before = host.seen.length;
+    const res = await call({
+      method: "POST",
+      path: "/stacks/s1/contradictions/f1/resolve",
+      body: { status: "refuted", reason: "stale", actor: "u1" },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.text, text, "byte-identical provider body");
+    assert.equal(host.seen.length - before, 1);
+    assert.equal(
+      host.seen[before]?.body,
+      JSON.stringify({ status: "refuted", reason: "stale", actor: "u1" }),
+    );
+    const parsed = res.body as Record<string, unknown>;
+    assert.deepEqual(parsed.refutedRelationshipIds, ["rel-1"]);
+    assert.deepEqual(Object.keys(parsed), [
+      "outcome",
+      "findingId",
+      "status",
+      "reason",
+      "resolvedAt",
+      "message",
+      "refutedRelationshipIds",
+    ]);
+  });
+
+  test("R2 refuted upstream refusals pass through verbatim, never wrapped into {error, message}", async () => {
+    const refusals: ReadonlyArray<{ status: number; text: string; code: string }> = [
+      {
+        status: 422,
+        text: '{"detail":"the finding does not affect relationship rel-9: not_an_affected_relationship"}',
+        code: "not_an_affected_relationship",
+      },
+      {
+        status: 422,
+        text: '{"detail":"refuted requires at least one refutedBy relationship: refuted_by_required"}',
+        code: "refuted_by_required",
+      },
+      {
+        status: 409,
+        text: '{"detail":"the finding carries no refutable claim: no_refutable_claim"}',
+        code: "no_refutable_claim",
+      },
+      {
+        status: 409,
+        text: '{"detail":"Finding \'f1\' is already resolved as refuted"}',
+        code: "already resolved as refuted",
+      },
+      {
+        status: 404,
+        text: '{"detail":"Finding \'f1\' not found"}',
+        code: "Finding 'f1' not found",
+      },
+      {
+        status: 404,
+        text: '{"detail":"Stack \'s1\' not found"}',
+        code: "Stack 's1' not found",
+      },
+    ];
+    for (const refusal of refusals) {
+      host.next = { status: refusal.status, text: refusal.text };
+      const before = host.seen.length;
+      const res = await call({
+        method: "POST",
+        path: "/stacks/s1/contradictions/f1/resolve",
+        body: { status: "refuted", reason: "stale", actor: "u1" },
+      });
+      assert.equal(res.status, refusal.status, refusal.text);
+      assert.equal(res.text, refusal.text, "byte-identical provider body");
+      const parsed = res.body as { detail?: string; error?: string; message?: string };
+      assert.ok((parsed.detail ?? "").includes(refusal.code), refusal.code);
+      assert.equal("error" in parsed, false, "not wrapped into {error, message}");
+      assert.equal("message" in parsed, false, "not wrapped into {error, message}");
+      assert.deepEqual(Object.keys(parsed), ["detail"], refusal.text);
+      assert.equal(host.seen.length - before, 1, refusal.text);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // S5 — enum parity contract: the web resolve enum and the BFF resolve enum
+  // ---------------------------------------------------------------------------
+
+  test(
+    "S5: the BFF resolve enum matches the web resolve enum, literals and order included",
+    { skip: skipParity },
+    () => {
+      const source = readFileSync(WEB_CONTRADICTIONS, "utf8");
+      const block = /export const CONTRADICTION_RESOLVE_STATUSES = \[([\s\S]*?)\] as const;/.exec(
+        source,
+      );
+      assert.ok(block, "the web resolve enum is declared as a literal array");
+      const webStatuses = [...(block[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+      assert.deepEqual([...RESOLVE_STATUSES], webStatuses);
+    },
+  );
+
+  test("Verify: non-object bodies, object refutedBy and tab-only blanks stay local 400s (S1)", async () => {
+    const cases: ReadonlyArray<readonly [string, unknown, string, string]> = [
+      ["array body", [], "invalid_status", "status must be exactly "],
+      ["null body", null, "invalid_status", "status must be exactly "],
+      ["refutedBy object", { status: "refuted", reason: "r", actor: "a", refutedBy: {} }, "invalid_refuted_by", "refutedBy must be an array of strings"],
+      ["tab-newline reason", { status: "refuted", reason: "\t\n", actor: "a" }, "invalid_reason", "reason must be a non-blank string"],
+    ];
+    for (const [label, body, code, prefix] of cases) {
+      const before = host.seen.length;
+      const res = await call({ method: "POST", path: "/stacks/s1/contradictions/f1/resolve", body });
+      assert.equal(res.status, 400, label);
+      const parsed = res.body as { error?: string; message?: string };
+      assert.equal(parsed.error, code, label);
+      assert.ok((parsed.message ?? "").startsWith(prefix), label);
+      assert.equal(host.seen.length, before, `${label}: zero upstream`);
+    }
+  });
+
+  test("Verify: IngestClient omits explicitly undefined optional keys (S2)", async () => {
+    host.next = { status: 200, text: "{}" };
+    const before = host.seen.length;
+    const client = new IngestClient({ baseUrl: host.baseUrl, timeoutMs: 2000 });
+    await client.resolveContradiction("s1", "f1", {
+      status: "keep_both",
+      reason: undefined as never,
+      actor: undefined as never,
+      refutedBy: undefined as never,
+    });
+    assert.equal(host.seen[before]?.body, JSON.stringify({ status: "keep_both" }));
   });
 
   // ---------------------------------------------------------------------------

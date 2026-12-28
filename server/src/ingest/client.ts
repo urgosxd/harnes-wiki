@@ -141,18 +141,26 @@ export interface ContradictionFinding {
   lastSeenAt: string;
 }
 
-/** R2: the six literals the resolve act admits, matched case-sensitively and untrimmed. */
+/** R2: the seven literals the resolve act admits, matched case-sensitively and untrimmed. */
 export type ContradictionResolveStatus =
   | "keep_both"
   | "mark_disputed"
   | "supersede"
   | "reject_claim"
   | "request_more_evidence"
-  | "human_review";
+  | "human_review"
+  | "refuted";
 
-/** R2 request body: `status` ALONE — no `reason`, no `actor`. */
+/**
+ * R2 request body: `status` always; `reason` and `actor` are required only for `refuted`, and
+ * `refutedBy` is its optional array of relationship ids. For the other six statuses the route
+ * supplies `status` ALONE and these optional keys stay absent.
+ */
 export interface ResolveContradictionInput {
   status: ContradictionResolveStatus;
+  reason?: string;
+  actor?: string;
+  refutedBy?: readonly string[];
 }
 
 /** R2 200 payload. */
@@ -540,7 +548,11 @@ export class IngestClient {
     return this.request("GET", `/stacks/${encodeURIComponent(stackId)}/contradictions`);
   }
 
-  /** R2: `POST /stacks/:stackId/contradictions/:findingId/resolve`, body `{ status }` only. */
+  /**
+   * R2: `POST /stacks/:stackId/contradictions/:findingId/resolve`, body `{ status, reason?,
+   * actor?, refutedBy? }` with conditional spread: an optional key is sent only when the route
+   * supplied it, never as `key: undefined`.
+   */
   async resolveContradiction(
     stackId: string,
     findingId: string,
@@ -549,7 +561,12 @@ export class IngestClient {
     return this.request(
       "POST",
       `/stacks/${encodeURIComponent(stackId)}/contradictions/${encodeURIComponent(findingId)}/resolve`,
-      { status: input.status },
+      {
+        status: input.status,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.actor === undefined ? {} : { actor: input.actor }),
+        ...(input.refutedBy === undefined ? {} : { refutedBy: input.refutedBy }),
+      },
     );
   }
 
