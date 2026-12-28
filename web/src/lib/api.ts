@@ -38,6 +38,13 @@ import {
   type SourceDocument,
   type StackRelationship,
 } from "./relationships.ts";
+import {
+  readCompileJob,
+  readCompileJobAccepted,
+  readCompileJobs,
+  type CompileJob,
+  type CompileJobAccepted,
+} from "./compile-job.ts";
 
 // The two 200 shapes the document source update call answers (`documentId`, `sourceHash`, `chunks`,
 // `retiredEdges` and its edge rows) live in `relationships.ts` with the other tolerant readers;
@@ -1056,6 +1063,66 @@ export class ApiClient {
     await this.request("POST", `/stacks/${encodeURIComponent(stackId)}/lint-kg`, undefined, {
       errorMapper: (response) => this.sourceUpdateErrorFrom(response),
     });
+  }
+
+  /**
+   * Ask the service to start a compile job for this Stack (compile-job-consumer S3).
+   *
+   * `POST /stacks/:stackId/compile-jobs` is OUR BFF route (the `/api` prefix is added by
+   * nginx/vite), in the same `/stacks/*` family as `compileStackKg`: ONE encoded Stack path
+   * segment — never an `x-stack-id` header — and NO BODY AT ALL, so no `content-type` is sent.
+   *
+   * The 202 body is read through `readCompileJobAccepted`, which answers `undefined` when the
+   * payload carries no readable non-blank `jobId` — the caller reads that as "no compile job was
+   * accepted" instead of an invented identity. A body that does not parse also answers `undefined`,
+   * never a throw. Refusals go through the shared KG envelope mapper, so `409 busy`, `404` and
+   * `501` reach the caller as `ApiError` with the server's status verbatim.
+   */
+  async createCompileJob(stackId: string): Promise<CompileJobAccepted | undefined> {
+    const response = await this.request(
+      "POST",
+      `/stacks/${encodeURIComponent(stackId)}/compile-jobs`,
+      undefined,
+      { errorMapper: (response) => this.sourceUpdateErrorFrom(response) },
+    );
+    const body: unknown = await response.json().catch(() => undefined);
+    return readCompileJobAccepted(body);
+  }
+
+  /**
+   * List this Stack's compile jobs (compile-job-consumer S3).
+   *
+   * Same family and same rules as `createCompileJob`: one encoded Stack segment, no body, no
+   * `x-stack-id`, shared envelope mapper for refusals. `readCompileJobs` answers `undefined` for a
+   * body that does not parse or carries no `jobs` array — never a fabricated empty list.
+   */
+  async listCompileJobs(stackId: string): Promise<CompileJob[] | undefined> {
+    const response = await this.request(
+      "GET",
+      `/stacks/${encodeURIComponent(stackId)}/compile-jobs`,
+      undefined,
+      { errorMapper: (response) => this.sourceUpdateErrorFrom(response) },
+    );
+    const body: unknown = await response.json().catch(() => undefined);
+    return readCompileJobs(body);
+  }
+
+  /**
+   * Read one compile job (compile-job-consumer S3).
+   *
+   * Both ids travel as their own percent-encoded path segments (never a query string), same family
+   * rules as the other two: no body, no `x-stack-id`, shared envelope mapper. `readCompileJob`
+   * answers `undefined` for a body that does not parse or carries no readable `jobId`.
+   */
+  async getCompileJob(jobId: string, stackId: string): Promise<CompileJob | undefined> {
+    const response = await this.request(
+      "GET",
+      `/stacks/${encodeURIComponent(stackId)}/compile-jobs/${encodeURIComponent(jobId)}`,
+      undefined,
+      { errorMapper: (response) => this.sourceUpdateErrorFrom(response) },
+    );
+    const body: unknown = await response.json().catch(() => undefined);
+    return readCompileJob(body);
   }
 
   /**
