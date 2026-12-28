@@ -20,6 +20,7 @@ import {
 } from "../lib/use-ingest.ts";
 import { ContradictionActions } from "./contradiction-actions.tsx";
 import { CorpusLintPanel } from "./corpus-lint-panel.tsx";
+import { CompileJobView } from "./CompileJobView.tsx";
 import { EntityOverrides } from "./entity-overrides.tsx";
 import { IngestJobView } from "./IngestJobView.tsx";
 import { SpacedParts } from "./spaced-parts.tsx";
@@ -575,22 +576,28 @@ function LocalRecompileRow({ entry }: { entry: LocalRecompileEntry }): ReactElem
 }
 
 /**
- * THE RENDER DECIDER OF ONE ROW OF THE RECENT LIST (local-recompile-entry S8).
+ * THE RENDER DECIDER OF ONE ROW OF THE RECENT LIST (local-recompile-entry S8; compile-job-consumer
+ * S5).
  *
- * The list is a local discriminated union — a server `IngestJob` row or the local recompile entry —
- * and this `switch` is the ONE place that decides which is drawn. The server branch keeps exactly
- * the row it always drew (its `describeJob` summary, its id and its `follow()` control); the local
- * branch cannot reach `follow()`, `isJobSettled` or `mostRecentlyUpdatedRunning`, because the
- * entry it receives carries no job id and no status pair.
+ * The list is a local discriminated union — a server `IngestJob` row, a Stack compile-job row or
+ * the local recompile entry — and this `switch` is the ONE place that decides which is drawn. The
+ * server branch keeps exactly the row it always drew (its `describeJob` summary, its id and its
+ * `follow()` control), the compile branch is the SAME clickable shape carrying the compile job id
+ * and status text, and the local branch cannot reach `follow()`, `isJobSettled` or
+ * `mostRecentlyUpdatedRunning`, because the entry it receives carries no job id and no status pair.
  */
 function JobListRow({
   entry,
   activeId,
+  selectedCompileJobId,
   onFollow,
+  onFollowCompileJob,
 }: {
   entry: JobListEntry;
   activeId: string | null;
+  selectedCompileJobId: string | null;
   onFollow(id: string): void;
+  onFollowCompileJob(id: string): void;
 }): ReactElement {
   switch (entry.kind) {
     case "localRecompile":
@@ -613,6 +620,32 @@ function JobListRow({
               {!isJobSettled(job) && (
                 <span className="job-list__live">{ingestText("live")}</span>
               )}
+            </span>
+          </button>
+        </li>
+      );
+    }
+    case "compileJob": {
+      const job = entry.job;
+      return (
+        <li>
+          <button
+            type="button"
+            className={`job-list__row${
+              job.jobId === selectedCompileJobId ? " job-list__row--active" : ""
+            }`}
+            data-testid="compile-job-row"
+            data-compile-job-id={job.jobId}
+            onClick={() => onFollowCompileJob(job.jobId)}
+          >
+            <span className="job-list__summary">{ingestText("compileJobTitle")}</span>
+            <span className="job-list__meta">
+              <code>{job.jobId}</code>
+              {/* The status token the payload published, verbatim; an absent one states the
+                  absence in words instead of inventing a state. */}
+              <span className="job-list__status">
+                {job.status ?? ingestText("compileJobStatusNotReported")}
+              </span>
             </span>
           </button>
         </li>
@@ -648,6 +681,15 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
    */
   const [updateOpenId, setUpdateOpenId] = useState<string | null>(null);
   /**
+   * WHICH COMPILE JOB IS OPEN IN THE DETAIL PANE (compile-job-consumer S5).
+   *
+   * The compile row is clickable, so the panel holds the selected row's job id — never a copy of
+   * the job. The job drawn is the hook's live `activeCompileJob` when its id matches the selection
+   * and otherwise the row's own snapshot from the compile list, so nothing is ever fabricated. A
+   * selection of an ingest row clears it, keeping the two detail views exclusive branches.
+   */
+  const [selectedCompileJobId, setSelectedCompileJobId] = useState<string | null>(null);
+  /**
    * HOW MANY TIMES THIS PANEL DECLARED THE FINDINGS STALE (recompile-todo S7).
    *
    * One counter for two triggers: a settled «Recompilar todo» sequence (the hook's monotonic
@@ -676,7 +718,33 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
    * todo» entries are derived beside it, so the 5 s poll cannot erase them and the empty state is
    * decided on the merged length.
    */
-  const jobList = jobListEntries(ingest.jobs, ingest.localRecompiles);
+  const jobList = jobListEntries(ingest.jobs, ingest.localRecompiles, ingest.compileJobs);
+
+  /**
+   * THE SELECTED COMPILE JOB, read from the TWO sources the panel already holds (S5).
+   *
+   * The hook's live snapshot wins only when its `jobId` matches the selected row; otherwise the
+   * row's own snapshot is what is on screen. When neither names the selection (the row vanished
+   * from the last readable list and the follow has nothing), `undefined` is kept — no job is
+   * fabricated.
+   */
+  const selectedCompileJob =
+    selectedCompileJobId === null
+      ? undefined
+      : ingest.activeCompileJob?.jobId === selectedCompileJobId
+        ? ingest.activeCompileJob
+        : (ingest.compileJobs ?? []).find((job) => job.jobId === selectedCompileJobId);
+
+  /**
+   * OPEN A COMPILE ROW: select it for the detail pane AND follow the job (S5).
+   *
+   * The follow is scoped to the Stack every write on this panel belongs to (`resolvedStackId`);
+   * with no Stack resolved nothing is followed, and the row's snapshot is still shown honestly.
+   */
+  const openCompileJob = (jobId: string): void => {
+    setSelectedCompileJobId(jobId);
+    if (stackId !== null) void ingest.followCompileJob?.(jobId, stackId);
+  };
 
   /*
     The list refreshes on an interval only while this panel is on screen. The hook cannot
@@ -1112,10 +1180,23 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
             <ul className="job-list">
               {jobList.map((entry) => (
                 <JobListRow
-                  key={entry.kind === "job" ? entry.job.id : entry.entry.key}
+                  key={
+                    entry.kind === "job"
+                      ? entry.job.id
+                      : entry.kind === "compileJob"
+                        ? entry.job.jobId
+                        : entry.entry.key
+                  }
                   entry={entry}
                   activeId={ingest.activeId}
-                  onFollow={(id) => ingest.follow(id)}
+                  selectedCompileJobId={selectedCompileJobId}
+                  onFollow={(id) => {
+                    // Selecting an ingest job is the other exclusive detail branch: the compile
+                    // selection ends here so IngestJobView is the one on screen.
+                    setSelectedCompileJobId(null);
+                    ingest.follow(id);
+                  }}
+                  onFollowCompileJob={openCompileJob}
                 />
               ))}
             </ul>
@@ -1123,7 +1204,9 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         </section>
 
         <section className="jobs-panel__detail" aria-label={ingestText("jobDetailLabel")}>
-          {active ? (
+          {selectedCompileJob !== undefined ? (
+            <CompileJobView job={selectedCompileJob} />
+          ) : active ? (
             <>
               {/*
                 The operator controls, for the job ON SCREEN and no other.

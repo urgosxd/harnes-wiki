@@ -122,6 +122,17 @@ const COMPILE_JOB_TERMINAL_STATUSES: ReadonlySet<CompileJobStatus> = new Set([
   "failed",
 ]);
 
+/**
+ * The statuses that leave a compile job still moving (`compile-job-consumer` S5).
+ *
+ * Only a readable compile list holding at least one of these earns a list re-poll: an empty or
+ * all-terminal list creates NO timer, so a host with no compile jobs is never asked on a cadence.
+ */
+const PENDING_COMPILE_JOB_STATUSES: ReadonlySet<CompileJobStatus> = new Set([
+  "queued",
+  "running",
+]);
+
 /** The next wait in the 3-5 s curve: grow by half, never above the ceiling. */
 function nextCompileJobPollDelay(current: number): number {
   return Math.min(COMPILE_JOB_POLL_MAX_MS, Math.ceil(current * 1.5));
@@ -652,33 +663,40 @@ export interface LocalRecompileEntry {
 }
 
 /**
- * ONE ROW OF THE LIST THE PANEL RENDERS: a server job, or the local recompile entry.
+ * ONE ROW OF THE LIST THE PANEL RENDERS: a server ingest job, a compile job, or the local
+ * recompile entry.
  *
  * A discriminated union on purpose, so the render decider in the panel can never treat the local
  * entry as an `IngestJob`: it has no `id`, no status pair, and nothing to follow. The server's own
- * rows stay `IngestJob` untouched, and the empty state is decided on the MERGED list's length.
+ * ingest rows stay `IngestJob` untouched, the compile rows carry the tolerant `CompileJob`, and
+ * the empty state is decided on the MERGED list's length.
  */
 export type JobListEntry =
   | { readonly kind: "job"; readonly job: IngestJob }
+  | { readonly kind: "compileJob"; readonly job: CompileJob }
   | { readonly kind: "localRecompile"; readonly entry: LocalRecompileEntry };
 
 /**
- * THE MERGED LIST: the local entries and the server's jobs, in that order.
+ * THE MERGED LIST: the local entries, the server's ingest jobs, and the Stack's compile jobs, in
+ * that order.
  *
- * Derived on every render from two separate sources — the local entry never lives inside
- * `jobs` — so the 5 s `refreshList` poll, which only ever writes `setJobs`, cannot erase it
- * (local-recompile-entry S2). A hand-built result object that predates the entry passes
- * `undefined`, which merges as no local rows.
+ * Derived on every render from three separate sources — the local entry never lives inside
+ * `jobs`, and the compile list is its own read — so the 5 s `refreshList` poll, which only ever
+ * writes `setJobs`, cannot erase the local entry (local-recompile-entry S2). A hand-built result
+ * object that predates the entry passes `undefined`, which merges as no local rows; a caller with
+ * no compile list passes `undefined` too, which merges as no compile rows.
  */
 export function jobListEntries(
   jobs: readonly IngestJob[],
   localRecompiles: readonly LocalRecompileEntry[] | undefined,
+  compileJobs: readonly CompileJob[] | undefined = undefined,
 ): JobListEntry[] {
   return [
     ...(localRecompiles ?? []).map(
       (entry): JobListEntry => ({ kind: "localRecompile", entry }),
     ),
     ...jobs.map((job): JobListEntry => ({ kind: "job", job })),
+    ...(compileJobs ?? []).map((job): JobListEntry => ({ kind: "compileJob", job })),
   ];
 }
 
@@ -795,6 +813,18 @@ export interface UseIngestResult {
    * type; the hook always sets it.
    */
   activeCompileJob?: CompileJob | undefined;
+  /**
+   * THE STACK'S COMPILE-JOB LIST (compile-job-consumer S5): the latest readable answer to
+   * `GET /stacks/:stackId/compile-jobs`, `[]` until one arrives.
+   *
+   * Read ONCE when the panel opens and whenever the Stack changes, from its own GET beside the
+   * ingest list. Re-read on the list cadence ONLY while a readable job is `queued` or `running`;
+   * an empty or all-terminal list creates no timer at all. A refusal (404 from a host without the
+   * route, or any other failed read) keeps the last readable list standing and never crashes.
+   * Optional only so a hand-built result object written before it existed still satisfies the
+   * type; the hook always sets it.
+   */
+  compileJobs?: readonly CompileJob[];
   /**
    * THE LOCAL, EPHEMERAL «Recompilar todo» ENTRIES, ONE PER TARGET STACK
    * (local-recompile-entry S1/S2/S3/S8).
@@ -961,6 +991,10 @@ export function useIngest({
   const [recompileSettled, setRecompileSettled] = useState(0);
   /** The latest readable compile-job snapshot, kept until a new job starts (S4). */
   const [activeCompileJob, setActiveCompileJob] = useState<CompileJob | undefined>(undefined);
+  /** The Stack's compile-job list, from its own GET beside the ingest list (S5). */
+  const [compileJobs, setCompileJobs] = useState<CompileJob[]>([]);
+  /** Whether a compile-list read is outstanding, so a timer tick cannot stack a second one. */
+  const compileListInFlight = useRef(false);
   /** Monotonic: how many compile jobs settled, bumped beside `recompileSettled` (S4). */
   const [findingsRefresh, setFindingsRefresh] = useState(0);
   /** The compile-job follow's own abort, independent from the ingest-job follow. */
@@ -1133,6 +1167,58 @@ export function useIngest({
     }, listRefreshMs);
     return () => clearInterval(timer);
   }, [listLive, listRefreshMs, refreshList, stackId]);
+
+  /**
+   * The compile-job list read (compile-job-consumer S5): its own GET, its own state.
+   *
+   * A refusal — a 404 from a host with no compile-jobs route, or any other failed read — and an
+   * unreadable body are not a failed panel: the last readable list stands, nothing is invented,
+   * and the ingest list beside it is untouched.
+   */
+  const refreshCompileJobs = useCallback(async () => {
+    if (!stackId) return;
+    if (compileListInFlight.current) return;
+    compileListInFlight.current = true;
+    try {
+      const list = await client.listCompileJobs(stackId);
+      if (list !== undefined) setCompileJobs(list);
+    } catch {
+      // The last readable list stands: a compile-jobs route the host does not serve (404) leaves
+      // the panel working, with whatever compile rows the previous read named and no crash.
+    } finally {
+      compileListInFlight.current = false;
+    }
+  }, [client, stackId]);
+
+  /**
+   * Read the compile list ONCE when the panel opens and whenever the Stack changes.
+   *
+   * Scoped to `listLive` for the same reason the ingest list's interval is: the hook outlives the
+   * view on purpose, so the panel is the only thing that knows the surface is on screen.
+   */
+  useEffect(() => {
+    if (!listLive || !stackId) return;
+    void refreshCompileJobs();
+  }, [listLive, refreshCompileJobs, stackId]);
+
+  /**
+   * COMPILE-LIST RE-POLLING IS CONDITIONAL, and that is load-bearing: only a readable list that
+   * holds at least one NON-terminal job (`queued` or `running`) earns a timer. An empty or
+   * all-terminal list creates NO timer at all — a new synchronous timer when the list is empty is
+   * exactly what this forbids.
+   */
+  const compileListPending = compileJobs.some(
+    (job) => job.status !== undefined && PENDING_COMPILE_JOB_STATUSES.has(job.status),
+  );
+
+  useEffect(() => {
+    if (!listLive || !stackId || !compileListPending) return;
+    const timer = setInterval(() => {
+      if (compileListInFlight.current) return;
+      void refreshCompileJobs();
+    }, listRefreshMs);
+    return () => clearInterval(timer);
+  }, [compileListPending, listLive, listRefreshMs, refreshCompileJobs, stackId]);
 
   // A poll loop outliving the view would keep calling a component that no longer
   // exists; the abort is what actually ends it.
@@ -1813,6 +1899,7 @@ export function useIngest({
     startCompileJob,
     followCompileJob,
     activeCompileJob,
+    compileJobs,
     findingsRefresh,
     recompilingIds,
     recompileOutcomes,
