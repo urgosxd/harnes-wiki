@@ -28,6 +28,7 @@ import {
 import { AgentRoleReader, type AgentRoleSource } from "./pi/agent-role.ts";
 import { registerIngestRoutes } from "./api/ingest-routes.ts";
 import { registerLintRoutes } from "./api/lint-routes.ts";
+import { registerCompileJobRoutes } from "./api/compile-job-routes.ts";
 import { registerContradictionRoutes } from "./api/contradiction-routes.ts";
 import { registerDocumentRoutes, capabilityPath } from "./api/document-routes.ts";
 import { DocumentIngestState } from "./api/document-ingest-state.ts";
@@ -395,6 +396,9 @@ async function main(): Promise<void> {
   // Corpus lint is the same adapter, and the same reason to be server-side. It shares no
   // state with the job routes on purpose: a lint summary is answered for THIS call only.
   registerLintRoutes(router, { ingest });
+  // Compile jobs are the same adapter speaking the host's `/api/compile/jobs` family, as
+  // additive routes: the existing ingest job routes above keep their shape untouched.
+  registerCompileJobRoutes(router, { ingest });
   if (config.ingestApi) {
     log.info("ingest service adapter configured", {
       baseUrl: config.ingestApi.baseUrl,

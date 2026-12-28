@@ -522,6 +522,41 @@ export class IngestClient {
     return this.request("GET", `/api/ingest/jobs${stackQuery(stackId)}`);
   }
 
+  // ---------------------------------------------------------------------------
+  // Compile jobs — the host's `/api/compile/jobs` family, the `?stackId=` sibling of the
+  // ingest job reads above. All three keep the general `timeoutMs`: the create answers `202`
+  // immediately and the job is followed by polling, so none of them owns a dedicated
+  // deadline, and none of them invents a body.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Start a compile job for one Stack: `POST /api/compile/jobs?stackId=<stackId>`.
+   *
+   * Body-less on purpose: no body argument is passed to `request()`, so it sends neither a
+   * payload nor a `content-type`. The host contract carries the Stack in the query only.
+   */
+  async createCompileJob(stackId: string): Promise<UpstreamResponse> {
+    return this.request("POST", `/api/compile/jobs${stackQuery(stackId)}`);
+  }
+
+  /** Read every retained compile job of one Stack: `GET /api/compile/jobs?stackId=<stackId>`. */
+  async listCompileJobs(stackId: string): Promise<UpstreamResponse> {
+    return this.request("GET", `/api/compile/jobs${stackQuery(stackId)}`);
+  }
+
+  /**
+   * Read one compile job snapshot: `GET /api/compile/jobs/:id?stackId=<stackId>`.
+   *
+   * The id is ONE percent-encoded PATH segment, while the Stack travels in the query like
+   * the ingest job reads beside it.
+   */
+  async getCompileJob(id: string, stackId: string): Promise<UpstreamResponse> {
+    return this.request(
+      "GET",
+      `/api/compile/jobs/${encodeURIComponent(id)}${stackQuery(stackId)}`,
+    );
+  }
+
   /**
    * Delete a liquidated job row.
    *
