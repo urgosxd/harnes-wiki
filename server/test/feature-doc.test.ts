@@ -347,6 +347,7 @@ if (inCheckout) {
         "recompile-todo-honest-status.md",
         "recompile-todo.md",
         "refute-claim-ui.md",
+        "refuted-resolve-contract.md",
         "role-by-volume.md",
         "s6-entity-override-actions.md",
         "s6-panel-ux.md",
