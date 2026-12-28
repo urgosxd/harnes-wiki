@@ -2075,6 +2075,52 @@ export const INGEST_TEXTS = {
       if (status === 422) return ingestText("entityOverridesUpdateErrorValidation")(said);
       return ingestText("entityOverridesUpdateErrorUnknown")(said);
     },
+
+    // -----------------------------------------------------------------------
+    // THE COMPILE JOB: the five-step compile-job view (compile-job-consumer S6)
+    //
+    // The step NAMES (`wiki`, `kg`, `lintKg`, `lintCorpus`, `prose`), the step and job STATUS
+    // tokens (`ok`, `skipped`, `running`, ...), the counter keys and the dimension names are the
+    // producer's vocabulary and stay untranslated wherever they are drawn. What lives here is the
+    // sentences AROUND them: the labels, the absence statements, and the reminder about where the
+    // prose findings stay.
+
+    /** The view's own heading. */
+    compileJobTitle: "Trabajo de compilación",
+    /** The job identity row's label; the id itself is the payload's value, verbatim. */
+    compileJobIdLabel: "Job",
+    compileJobStatusLabel: "Estado",
+    /**
+     * The status word when the payload carried none this build can read. Never `ok`, never a
+     * guessed token: absence is stated in words and never drawn as a state.
+     */
+    compileJobStatusNotReported: "no informado",
+    compileJobStatusReasonLabel: "Motivo del estado",
+    compileJobStalledSinceLabel: "Estancado desde",
+    /** The label of the live job row when the parent passes a job that is still running. */
+    compileJobRunningLabel: "Job en curso",
+    compileJobStepsHeading: "Pasos",
+    /** A step row's two labels; the step NAME and STATE are the payload's own tokens. */
+    compileJobStepLabel: "Paso",
+    compileJobStepStateLabel: "Estado",
+    compileJobStepStateNotReported: "no informado",
+    /** The heading of the skipped-reason block: it is drawn only when the step is `skipped`. */
+    compileJobStepSkipReasonLabel: "Motivo",
+    compileJobStepSkipReasonNotReported: "motivo no informado",
+    /**
+     * ONE COUNTER, label and number on one row. The key is the producer's own counter name and
+     * stays verbatim (`pages`, `findingsCreated`, `pairsSkippedByCeiling`, ...): the glossary
+     * never translates wire vocabulary, and a counter the payload omitted has no row at all.
+     */
+    compileJobCountRow: (key: string, value: number) => `${key}: ${value}`,
+    compileJobLintHeading: "Lint",
+    /**
+     * THE REMINDER THAT THE PROSE FINDINGS LIVE ELSEWHERE. The section title is passed in from
+     * `lintContradictionsActionsTitle`, so the literal «Acciones sobre contradicciones» has ONE
+     * declaration in this file and the sentence can never drift from the section it names.
+     */
+    compileJobProseFindingsNotice: (actionsTitle: string) =>
+      `Los findings de prosa siguen en «${actionsTitle}».`,
   },
 } as const;
 
