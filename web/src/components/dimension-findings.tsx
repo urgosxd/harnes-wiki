@@ -25,10 +25,12 @@
  *
  * ## What the wire carries, and what this file therefore does
  *
- * `lint.findingsByDimension[name]` is a PAGE: `{ findings, truncated, omittedCount }`, every entry
- * `{ rule, severity, threat, message, file?, line? }`. The producer caps a page at 200 entries and
- * computes the two declarations itself, so this file CAPS NOTHING and COUNTS NOTHING of its own: it
- * repeats what the payload declared.
+ * `lint.findingsByDimension[name]` is a PAGE: `{ findings, truncated, omittedCount }`. Every entry
+ * carries `rule` and `message`; `severity` is optional and never read; the tier slot is `threat`
+ * (optional, absent for untiered rules) or `unknownThreat` (an out-of-vocabulary token already
+ * parsed on a compile-job page). The producer caps a page at 200 entries and computes the two
+ * declarations itself, so this file CAPS NOTHING and COUNTS NOTHING of its own: it repeats what the
+ * payload declared.
  *
  * There is NO `location` and NO `entityType` on the wire. A location is COMPOSED here from `file`
  * and `line` - `file:line` when a finite line was named, `file` alone otherwise - and a finding the
@@ -131,7 +133,13 @@
  */
 
 import { useState, type ReactElement } from "react";
-import { THREAT_ORDER, type DimensionName, type Threat } from "../lib/ingest.ts";
+import {
+  readThreatTier,
+  THREAT_ORDER,
+  type DimensionName,
+  type Threat,
+  type ThreatTierReading,
+} from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 import { SpacedParts } from "./spaced-parts.tsx";
 
@@ -775,9 +783,13 @@ function readPage(raw: unknown): ReadablePage | undefined {
  * `rule` and `message` must be strings and `rule` must not be blank - a blank identifier is not a
  * rule, and it would render an empty label beside a message with nothing to attribute it to.
  *
- * `threat` gets THREE answers and only one of them can void the list (see `readTier`): a threat this
- * build groups by, a token it cannot place but KEEPS, or no tier at all. A value that is not even a
- * string is the one threat shape that is malformed.
+ * `threat` gets THREE answers through the ONE shared `readThreatTier` (and only one of them can
+ * void the list): a threat this build groups by, a token it cannot place but KEEPS, or no tier at
+ * all. A value that is not even a string is the one threat shape that is malformed.
+ *
+ * A page READ BY `readCompileJob` may reach this file already parsed, carrying `unknownThreat`
+ * instead of `threat`; when `threat` is absent and `unknownThreat` is a non-blank string, the token
+ * is kept verbatim as the unknown bucket, and any other `unknownThreat` shape is malformed.
  *
  * `severity` is NOT read here, so it is not validated: nothing on this surface draws it, and a field
  * nobody reads must not be able to make a list unreadable.
@@ -788,6 +800,7 @@ function readEntry(entry: unknown): ListedFinding | undefined {
     rule,
     message,
     threat,
+    unknownThreat,
     file,
     line,
     token,
@@ -797,7 +810,7 @@ function readEntry(entry: unknown): ListedFinding | undefined {
   if (typeof message !== "string") return undefined;
 
   // A TIER THIS BUILD CANNOT PLACE IS NOT A MALFORMED ENTRY, and it is no reason to void the list.
-  const tier = readTier(threat);
+  const tier = readEntryTier(threat, unknownThreat);
   if (tier === undefined) return undefined;
 
   if (file !== undefined && (typeof file !== "string" || file.trim() === "")) return undefined;
@@ -822,34 +835,20 @@ function readEntry(entry: unknown): ListedFinding | undefined {
   };
 }
 
-/** The three answers `readTier` can give about one entry's `threat` field. */type TierReading =
-  | { readonly kind: "tier"; readonly threat: Threat }
-  | { readonly kind: "unknown"; readonly token: string }
-  | { readonly kind: "none" };
-
 /**
- * The bucket one entry's `threat` puts it in, or `undefined` when the value is not a tier slot at all.
+ * The bucket one entry's tier slot puts it in, or `undefined` when the value cannot be a tier slot.
  *
- * THREE FACTS, THREE ANSWERS. A threat this build groups by is a tier. A token outside
- * HIGH|MEDIUM|LOW is KEPT - it is the producer's own word, and it gets a bucket that names it, since
- * two distinct tokens must stay two buckets. Absent, `null` and blank are the wire saying nothing,
- * and all three get the plain bucket.
- *
- * A value that is not a string at all is a DIFFERENT fact: the wire declares a string here, so `12`
- * or an array is a shape this build cannot read, and the LIST is unreadable rather than shipped with
- * a guessed bucket. Missing tier and malformedness stay two things.
+ * `threat`, when present, goes through the ONE shared `readThreatTier`. Otherwise a parsed
+ * compile-job page may already carry `unknownThreat`: only a non-blank string is a readable token
+ * (kept verbatim, in its own bucket); anything else is malformed, never silently untiered.
  */
-function readTier(value: unknown): TierReading | undefined {
-  if (value === undefined || value === null) return { kind: "none" };
-  if (typeof value !== "string") return undefined;
-  // Blank is the wire saying nothing, not a token: `sin tier (): 2` would claim a word nobody sent.
-  if (value.trim() === "") return { kind: "none" };
-  return isThreat(value) ? { kind: "tier", threat: value } : { kind: "unknown", token: value };
-}
-
-/** Whether a string is one of the threats this build groups by. */
-function isThreat(value: string): value is Threat {
-  return THREAT_ORDER.includes(value as Threat);
+function readEntryTier(threat: unknown, unknownThreat: unknown): ThreatTierReading | undefined {
+  if (threat !== undefined) return readThreatTier(threat);
+  if (unknownThreat !== undefined) {
+    if (typeof unknownThreat !== "string" || unknownThreat.trim() === "") return undefined;
+    return { kind: "unknown", token: unknownThreat };
+  }
+  return { kind: "none" };
 }
 
 /**

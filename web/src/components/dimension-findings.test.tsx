@@ -57,8 +57,9 @@ function page(overrides: Partial<DimensionFindingsPage> = {}): DimensionFindings
 /**
  * One entry as the wire COULD send it with no usable `threat`, typed `unknown` on purpose.
  *
- * `JobLintFinding` promises a `threat`, and this rule exists exactly because the wire can break
- * that promise: typing the fixture would hide the case the test is about.
+ * `JobLintFinding` now types `threat` as OPTIONAL (the producer emits untiered rules without it),
+ * but the raw wire can still carry shapes that type does not promise — `null`, blank, a
+ * non-string or an out-of-vocabulary token — so the fixture stays typed `unknown` on purpose.
  */
 function untiered(overrides: Record<string, unknown> = {}): unknown {
   return {

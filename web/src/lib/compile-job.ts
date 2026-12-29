@@ -28,8 +28,11 @@
  * ## Closed vocabularies and opaque strings
  *
  * `CompileStepName`, `CompileJobStatus`, `CompileStepStatus`, `kind`, the `name` of a
- * `DimensionOutcome` and the finding `threat`/`severity` are CLOSED allow-lists: an unknown token is
- * DROPPED, never kept as an unbounded string. Job statuses (`queued|running|done|partial|failed|busy`)
+ * `DimensionOutcome` and the finding `severity` are CLOSED allow-lists: an unknown token is
+ * DROPPED, never kept as an unbounded string. A finding TIER is read through the ONE shared
+ * `readThreatTier`: a threat in `THREAT_ORDER` is kept in `threat`, a string outside it is kept
+ * VERBATIM in `unknownThreat`, absent/null/blank stays untiered (both keys omitted), and a
+ * non-string `threat` makes the page unreadable. Job statuses (`queued|running|done|partial|failed|busy`)
  * and step statuses (`ok|warning|skipped|failed|busy|running|queued`) are SEPARATE vocabularies:
  * a job never reads a step-only token (`ok`, `warning`, `skipped`, `unknown`) as its own status.
  * Free text (`summary`, `statusReason`, reasons) is kept verbatim when non-blank and dropped when
@@ -40,7 +43,7 @@
  * that the compile-job route does not exist, so inventing one would break the 404/501 seam.
  */
 
-import { DIMENSIONS, THREAT_ORDER } from "./ingest.ts";
+import { DIMENSIONS, readThreatTier, THREAT_ORDER } from "./ingest.ts";
 import type {
   DimensionFindingsPage,
   DimensionLintSkipReason,
@@ -191,7 +194,6 @@ const SKIP_REASONS: ReadonlySet<string> = new Set<string>([
   "not-attempted",
 ]);
 const SEVERITIES: ReadonlySet<string> = new Set<string>(["error", "warning", "info"]);
-const THREATS: ReadonlySet<string> = new Set<string>(THREAT_ORDER);
 const STATUS_REASON_KINDS: ReadonlySet<string> = new Set<string>(["observed", "derived"]);
 
 /** One payload value as a plain record, or `undefined` when it is not one. */
@@ -387,29 +389,33 @@ function readFindingQuestion(
   return { findingId, text };
 }
 
-/** One finding entry, or `undefined` when the four wire-required fields are not readable. */
+/**
+ * One finding entry, or `undefined` when it is malformed.
+ *
+ * PARITY WITH `DimensionFindings.readEntry`: `rule` must be a non-blank string, `message` must be a
+ * string (blank allowed), and the tier slot is read through the ONE shared `readThreatTier` -
+ * absent/null/blank is untiered (BOTH `threat` and `unknownThreat` omitted), a threat in
+ * `THREAT_ORDER` is kept in `threat`, any other string is kept verbatim in `unknownThreat`, and a
+ * non-string `threat` is malformed. `severity` is OPTIONAL: only a readable `error|warning|info`
+ * token is written, and an absent or invalid one is dropped, never fatal (the render never reads it).
+ */
 function readCompileJobFinding(value: unknown): JobLintFinding | undefined {
   const fields = asFields(value);
   if (fields === undefined) return undefined;
   const rule = textField(fields, "rule");
-  const message = textField(fields, "message");
-  const severity = enumField<FindingSeverity>(fields, "severity", SEVERITIES);
-  const threat = enumField<Threat>(fields, "threat", THREATS);
-  if (
-    rule === undefined ||
-    message === undefined ||
-    severity === undefined ||
-    threat === undefined
-  ) {
-    return undefined;
-  }
+  const message = fields["message"];
+  if (rule === undefined || typeof message !== "string") return undefined;
+  const tier = readThreatTier(fields["threat"]);
+  if (tier === undefined) return undefined;
 
   const finding: { -readonly [K in keyof JobLintFinding]: JobLintFinding[K] } = {
     rule,
-    severity,
-    threat,
     message,
   };
+  const severity = enumField<FindingSeverity>(fields, "severity", SEVERITIES);
+  if (severity !== undefined) finding.severity = severity;
+  if (tier.kind === "tier") finding.threat = tier.threat;
+  if (tier.kind === "unknown") finding.unknownThreat = tier.token;
   const file = textField(fields, "file");
   if (file !== undefined) finding.file = file;
   const line = numberField(fields, "line");
@@ -422,7 +428,14 @@ function readCompileJobFinding(value: unknown): JobLintFinding | undefined {
   return finding;
 }
 
-/** One `findingsByDimension[name]` page, or `undefined` when any required page field is unreadable. */
+/**
+ * One `findingsByDimension[name]` page, or `undefined` when any field or ANY entry is unreadable.
+ *
+ * ANTI-SILENT-DROP: one unreadable entry makes the WHOLE page unreadable (returning `undefined`),
+ * never a quietly shortened list that contradicts the dimension's own `findingCount`. The skip
+ * policy of `readEntries` stays contractual for compile-job LISTS (steps, dimensions, questions,
+ * jobs), not for this page.
+ */
 function readFindingsPage(value: unknown): DimensionFindingsPage | undefined {
   const fields = asFields(value);
   if (fields === undefined) return undefined;
@@ -431,11 +444,13 @@ function readFindingsPage(value: unknown): DimensionFindingsPage | undefined {
   const truncated = booleanField(fields, "truncated");
   const omittedCount = countField(fields, "omittedCount");
   if (truncated === undefined || omittedCount === undefined) return undefined;
-  return {
-    findings: readEntries(rawFindings, readCompileJobFinding),
-    truncated,
-    omittedCount,
-  };
+  const findings: JobLintFinding[] = [];
+  for (const entry of rawFindings) {
+    const finding = readCompileJobFinding(entry);
+    if (finding === undefined) return undefined;
+    findings.push(finding);
+  }
+  return { findings, truncated, omittedCount };
 }
 
 /** The per-dimension lint map, read for the known dimensions only; absent when none readable. */

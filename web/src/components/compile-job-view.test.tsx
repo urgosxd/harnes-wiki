@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { CompileJobView } from "./CompileJobView.tsx";
 import { COMPILE_STEP_NAMES, readCompileJob, type CompileJob } from "../lib/compile-job.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
@@ -739,5 +739,196 @@ describe("CompileJobView: the job's own status, reason, stall stamp and a runnin
     const status = within(live).getByTestId("compile-running-job-status");
     expect(status.textContent).toBe(ingestText("compileJobStatusNotReported"));
     expect(status.getAttribute("data-status")).toBeNull();
+  });
+});
+
+describe("CompileJobView: untiered findings parity with the ingest render (S7)", () => {
+  const TIER_CYCLE = ["HIGH", "MEDIUM", "LOW"] as const;
+
+  function tieredFindings(count: number): Array<Record<string, unknown>> {
+    return Array.from({ length: count }, (_, index) => ({
+      rule: `tiered-rule-${index}`,
+      severity: "warning",
+      threat: TIER_CYCLE[index % TIER_CYCLE.length],
+      message: `tiered message ${index}`,
+    }));
+  }
+
+  function lintJob(
+    id: string,
+    findingCount: number,
+    findings: readonly unknown[],
+    truncated = false,
+    omittedCount = 0,
+  ): CompileJob {
+    return jobFrom({
+      id,
+      status: "partial",
+      lint: {
+        byDimension: { wiki: { findingCount, blocked: false } },
+        findingsByDimension: {
+          wiki: { findings, truncated, omittedCount },
+        },
+      },
+    });
+  }
+
+  it("renders 472 findings with 8 untiered entries: the list closes, no mismatch and the toggle carries the 472 total", () => {
+    const tiered = tieredFindings(464);
+    const untieredShapes: Array<Record<string, unknown>> = [
+      {},
+      {},
+      { threat: null },
+      { threat: null },
+      { threat: "" },
+      { threat: "" },
+      { threat: "   " },
+      { threat: "   " },
+    ];
+    const untiered = untieredShapes.map((extra, index) => ({
+      rule: `untiered-rule-${index}`,
+      severity: "warning",
+      message: `untiered message ${index}`,
+      ...extra,
+    }));
+    const job = lintJob("cmp_untiered_472", 472, [...tiered, ...untiered]);
+
+    render(<CompileJobView job={job} />);
+    const root = screen.getByTestId("compile-job-view");
+
+    expect(within(root).queryByTestId("lint-dimension-findings-mismatch")).toBeNull();
+    expect(within(root).queryByTestId("lint-dimension-findings-unreadable")).toBeNull();
+    expect(within(root).getByTestId("lint-dimension-findings-wiki")).toBeTruthy();
+
+    const toggle = within(root).getByTestId("lint-dimension-findings-wiki-toggle");
+    expect(toggle.textContent).toBe(ingestText("dimensionFindingsToggle")(472));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    // Collapsed: not a single finding row is in the DOM yet.
+    expect(root.querySelectorAll('[data-testid="lint-dimension-findings-row"]')).toHaveLength(0);
+
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(root.querySelectorAll('[data-testid="lint-dimension-findings-row"]')).toHaveLength(472);
+    expect(within(root).queryByTestId("lint-dimension-findings-truncation")).toBeNull();
+
+    const untieredGroup = within(root).getByTestId("lint-dimension-findings-group-untiered");
+    expect(untieredGroup.getAttribute("data-threat-count")).toBe("8");
+    expect(within(root).getByTestId("lint-dimension-findings-heading-untiered").textContent).toBe(
+      ingestText("untieredRow")(8),
+    );
+    for (const threat of TIER_CYCLE) {
+      const expected = tiered.filter((finding) => finding.threat === threat).length;
+      const group = within(root).getByTestId(`lint-dimension-findings-group-${threat}`);
+      expect(group.getAttribute("data-threat-count")).toBe(String(expected));
+    }
+    const untieredRows = [
+      ...untieredGroup.querySelectorAll('[data-testid="lint-dimension-findings-row"]'),
+    ];
+    expect(untieredRows).toHaveLength(8);
+    expect(
+      untieredRows.every((row) => row.getAttribute("data-threat-row") === "untiered"),
+    ).toBe(true);
+  });
+
+  it("keeps the legitimate truncation path: 1000 findings + 9119 omitted against findingCount 10119 shows the omission line and no mismatch", () => {
+    const job = lintJob("cmp_truncated_10119", 10119, tieredFindings(1000), true, 9119);
+
+    render(<CompileJobView job={job} />);
+    const root = screen.getByTestId("compile-job-view");
+    expect(within(root).queryByTestId("lint-dimension-findings-mismatch")).toBeNull();
+
+    const toggle = within(root).getByTestId("lint-dimension-findings-wiki-toggle");
+    expect(toggle.textContent).toBe(ingestText("dimensionFindingsToggle")(10119));
+    fireEvent.click(toggle);
+
+    expect(within(root).getByTestId("lint-dimension-findings-truncation").textContent).toBe(
+      ingestText("dimensionFindingsTruncated")(1000, 10119),
+    );
+    expect(root.querySelectorAll('[data-testid="lint-dimension-findings-row"]')).toHaveLength(1000);
+  });
+
+  it("keeps the strict invariant: 464 findings + 0 omitted against findingCount 472 still shows the mismatch error", () => {
+    const job = lintJob("cmp_mismatch_464", 472, tieredFindings(464));
+
+    render(<CompileJobView job={job} />);
+    const root = screen.getByTestId("compile-job-view");
+
+    expect(within(root).getByTestId("lint-dimension-findings-mismatch").textContent).toBe(
+      ingestText("dimensionFindingsMismatch")(464, 472),
+    );
+    expect(within(root).queryByTestId("lint-dimension-findings-wiki-toggle")).toBeNull();
+    expect(root.querySelectorAll('[data-testid="lint-dimension-findings-row"]')).toHaveLength(0);
+  });
+
+  const MALFORMED_ENTRIES: Array<[string, Record<string, unknown>]> = [
+    ["a missing rule", { severity: "warning", threat: "HIGH", message: "m" }],
+    ["a blank rule", { rule: "   ", severity: "warning", threat: "HIGH", message: "m" }],
+    ["a non-string threat (number)", { rule: "r", severity: "warning", threat: 12, message: "m" }],
+    [
+      "a non-string threat (array)",
+      { rule: "r", severity: "warning", threat: ["HIGH"], message: "m" },
+    ],
+  ];
+
+  it.each(MALFORMED_ENTRIES)(
+    "mounts DimensionFindings' not-in-payload state (never a fabricated count or unreadable claim) for a page with %s",
+    (_shape: string, malformed: Record<string, unknown>) => {
+      const job = lintJob("cmp_malformed_page", 472, [
+        { rule: "readable-one", severity: "warning", threat: "HIGH", message: "one" },
+        malformed,
+        { rule: "readable-two", severity: "warning", threat: "LOW", message: "two" },
+      ]);
+
+      expect(job.lint?.findingsByDimension?.wiki).toBeUndefined();
+      expect(job.lint?.byDimension?.wiki?.findingCount).toBe(472);
+
+      render(<CompileJobView job={job} />);
+      const root = screen.getByTestId("compile-job-view");
+
+      expect(within(root).getByTestId("lint-dimension-findings-absent").textContent).toBe(
+        ingestText("dimensionFindingsNotInPayload")(472),
+      );
+      expect(within(root).queryByTestId("lint-dimension-findings-unreadable")).toBeNull();
+      expect(within(root).queryByTestId("lint-dimension-findings-mismatch")).toBeNull();
+      expect(within(root).queryByTestId("lint-dimension-findings-wiki")).toBeNull();
+      expect(within(root).queryByTestId("lint-dimension-findings-wiki-toggle")).toBeNull();
+    },
+  );
+
+  it("renders an unknown threat token in its own bucket exactly like the ingest render", () => {
+    const job = lintJob("cmp_unknown_token", 1, [
+      {
+        rule: "future-tier-rule",
+        severity: "warning",
+        threat: "CRITICAL",
+        message: "a token this build cannot place",
+      },
+    ]);
+
+    render(<CompileJobView job={job} />);
+    const root = screen.getByTestId("compile-job-view");
+    expect(within(root).queryByTestId("lint-dimension-findings-mismatch")).toBeNull();
+
+    const toggle = within(root).getByTestId("lint-dimension-findings-wiki-toggle");
+    expect(toggle.textContent).toBe(ingestText("dimensionFindingsToggle")(1));
+    fireEvent.click(toggle);
+
+    const group = within(root).getByTestId("lint-dimension-findings-group-untiered-CRITICAL");
+    expect(group.getAttribute("data-threat-count")).toBe("1");
+    const heading = within(root).getByTestId("lint-dimension-findings-heading-untiered-CRITICAL");
+    expect(heading.textContent).toBe("sin tier (CRITICAL): 1");
+    expect(heading.textContent).toBe(ingestText("untieredTokenRow")("CRITICAL", 1));
+    expect(heading.hasAttribute("data-threat")).toBe(false);
+
+    const rows = [...group.querySelectorAll('[data-testid="lint-dimension-findings-row"]')];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.getAttribute("data-threat-row")).toBe("CRITICAL");
+
+    // Neither the plain untiered bucket nor a tier bucket claimed it.
+    expect(within(root).queryByTestId("lint-dimension-findings-group-untiered")).toBeNull();
+    for (const threat of TIER_CYCLE) {
+      expect(within(root).queryByTestId(`lint-dimension-findings-group-${threat}`)).toBeNull();
+    }
   });
 });

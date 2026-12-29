@@ -368,6 +368,38 @@ export type DimensionName = "wiki" | "kg";
 export const THREAT_ORDER: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
 
 /**
+ * What one `threat` slot says about a finding's tier, in THREE facts and no fourth.
+ *
+ *  - `tier`: a threat in `THREAT_ORDER`;
+ *  - `unknown`: a non-blank string OUTSIDE `THREAT_ORDER`, kept verbatim as the producer's own token
+ *    (never merged, never softened into `LOW`);
+ *  - `none`: the wire said nothing - absent, `null` or blank.
+ *
+ * `readThreatTier` answers `undefined` for a value that is not even a tier slot (a number, an
+ * array), which is malformedness and a different fact from a missing or unknown tier.
+ */
+export type ThreatTierReading =
+  | { readonly kind: "tier"; readonly threat: Threat }
+  | { readonly kind: "unknown"; readonly token: string }
+  | { readonly kind: "none" };
+
+/**
+ * THE ONE tier validator shared by the ingest render (`dimension-findings.tsx`) and the compile-job
+ * reader (`compile-job.ts`), so both place a finding in the same bucket for the same wire value.
+ *
+ * `THREAT_ORDER` stays the ONE order declaration: membership is checked against it, not a copy.
+ */
+export function readThreatTier(value: unknown): ThreatTierReading | undefined {
+  if (value === undefined || value === null) return { kind: "none" };
+  if (typeof value !== "string") return undefined;
+  // Blank is the wire saying nothing, not a token: `sin tier (): 2` would claim a word nobody sent.
+  if (value.trim() === "") return { kind: "none" };
+  return THREAT_ORDER.includes(value as Threat)
+    ? { kind: "tier", threat: value as Threat }
+    : { kind: "unknown", token: value };
+}
+
+/**
  * The severity axis of ONE finding.
  *
  * A different axis from `Threat`, and it is here because the wire carries it: the corpus panel's
@@ -384,11 +416,21 @@ export type FindingSeverity = "error" | "warning" | "info";
  * and anything else a renderer printed would be a location nobody published. `rule` and `message`
  * are wire values - an identifier and the producer's own sentence - so they reach the screen
  * verbatim and are never translated.
+ *
+ * `severity` AND `threat` ARE OPTIONAL: the ingest render never reads `severity`, and rules that
+ * produce untiered findings (provider judgement / derived view) publish no `threat` at all. A tier
+ * in `THREAT_ORDER` is kept in `threat`; a non-blank token outside it is kept VERBATIM in
+ * `unknownThreat` (see `readThreatTier`), never softened into `LOW`; and an untiered finding has
+ * NEITHER key. Optional keys are omitted, never set to `undefined` (`exactOptionalPropertyTypes`).
  */
 export interface JobLintFinding {
   readonly rule: string;
-  readonly severity: FindingSeverity;
-  readonly threat: Threat;
+  /** Absent when the payload carried no readable `error|warning|info` token; never drawn. */
+  readonly severity?: FindingSeverity;
+  /** One of `THREAT_ORDER`; absent for an untiered finding or an out-of-vocabulary token. */
+  readonly threat?: Threat;
+  /** The producer's own tier token when it is outside `THREAT_ORDER`, preserved verbatim. */
+  readonly unknownThreat?: string;
   readonly message: string;
   /** The file the finding is about, when the producer named one. Absent is absent. */
   readonly file?: string;

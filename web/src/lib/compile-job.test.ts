@@ -505,6 +505,163 @@ describe("readCompileJob (S3)", () => {
   });
 });
 
+describe("readCompileJob findings tier parity (S3/S7)", () => {
+  const UNTIERED_THREATS: Array<[string, Record<string, unknown>]> = [
+    ["absent-1", {}],
+    ["absent-2", {}],
+    ["null-1", { threat: null }],
+    ["null-2", { threat: null }],
+    ["blank-1", { threat: "" }],
+    ["blank-2", { threat: "" }],
+    ["whitespace-1", { threat: "   " }],
+    ["whitespace-2", { threat: "   " }],
+  ];
+
+  const MALFORMED_ENTRIES: Array<[string, Record<string, unknown>]> = [
+    ["a missing rule", { severity: "warning", threat: "HIGH", message: "m" }],
+    ["a blank rule", { rule: "   ", severity: "warning", threat: "HIGH", message: "m" }],
+    ["a numeric threat", { rule: "r", severity: "warning", threat: 12, message: "m" }],
+    ["an array threat", { rule: "r", severity: "warning", threat: ["HIGH"], message: "m" }],
+    ["a numeric message", { rule: "r", severity: "warning", threat: "HIGH", message: 7 }],
+  ];
+
+  it("keeps untiered findings with no threat or unknownThreat key, preserves valid tiers and closes findingCount", () => {
+    const tiered = [
+      { rule: "tier-high", severity: "error", threat: "HIGH", message: "high finding" },
+      { rule: "tier-medium", severity: "warning", threat: "MEDIUM", message: "medium finding" },
+      { rule: "tier-low", severity: "info", threat: "LOW", message: "low finding" },
+    ];
+    const untiered = UNTIERED_THREATS.map(([shape, extra]) => ({
+      rule: `untiered-${shape}`,
+      severity: "warning",
+      message: `untiered finding ${shape}`,
+      ...extra,
+    }));
+    const total = tiered.length + untiered.length;
+    const job = readCompileJob({
+      id: "cmp_untiered",
+      lint: {
+        byDimension: { wiki: { findingCount: total } },
+        findingsByDimension: {
+          wiki: { findings: [...tiered, ...untiered], truncated: false, omittedCount: 0 },
+        },
+      },
+    });
+
+    const page = job?.lint?.findingsByDimension?.wiki;
+    expect(page?.findings).toHaveLength(total);
+    expect(page!.findings.length + page!.omittedCount).toBe(
+      job?.lint?.byDimension?.wiki?.findingCount,
+    );
+    expect(job?.lint?.byDimension?.wiki?.findingCount).toBe(total);
+
+    for (const [shape] of UNTIERED_THREATS) {
+      const finding = page!.findings.find((entry) => entry.rule === `untiered-${shape}`);
+      expect(finding, shape).toBeDefined();
+      expect("threat" in finding!, shape).toBe(false);
+      expect("unknownThreat" in finding!, shape).toBe(false);
+    }
+    for (const [rule, threat] of [
+      ["tier-high", "HIGH"],
+      ["tier-medium", "MEDIUM"],
+      ["tier-low", "LOW"],
+    ] as const) {
+      const finding = page!.findings.find((entry) => entry.rule === rule);
+      expect(finding?.threat, rule).toBe(threat);
+      expect("unknownThreat" in finding!, rule).toBe(false);
+    }
+  });
+
+  it("keeps an out-of-vocabulary threat token verbatim as unknownThreat with no threat key", () => {
+    const job = readCompileJob({
+      id: "cmp_unknown_tier",
+      lint: {
+        byDimension: { wiki: { findingCount: 2 } },
+        findingsByDimension: {
+          wiki: {
+            findings: [
+              { rule: "known", severity: "warning", threat: "HIGH", message: "known tier" },
+              { rule: "future", severity: "warning", threat: "CRITICAL", message: "future tier" },
+            ],
+            truncated: false,
+            omittedCount: 0,
+          },
+        },
+      },
+    });
+
+    const findings = job?.lint?.findingsByDimension?.wiki?.findings;
+    expect(findings).toHaveLength(2);
+    const future = findings?.find((entry) => entry.rule === "future");
+    expect(future).toEqual({
+      rule: "future",
+      severity: "warning",
+      unknownThreat: "CRITICAL",
+      message: "future tier",
+    });
+    expect("threat" in future!).toBe(false);
+    expect(findings?.find((entry) => entry.rule === "known")?.threat).toBe("HIGH");
+  });
+
+  it("makes a page unreadable (never silently shortened) when any entry is malformed, keeping byDimension intact", () => {
+    for (const [shape, malformed] of MALFORMED_ENTRIES) {
+      const job = readCompileJob({
+        id: "cmp_malformed_page",
+        lint: {
+          byDimension: { wiki: { findingCount: 472 }, kg: { findingCount: 0 } },
+          findingsByDimension: {
+            wiki: {
+              findings: [
+                { rule: "readable-one", severity: "warning", threat: "HIGH", message: "one" },
+                malformed,
+                { rule: "readable-two", severity: "warning", threat: "LOW", message: "two" },
+              ],
+              truncated: false,
+              omittedCount: 0,
+            },
+            kg: { findings: [], truncated: false, omittedCount: 0 },
+          },
+        },
+      });
+
+      expect(job?.lint?.byDimension?.wiki?.findingCount, shape).toBe(472);
+      expect(job?.lint?.findingsByDimension?.wiki, shape).toBeUndefined();
+      expect("wiki" in (job?.lint?.findingsByDimension ?? {}), shape).toBe(false);
+      expect(job?.lint?.findingsByDimension?.kg, shape).toEqual({
+        findings: [],
+        truncated: false,
+        omittedCount: 0,
+      });
+    }
+  });
+
+  it("treats severity as optional (dropping an invalid token) and accepts a blank message like readEntry", () => {
+    const job = readCompileJob({
+      id: "cmp_optional_severity",
+      lint: {
+        findingsByDimension: {
+          wiki: {
+            findings: [
+              { rule: "no-severity", threat: "HIGH", message: "" },
+              { rule: "bad-severity", severity: "fatal", threat: "MEDIUM", message: "kept" },
+            ],
+            truncated: false,
+            omittedCount: 0,
+          },
+        },
+      },
+    });
+
+    const findings = job?.lint?.findingsByDimension?.wiki?.findings;
+    expect(findings).toEqual([
+      { rule: "no-severity", threat: "HIGH", message: "" },
+      { rule: "bad-severity", threat: "MEDIUM", message: "kept" },
+    ]);
+    expect("severity" in findings![0]!).toBe(false);
+    expect("severity" in findings![1]!).toBe(false);
+  });
+});
+
 describe("readCompileJobs (S3)", () => {
   it("reads the real { jobs } list whose items carry id", () => {
     expect(
