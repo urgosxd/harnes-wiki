@@ -247,7 +247,7 @@ describe("IngestJobsPanel: the combined ingest + compile list (compile-job-consu
       // The compile-job create route is absent: the exact sync fallback produces the local entry.
       answer: (call) => {
         if (call.method === "POST" && call.url === COMPILE_LIST_URL) {
-          return json({ error: { code: "not_found", message: "no compile-jobs route" } }, 404);
+          return json({ detail: "Not Found" }, 404);
         }
         if (call.method === "POST" && call.url === `/api/stacks/${STACK}/compile`) {
           return json({

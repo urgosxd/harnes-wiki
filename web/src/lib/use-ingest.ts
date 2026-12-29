@@ -1535,10 +1535,15 @@ export function useIngest({
    * FALLBACK to the unchanged synchronous flow — `POST /stacks/:stackId/compile` (wiki),
    * `POST /stacks/:stackId/compile-kg` (stack-wide KG compile), `POST /stacks/:stackId/lint-kg`
    * (KG lint) and `POST /lint/corpus` (the corpus lint, which keeps its `x-stack-id` header) —
-   * runs in EXACTLY two cases: the create answered `404` or `501` (the route does not exist), or
-   * it answered without a readable `jobId` (a stubbed or route-less BFF answers `200 {jobs: []}`).
-   * Any other refusal (`409 busy`, a `500/502`) keeps today's verdict for that status and never
-   * triggers the fallback. It does NOT re-ingest: no `POST /ingest/jobs` is made.
+   * runs in EXACTLY two cases: the create threw an `ApiError` with status `501` (regardless of
+   * its code) or with status `404` carrying NO code at all (the old host without the endpoint: a
+   * non-envelope body such as `{detail:"Not Found"}`, or no body), or it answered without a
+   * readable `jobId` (a stubbed or route-less BFF answers `200 {jobs: []}`). A `404` that carries
+   * ANY code — `unknown_stack`, `job_not_found`, `stack_inactive`, the BFF's own `not_found` — is
+   * a real answer from a host that HAS the route: like `409 busy`, `503 jobs_unavailable`, a
+   * `500/502` and every other refusal it keeps today's verdict for that status and never triggers
+   * the fallback. The classification reads the `ApiError` status and code only, never the message
+   * text. It does NOT re-ingest: no `POST /ingest/jobs` is made.
    *
    * ## Failure is per step, and only the lock stops the sequence
    *
@@ -1611,11 +1616,14 @@ export function useIngest({
       /**
        * THE CREATE CALL IS NOT A SYNC-FLOW STEP (compile-job-consumer S4).
        *
-       * The exact sync fallback below runs in ONLY two cases: the create refused with `404` or
-       * `501` (the route does not exist on this host), or it answered without a readable `jobId`
-       * (a stubbed or route-less BFF answers `200 {jobs: []}` — the honest signal that the
-       * compile-job route is absent). Any OTHER refusal — `409 busy`, a `500/502` — keeps
-       * today's verdict for that status and never triggers the fallback.
+       * The exact sync fallback below runs ONLY when the create threw an `ApiError` with status
+       * `501` (regardless of its code) or with status `404` and `code === undefined` (the old
+       * host without the endpoint: a non-envelope body like `{detail:"Not Found"}`, or none), or
+       * when it answered without a readable `jobId` (a stubbed or route-less BFF answers
+       * `200 {jobs: []}` — the honest signal that the compile-job route is absent). A `404` with
+       * ANY code (`unknown_stack`, `job_not_found`, `stack_inactive`, the BFF's own `not_found`),
+       * a `409 busy`, a `503 jobs_unavailable`, a `500/502` and every other status keep today's
+       * verdict for that status and never run the four sync POSTs.
        */
       let accepted: CompileJobAccepted | undefined;
       let createError: unknown;
@@ -1627,8 +1635,7 @@ export function useIngest({
         createThrew = true;
       }
       const useFallback = createThrew
-        ? createError instanceof ApiError &&
-          (createError.status === 404 || createError.status === 501)
+        ? isAbsentRouteRefusal(createError)
         : accepted === undefined;
 
       if (!useFallback) {
@@ -1996,6 +2003,23 @@ function isBusyRefusal(error: unknown): boolean {
     error.status === 409 &&
     error.code !== undefined &&
     RECOMPILE_BUSY_CODES.has(error.code)
+  );
+}
+
+/**
+ * Whether this refusal means the compile-job route does not exist on this host.
+ *
+ * The SAME code-based classification shape as `isBusyRefusal` above: read the `ApiError` status
+ * and code, never the message text. A `501` is "not implemented" whatever code it carries; a
+ * `404` falls back ONLY when it carries NO code at all (`code === undefined`) — a legacy host
+ * answering a non-envelope body such as `{detail:"Not Found"}`, or none at all. A `404` with ANY
+ * code (`unknown_stack`, `job_not_found`, `stack_inactive`, the BFF's own `not_found`) is a real
+ * answer from a host that HAS the route, so it stays an error and never triggers the fallback.
+ */
+function isAbsentRouteRefusal(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 501 || (error.status === 404 && error.code === undefined))
   );
 }
 

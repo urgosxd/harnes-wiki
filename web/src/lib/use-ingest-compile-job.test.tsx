@@ -8,10 +8,12 @@ import { useIngest } from "./use-ingest.ts";
  *
  * The consumer half of the cross-repository compile-job contract (compile-job-consumer S4/S7):
  * «Recompilar todo» ATTEMPTS the compile job first and FOLLOWS it with 3-5 s backoff polling, and
- * falls back to the exact synchronous four-POST sequence only when the route is absent (404/501)
- * or the answer carries no readable `jobId`. Every case drives the REAL `ApiClient` over a
- * recording transport — no mocked client method — and injects a deterministic sleep so the poll
- * curve is proven without fake timers.
+ * falls back to the exact synchronous four-POST sequence only when the route is absent — a `501`
+ * regardless of its code, or a `404` that carries NO code at all (a non-envelope legacy body or
+ * no body) — or when the answer carries no readable `jobId`. A `404` with any code is a real
+ * answer from a host that has the route, so it stays an error with no fallback. Every case drives
+ * the REAL `ApiClient` over a recording transport — no mocked client method — and injects a
+ * deterministic sleep so the poll curve is proven without fake timers.
  */
 
 interface Call {
@@ -389,8 +391,7 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
 
   it("falls back to the exact sync flow when the create answers 404", async () => {
     const h = await renderCompile({
-      create: () =>
-        json({ error: { code: "not_found", message: "no compile-jobs route" } }, 404),
+      create: () => json({ detail: "Not Found" }, 404),
     });
 
     await act(async () => {
@@ -398,6 +399,120 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
     });
 
     expectExactSyncFallback(h);
+  });
+
+  it("falls back to the exact sync flow when the create answers 404 with no body or a non-JSON body", async () => {
+    for (const body of [null, "Not Found"]) {
+      const h = await renderCompile({
+        create: () => new Response(body, { status: 404 }),
+      });
+
+      await act(async () => {
+        await h.view.result.current.recompileDocument("d1");
+      });
+
+      expectExactSyncFallback(h);
+      h.view.unmount();
+    }
+  });
+
+  it("does not fall back on a 404 carrying a domain error code: it publishes the failed first step and runs none of the sync POSTs", async () => {
+    const cases = [
+      { code: "unknown_stack", message: "stack A is not known to the compiler" },
+      { code: "job_not_found", message: "no compile job with that id" },
+      { code: "stack_inactive", message: "stack A is inactive" },
+    ];
+    for (const { code, message } of cases) {
+      const h = await renderCompile({
+        create: () => json({ error: { code, message } }, 404),
+      });
+
+      await act(async () => {
+        await h.view.result.current.recompileDocument("d1");
+      });
+
+      for (const url of SYNC_URLS) {
+        expect(h.seen.some((call) => call.url === url), `${code} ${url}`).toBe(false);
+      }
+      expect(posts(h.seen), code).toEqual([`POST ${CREATE_URL}`]);
+      expect(h.view.result.current.recompileOutcomes["d1"], code).toEqual({
+        documentId: "d1",
+        kind: "failed",
+        steps: [{ kind: "failed", step: "wiki", message }],
+      });
+      expect(h.view.result.current.localRecompiles, code).toEqual([
+        {
+          key: `local:recompile:${STACK}`,
+          stackId: STACK,
+          outcome: {
+            documentId: "d1",
+            kind: "failed",
+            steps: [{ kind: "failed", step: "wiki", message }],
+          },
+        },
+      ]);
+      expect(h.view.result.current.recompileSettled, code).toBe(1);
+      expect(h.view.result.current.findingsRefresh, code).toBe(0);
+      expect(h.view.result.current.activeCompileJob, code).toBeUndefined();
+      expect(h.sleeps, code).toEqual([]);
+      expect(h.view.result.current.recompilingIds.has("d1"), code).toBe(false);
+      h.view.unmount();
+    }
+  });
+
+  it("does not fall back on a 404 carrying any code, including the BFF's own {error: \"not_found\"}", async () => {
+    const h = await renderCompile({
+      create: () => json({ error: "not_found" }, 404),
+    });
+
+    await act(async () => {
+      await h.view.result.current.recompileDocument("d1");
+    });
+
+    for (const url of SYNC_URLS) {
+      expect(h.seen.some((call) => call.url === url)).toBe(false);
+    }
+    expect(posts(h.seen)).toEqual([`POST ${CREATE_URL}`]);
+    expect(h.view.result.current.recompileOutcomes["d1"]).toEqual({
+      documentId: "d1",
+      kind: "failed",
+      steps: [
+        { kind: "failed", step: "wiki", message: "El host rechazó esta petición: not_found." },
+      ],
+    });
+    expect(h.view.result.current.localRecompiles?.[0]?.outcome.kind).toBe("failed");
+    expect(h.view.result.current.recompileSettled).toBe(1);
+    expect(h.view.result.current.findingsRefresh).toBe(0);
+    expect(h.view.result.current.activeCompileJob).toBeUndefined();
+    expect(h.sleeps).toEqual([]);
+    expect(h.view.result.current.recompilingIds.has("d1")).toBe(false);
+  });
+
+  it("does not fall back on a 503 jobs_unavailable from the create: the refusal is a failed first step and the sync POSTs stay unissued", async () => {
+    const message = "compile jobs are unavailable on this host";
+    const h = await renderCompile({
+      create: () => json({ error: { code: "jobs_unavailable", message } }, 503),
+    });
+
+    await act(async () => {
+      await h.view.result.current.recompileDocument("d1");
+    });
+
+    for (const url of SYNC_URLS) {
+      expect(h.seen.some((call) => call.url === url)).toBe(false);
+    }
+    expect(posts(h.seen)).toEqual([`POST ${CREATE_URL}`]);
+    expect(h.view.result.current.recompileOutcomes["d1"]).toEqual({
+      documentId: "d1",
+      kind: "failed",
+      steps: [{ kind: "failed", step: "wiki", message }],
+    });
+    expect(h.view.result.current.localRecompiles?.[0]?.outcome.kind).toBe("failed");
+    expect(h.view.result.current.recompileSettled).toBe(1);
+    expect(h.view.result.current.findingsRefresh).toBe(0);
+    expect(h.view.result.current.activeCompileJob).toBeUndefined();
+    expect(h.sleeps).toEqual([]);
+    expect(h.view.result.current.recompilingIds.has("d1")).toBe(false);
   });
 
   it("falls back to the exact sync flow when the create answers 501", async () => {
