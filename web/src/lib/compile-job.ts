@@ -2,14 +2,15 @@
  * @file src/lib/compile-job.ts
  * @description The cross-repository compile-job contract as the UI sees it, plus tolerant readers.
  *
- * ## The engine branch does not exist yet
+ * ## The real host contract (engine `feat/compile-job` @ 04d17a4d, base db2e29ca)
  *
- * The provider (`llm-wiki-compiler`) has no compile-job branch at the time this module was written
- * (feature document `odd/tasks/compile-job-consumer.md`, `L2`). This module therefore programs
- * against the documented contract (`S1` / `## Pair`) and keeps the seam TOLERANT: a key is written
- * ONLY when the payload carried a readable value, closed vocabularies drop tokens this build does
- * not name, numbers are never read out of strings, and no section is turned into a fabricated `0`
- * or `[]`. Nothing here throws on a shape it did not expect.
+ * The provider (`llm-wiki-compiler`) now serves the compile-job family (feature document
+ * `odd/tasks/compile-job-consumer.md`, `L2` and `L11`). Detail and list items carry `id`, while
+ * the `202` accept body carries `jobId`; the reader accepts both (`id` wins, `jobId` stays the
+ * tolerated legacy alias) and outputs the stable `CompileJob.jobId` field. The seam stays TOLERANT:
+ * a key is written ONLY when the payload carried a readable value, closed vocabularies drop tokens
+ * this build does not name, numbers are never read out of strings, and no section is turned into a
+ * fabricated `0` or `[]`. Nothing here throws on a shape it did not expect.
  *
  * ## No transport lives here
  *
@@ -26,11 +27,13 @@
  *
  * ## Closed vocabularies and opaque strings
  *
- * `CompileStepName`, `CompileJobStatus`, `kind`, the `name` of a `DimensionOutcome` and the
- * finding `threat`/`severity` are CLOSED allow-lists: an unknown token is DROPPED, never kept as an
- * unbounded string. Free text (`summary`, `statusReason`, reasons) is kept verbatim when non-blank
- * and dropped when blank. A job id is NOT validated by prefix (no `cmp_` requirement here), only
- * non-blank.
+ * `CompileStepName`, `CompileJobStatus`, `CompileStepStatus`, `kind`, the `name` of a
+ * `DimensionOutcome` and the finding `threat`/`severity` are CLOSED allow-lists: an unknown token is
+ * DROPPED, never kept as an unbounded string. Job statuses (`queued|running|done|partial|failed|busy`)
+ * and step statuses (`ok|warning|skipped|failed|busy|running|queued`) are SEPARATE vocabularies:
+ * a job never reads a step-only token (`ok`, `warning`, `skipped`, `unknown`) as its own status.
+ * Free text (`summary`, `statusReason`, reasons) is kept verbatim when non-blank and dropped when
+ * blank. A job id is NOT validated by prefix (no `cmp_` requirement here), only non-blank.
  *
  * `readCompileJobAccepted` answers `undefined` when the payload carries no readable non-blank
  * `jobId`. That is load-bearing: the `use-ingest` fallback treats "no accepted jobId" as the signal
@@ -56,20 +59,40 @@ export const COMPILE_STEP_NAMES = ["wiki", "kg", "lintKg", "lintCorpus", "prose"
 /** One of the five compile steps, as the contract names it. */
 export type CompileStepName = (typeof COMPILE_STEP_NAMES)[number];
 
-/** The status vocabulary a compile step and a compile job publish. */
+/** The status vocabulary a compile JOB publishes (`CompileJobView.status`). */
 export const COMPILE_JOB_STATUSES = [
+  "queued",
+  "running",
+  "done",
+  "partial",
+  "failed",
+  "busy",
+] as const;
+
+/** A compile job's status token. Unknown tokens (and step-only tokens) are dropped by the reader. */
+export type CompileJobStatus = (typeof COMPILE_JOB_STATUSES)[number];
+
+/** The job statuses that END a compile job: polling stops and the findings surface settles. */
+export const COMPILE_JOB_TERMINAL_STATUSES: ReadonlySet<CompileJobStatus> = new Set([
+  "done",
+  "partial",
+  "failed",
+  "busy",
+]);
+
+/** The status vocabulary a compile STEP publishes (`CompileJobView.steps[].status`). */
+export const COMPILE_STEP_STATUSES = [
   "ok",
   "warning",
   "skipped",
-  "unknown",
   "failed",
   "busy",
   "running",
   "queued",
 ] as const;
 
-/** A compile step's or job's status token. Unknown tokens are dropped by the reader. */
-export type CompileJobStatus = (typeof COMPILE_JOB_STATUSES)[number];
+/** A compile step's status token. Unknown tokens are dropped by the reader. */
+export type CompileStepStatus = (typeof COMPILE_STEP_STATUSES)[number];
 
 /** How a `statusReason` says it came to be, when the wire names it. */
 export type CompileStatusReasonKind = "observed" | "derived";
@@ -96,7 +119,7 @@ export type CompileCounts = Readonly<Record<string, number>>;
 export interface CompileStep {
   readonly name: CompileStepName;
   /** Absent when the payload carried none or a token outside the allow-list. */
-  readonly status?: CompileJobStatus;
+  readonly status?: CompileStepStatus;
   readonly startedAt?: string;
   readonly endedAt?: string;
   readonly summary?: string;
@@ -157,6 +180,7 @@ export interface CompileJobAccepted {
 
 const STEP_NAMES: ReadonlySet<string> = new Set<string>(COMPILE_STEP_NAMES);
 const JOB_STATUSES: ReadonlySet<string> = new Set<string>(COMPILE_JOB_STATUSES);
+const STEP_STATUSES: ReadonlySet<string> = new Set<string>(COMPILE_STEP_STATUSES);
 const KINDS: ReadonlySet<string> = new Set<string>(["compile"]);
 const DIMENSION_NAMES: ReadonlySet<string> = new Set<string>(DIMENSIONS);
 const OUTCOME_STATUSES: ReadonlySet<string> = new Set<string>(["succeeded", "failed", "skipped"]);
@@ -273,7 +297,7 @@ function readCompileStep(value: unknown): CompileStep | undefined {
 
   const step: { -readonly [K in keyof CompileStep]: CompileStep[K] } = { name };
 
-  const status = enumField<CompileJobStatus>(fields, "status", JOB_STATUSES);
+  const status = enumField<CompileStepStatus>(fields, "status", STEP_STATUSES);
   if (status !== undefined) step.status = status;
   const startedAt = textField(fields, "startedAt");
   if (startedAt !== undefined) step.startedAt = startedAt;
@@ -486,13 +510,14 @@ export function readCompileJobAccepted(value: unknown): CompileJobAccepted | und
 /**
  * Read one compile job from a payload the compiler has NOT checked.
  *
- * Returns `undefined` when the payload carries no readable non-blank `jobId`; every other key is
- * written only when readable, and absent steps/dimensions/lint stay absent instead of `[]`/`{}`.
+ * Returns `undefined` when the payload carries no readable non-blank `id` or `jobId`; every other key
+ * is written only when readable, and absent steps/dimensions/lint stay absent instead of `[]`/`{}`.
+ * The real detail and list items carry `id`; `jobId` remains a tolerated alias (202 accept body).
  */
 export function readCompileJob(value: unknown): CompileJob | undefined {
   const fields = asFields(value);
   if (fields === undefined) return undefined;
-  const jobId = textField(fields, "jobId");
+  const jobId = textField(fields, "id") ?? textField(fields, "jobId");
   if (jobId === undefined) return undefined;
 
   const job: { -readonly [K in keyof CompileJob]: CompileJob[K] } = { jobId };

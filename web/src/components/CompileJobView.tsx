@@ -42,8 +42,9 @@
  *    step that was NOT skipped draws no skip-reason node at all (its `summary` and `reasons[]` go
  *    to their own nodes instead);
  *  - COUNTERS, every readable entry of the step's `counts` map as label + number, in the payload's
- *    own order and under the producer's own key names (`pages`, `claims`, `findingsCreated`,
- *    `findingsUpdated`, `pairsSkippedByCeiling`, `errors`, ...). The map arrives already guarded by
+ *    own order and under the producer's own key names (`pagesEvaluated`, `claimsEvaluated`,
+ *    `pairsDroppedByCap`, `findingsCreated`, `findingsUpdated`, `errors`, ...). The map arrives
+ *    already guarded by
  *    the tolerant reader, which keeps only non-negative integers and drops the rest. A key the
  *    payload did not publish has NO ROW - `0` is a measurement and is only ever drawn when the
  *    payload measured one;
@@ -69,7 +70,9 @@
  * ## The job's own lines: id, status, statusReason, stalledSince
  *
  * The root is `data-testid="compile-job-view"`, carrying the job id in a `<code>`, the readable
- * status (or the explicit absent sentence - never a fabricated token), `statusReason` in both wire
+ * JOB status (`queued|running|done|partial|failed|busy`, never a step-only token) or the explicit
+ * absent sentence - never a fabricated token - with `data-terminal` on the job status token from
+ * the shared terminal set (`done|partial|failed|busy`), `statusReason` in both wire
  * forms (the `reason` verbatim, the optional `kind` in its own node, never welded into the reason),
  * and `stalledSince` as a `<time>` stamp verbatim. The job's `summary`, `counts` and `reasons`
  * render only when published, with the same no-fabrication rule as the step counters.
@@ -88,6 +91,7 @@
 
 import type { ReactElement } from "react";
 import {
+  COMPILE_JOB_TERMINAL_STATUSES,
   COMPILE_STEP_NAMES,
   type CompileCounts,
   type CompileJob,
@@ -97,6 +101,7 @@ import {
   type CompileStatusReasonKind,
   type CompileStep,
   type CompileStepName,
+  type CompileStepStatus,
 } from "../lib/compile-job.ts";
 import { DIMENSIONS, readLintRuns } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
@@ -154,7 +159,11 @@ export function CompileJobView({ job, runningJob }: CompileJobViewProps): ReactE
               {ingestText("compileJobStatusNotReported")}
             </span>
           ) : (
-            <StatusToken status={job.status} testId="compile-job-status" />
+            <StatusToken
+              status={job.status}
+              testId="compile-job-status"
+              terminal={COMPILE_JOB_TERMINAL_STATUSES.has(job.status)}
+            />
           )}
         </SpacedParts>
 
@@ -227,7 +236,11 @@ export function CompileJobView({ job, runningJob }: CompileJobViewProps): ReactE
               {ingestText("compileJobStatusNotReported")}
             </span>
           ) : (
-            <StatusToken status={runningJob.status} testId="compile-running-job-status" />
+            <StatusToken
+              status={runningJob.status}
+              testId="compile-running-job-status"
+              terminal={COMPILE_JOB_TERMINAL_STATUSES.has(runningJob.status)}
+            />
           )}
         </SpacedParts>
       )}
@@ -452,11 +465,21 @@ function CountList({
  * twin's lead accepted, rather than importing `StatusBadge` out of `IngestJobView.tsx` (which this
  * feature must not edit).
  */
-function StatusToken({ status, testId }: { status: CompileJobStatus; testId: string }) {
+function StatusToken({
+  status,
+  testId,
+  terminal,
+}: {
+  status: CompileJobStatus | CompileStepStatus;
+  testId: string;
+  /** Present on the job's own status token: whether the job-status vocabulary calls it terminal. */
+  terminal?: boolean;
+}) {
   return (
     <span
       className={`badge badge--${statusTone(status)}`}
       data-status={status}
+      {...(terminal === undefined ? {} : { "data-terminal": String(terminal) })}
       data-testid={testId}
     >
       {status}
@@ -465,15 +488,17 @@ function StatusToken({ status, testId }: { status: CompileJobStatus; testId: str
 }
 
 /**
- * Tone, not meaning - one arm per `CompileJobStatus` with NO `default`, so a status added to the
- * vocabulary without a tone is a compile error rather than a silently idle badge.
+ * Tone, not meaning - one arm per job AND step status token with NO `default`, so a status added to
+ * either vocabulary without a tone is a compile error rather than a silently idle badge.
  */
-function statusTone(status: CompileJobStatus): string {
+function statusTone(status: CompileJobStatus | CompileStepStatus): string {
   switch (status) {
     case "ok":
+    case "done":
     case "skipped":
       return "good";
     case "warning":
+    case "partial":
     case "busy":
       return "warn";
     case "failed":
@@ -481,7 +506,6 @@ function statusTone(status: CompileJobStatus): string {
     case "running":
       return "active";
     case "queued":
-    case "unknown":
       return "idle";
   }
 }

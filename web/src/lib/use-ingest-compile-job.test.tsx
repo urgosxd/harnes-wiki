@@ -59,6 +59,12 @@ const STEP_ORDER = [
 /** How many consecutive failed reads the follow tolerates before it stops (S4 bounded follow). */
 const MAX_CONSECUTIVE_FAILURES = 5;
 
+/** A real host detail payload's `id` is read back onto the output `jobId`, nothing else changes. */
+function readDetail(payload: Record<string, unknown>): Record<string, unknown> {
+  const { id, ...rest } = payload;
+  return { jobId: id, ...rest };
+}
+
 interface Script {
   create?: () => Response;
   poll?: (index: number) => Response;
@@ -103,7 +109,7 @@ function harness(script: Script = {}) {
     if (method === "GET" && href.startsWith(`${CREATE_URL}/`)) {
       const index = pollIndex;
       pollIndex += 1;
-      return script.poll ? script.poll(index) : json({ jobId: JOB_ID, status: "ok" });
+      return script.poll ? script.poll(index) : json({ id: JOB_ID, status: "done" });
     }
 
     const custom = script.sync?.(call);
@@ -211,7 +217,7 @@ function expectExactSyncFallback(h: Awaited<ReturnType<typeof renderCompile>>) {
 
 describe("useIngest compile-job consumer: «Recompilar todo» creates and follows the job (S4)", () => {
   it("creates the job first, follows it with 3-5 s backoff polling, and never runs the four sync POSTs", async () => {
-    const statuses = ["queued", "running", "running", "running", "ok"] as const;
+    const statuses = ["queued", "running", "running", "running", "done"] as const;
     const h = await renderCompile({
       create: () =>
         json(
@@ -233,7 +239,7 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
         ),
       poll: (index) =>
         json({
-          jobId: JOB_ID,
+          id: JOB_ID,
           kind: "compile",
           stackId: STACK,
           status: statuses[Math.min(index, statuses.length - 1)],
@@ -278,17 +284,17 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
     expect(h.view.result.current.localRecompiles).toEqual([]);
   });
 
-  it("settles on ok: polling stops, activeCompileJob holds the job, and both counters bump by one", async () => {
+  it("settles on done: polling stops, activeCompileJob holds the job, and both counters bump by one", async () => {
     const settled = {
-      jobId: JOB_ID,
+      id: JOB_ID,
       kind: "compile",
       stackId: STACK,
-      status: "ok",
+      status: "done",
       createdAt: "2026-12-28T10:00:00.000Z",
       startedAt: "2026-12-28T10:00:01.000Z",
       endedAt: "2026-12-28T10:00:09.000Z",
       summary: "wiki ok · kg ok · lints ok · prose ok",
-      counts: { pages: 4, claims: 12 },
+      counts: { pagesEvaluated: 4, claimsEvaluated: 12 },
       steps: [
         { name: "wiki", status: "ok", counts: { compiled: 4 } },
         { name: "kg", status: "ok", counts: { compiled: 3, skipped: 1 } },
@@ -299,7 +305,7 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
     };
     const h = await renderCompile({
       poll: (index) =>
-        json(index === 0 ? { jobId: JOB_ID, kind: "compile", status: "running" } : settled),
+        json(index === 0 ? { id: JOB_ID, kind: "compile", status: "running" } : settled),
     });
     expect(h.view.result.current.recompileSettled).toBe(0);
     expect(h.view.result.current.findingsRefresh).toBe(0);
@@ -308,9 +314,9 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
       await h.view.result.current.recompileDocument("d1");
     });
 
-    expect(h.view.result.current.activeCompileJob).toEqual(settled);
+    expect(h.view.result.current.activeCompileJob).toEqual(readDetail(settled));
     expect(h.view.result.current.activeCompileJob?.jobId).toBe(JOB_ID);
-    expect(h.view.result.current.activeCompileJob?.status).toBe("ok");
+    expect(h.view.result.current.activeCompileJob?.status).toBe("done");
     expect(h.view.result.current.recompileSettled).toBe(1);
     expect(h.view.result.current.findingsRefresh).toBe(1);
 
@@ -324,14 +330,45 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
     expect(h.sleeps).toEqual([3000]);
   });
 
-  it("treats every terminal status (warning, failed, skipped, unknown) as settled and stops polling", async () => {
-    for (const status of ["warning", "failed", "skipped", "unknown"] as const) {
+  it("settles on done and on partial: polling stops and both refresh counters bump", async () => {
+    for (const status of ["done", "partial"] as const) {
+      const settled = {
+        id: JOB_ID,
+        kind: "compile",
+        stackId: STACK,
+        source: "recompile",
+        status,
+        counts: { pagesEvaluated: 2 },
+        steps: [{ name: "prose", status: "skipped" }],
+      };
+      const h = await renderCompile({
+        poll: (index) =>
+          json(index === 0 ? { id: JOB_ID, kind: "compile", status: "running" } : settled),
+      });
+
+      await act(async () => {
+        await h.view.result.current.recompileDocument("d1");
+      });
+
+      expect(h.view.result.current.activeCompileJob?.jobId, status).toBe(JOB_ID);
+      expect(h.view.result.current.activeCompileJob?.status, status).toBe(status);
+      expect(h.view.result.current.recompileSettled, status).toBe(1);
+      expect(h.view.result.current.findingsRefresh, status).toBe(1);
+      expect(polls(h.seen), status).toHaveLength(2);
+      expect(h.sleeps, status).toEqual([3000]);
+      expect(h.view.result.current.recompileOutcomes, status).toEqual({});
+      h.view.unmount();
+    }
+  });
+
+  it("treats every terminal job status (done, partial, failed, busy) as settled and stops polling", async () => {
+    for (const status of ["done", "partial", "failed", "busy"] as const) {
       const h = await renderCompile({
         poll: (index) =>
           json(
             index === 0
-              ? { jobId: JOB_ID, kind: "compile", status: "running" }
-              : { jobId: JOB_ID, kind: "compile", status, summary: `ended ${status}` },
+              ? { id: JOB_ID, kind: "compile", status: "running" }
+              : { id: JOB_ID, kind: "compile", status, summary: `ended ${status}` },
           ),
       });
 
@@ -443,12 +480,15 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
   });
 
   it("keeps the prose step's skipped reason and readable counters in activeCompileJob, inventing nothing", async () => {
+    const reason =
+      "prose step skipped: contradiction engine is off (TYPESAFE_API_KEY is empty)";
     const settled = {
-      jobId: JOB_ID,
+      id: JOB_ID,
       kind: "compile",
       stackId: STACK,
-      status: "warning",
-      counts: { pages: 12, claims: 40 },
+      source: "recompile",
+      status: "partial",
+      counts: { pagesEvaluated: 12, claimsEvaluated: 40 },
       steps: [
         { name: "wiki", status: "ok" },
         { name: "kg", status: "ok" },
@@ -457,13 +497,13 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
         {
           name: "prose",
           status: "skipped",
-          reasons: ["TYPESAFE_API_KEY is empty"],
+          reasons: [reason],
           counts: {
-            pages: 12,
-            claims: 40,
+            pagesEvaluated: 12,
+            claimsEvaluated: 40,
             findingsCreated: 0,
             findingsUpdated: 0,
-            pairsSkippedByCeiling: 3,
+            pairsDroppedByCap: 3,
             errors: 0,
           },
         },
@@ -483,30 +523,30 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
     expect(prose).toEqual({
       name: "prose",
       status: "skipped",
-      reasons: ["TYPESAFE_API_KEY is empty"],
+      reasons: [reason],
       counts: {
-        pages: 12,
-        claims: 40,
+        pagesEvaluated: 12,
+        claimsEvaluated: 40,
         findingsCreated: 0,
         findingsUpdated: 0,
-        pairsSkippedByCeiling: 3,
+        pairsDroppedByCap: 3,
         errors: 0,
       },
     });
     expect(Object.keys(prose?.counts ?? {}).sort()).toEqual([
-      "claims",
+      "claimsEvaluated",
       "errors",
       "findingsCreated",
       "findingsUpdated",
-      "pages",
-      "pairsSkippedByCeiling",
+      "pagesEvaluated",
+      "pairsDroppedByCap",
     ]);
-    expect(h.view.result.current.activeCompileJob?.status).toBe("warning");
+    expect(h.view.result.current.activeCompileJob?.status).toBe("partial");
   });
 
   it("stops a follow after a bounded number of consecutive read failures, keeping the last readable snapshot and not throwing", async () => {
     const running = {
-      jobId: JOB_ID,
+      id: JOB_ID,
       kind: "compile",
       stackId: STACK,
       status: "running",
@@ -525,7 +565,7 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
 
     // One readable poll, then MAX_CONSECUTIVE_FAILURES failed reads, then the loop stops.
     expect(polls(h.seen)).toHaveLength(1 + MAX_CONSECUTIVE_FAILURES);
-    expect(h.view.result.current.activeCompileJob).toEqual(running);
+    expect(h.view.result.current.activeCompileJob).toEqual(readDetail(running));
     // Nothing ever settled, so nothing bumped.
     expect(h.view.result.current.recompileSettled).toBe(0);
     expect(h.view.result.current.findingsRefresh).toBe(0);
@@ -564,11 +604,11 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
 
   it("startCompileJob creates the job and follows it, settling into activeCompileJob and bumping both refresh counters", async () => {
     const settled = {
-      jobId: JOB_ID,
+      id: JOB_ID,
       kind: "compile",
       stackId: STACK,
-      status: "ok",
-      counts: { pages: 2 },
+      status: "done",
+      counts: { pagesEvaluated: 2 },
       steps: [{ name: "wiki", status: "ok" }],
     };
     const h = await renderCompile({
@@ -584,7 +624,7 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
     expect(posts(h.seen)).toEqual([`POST ${CREATE_URL}`]);
     expect(polls(h.seen)).toHaveLength(1);
     expect(polls(h.seen)[0]!.url).toBe(POLL_URL);
-    expect(h.view.result.current.activeCompileJob).toEqual(settled);
+    expect(h.view.result.current.activeCompileJob).toEqual(readDetail(settled));
     expect(h.view.result.current.recompileSettled).toBe(1);
     expect(h.view.result.current.findingsRefresh).toBe(1);
     expect(h.view.result.current.recompileOutcomes).toEqual({});

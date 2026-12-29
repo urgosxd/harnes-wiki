@@ -78,15 +78,16 @@ const FIVE_STEPS = [
   { name: "kg", status: "ok" },
   { name: "lintKg", status: "ok" },
   { name: "lintCorpus", status: "ok" },
-  { name: "prose", status: "ok", counts: { pages: 4, claims: 12 } },
+  { name: "prose", status: "ok", counts: { pagesEvaluated: 4, claimsEvaluated: 12 } },
 ];
 
 function compileJobPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    jobId: COMPILE_JOB_ID,
+    id: COMPILE_JOB_ID,
     kind: "compile",
     stackId: STACK,
-    status: "ok",
+    source: "recompile",
+    status: "done",
     createdAt: "2026-12-28T10:00:00.000Z",
     steps: FIVE_STEPS,
     ...overrides,
@@ -191,7 +192,7 @@ describe("IngestJobsPanel: the combined ingest + compile list (compile-job-consu
     const compileRow = compileRows()[0]!;
     expect(compileRow.getAttribute("data-compile-job-id")).toBe(COMPILE_JOB_ID);
     expect(compileRow.textContent).toContain(COMPILE_JOB_ID);
-    expect(compileRow.textContent).toContain("ok");
+    expect(compileRow.textContent).toContain("done");
 
     // The two exact GET paths, one per source.
     const requests = seen.map((call) => `${call.method} ${call.url}`);
@@ -207,7 +208,7 @@ describe("IngestJobsPanel: the combined ingest + compile list (compile-job-consu
     const running = compileJobPayload({ status: "running" });
     const { client, seen } = harness({
       compileList: () => json({ jobs: [running] }),
-      compileDetail: () => json(compileJobPayload({ status: "ok" })),
+      compileDetail: () => json(compileJobPayload({ status: "done" })),
     });
     render(<PanelHarness client={client} />);
 
@@ -328,11 +329,11 @@ describe("IngestJobsPanel: the combined ingest + compile list (compile-job-consu
   it("issues exactly one compile-list GET and never another when the list is empty or all-terminal", async () => {
     const bodies = [
       { jobs: [] },
-      { jobs: [compileJobPayload({ status: "ok" })] },
+      { jobs: [compileJobPayload({ status: "done" })] },
       {
         jobs: [
-          compileJobPayload({ jobId: "cmp_1", status: "ok" }),
-          compileJobPayload({ jobId: "cmp_2", status: "failed" }),
+          compileJobPayload({ id: "cmp_1", status: "done" }),
+          compileJobPayload({ id: "cmp_2", status: "failed" }),
         ],
       },
     ];

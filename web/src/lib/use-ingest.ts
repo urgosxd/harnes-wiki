@@ -8,6 +8,7 @@ import {
   type StackCompileResult,
   type UploadedDocument,
 } from "./api.ts";
+import { COMPILE_JOB_TERMINAL_STATUSES } from "./compile-job.ts";
 import type {
   CompileJob,
   CompileJobAccepted,
@@ -113,14 +114,11 @@ export const COMPILE_JOB_POLL_MAX_MS = 5_000;
  */
 export const COMPILE_JOB_MAX_CONSECUTIVE_FAILURES = 5;
 
-/** The statuses that end a compile job; polling stops at the first readable one. */
-const COMPILE_JOB_TERMINAL_STATUSES: ReadonlySet<CompileJobStatus> = new Set([
-  "ok",
-  "warning",
-  "skipped",
-  "unknown",
-  "failed",
-]);
+/**
+ * The job statuses that end a compile job — `COMPILE_JOB_TERMINAL_STATUSES` from the shared
+ * contract module (done, partial, failed, busy), so the hook and the view can never disagree.
+ * Polling stops at the first readable one.
+ */
 
 /**
  * The statuses that leave a compile job still moving (`compile-job-consumer` S5).
@@ -1429,7 +1427,7 @@ export function useIngest({
    *
    * Polling, never SSE: `GET /stacks/:stackId/compile-jobs/:jobId`, waiting 3 s → 5 s with
    * backoff between reads. It updates `activeCompileJob` with every readable snapshot and stops
-   * when the tolerant-read `status` is terminal (`ok`, `warning`, `skipped`, `unknown`, `failed`),
+   * when the tolerant-read job `status` is terminal (`done`, `partial`, `failed`, `busy`),
    * bumping `recompileSettled` and `findingsRefresh` once so the findings surface re-lists what
    * the compile changed.
    *

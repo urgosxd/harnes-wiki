@@ -104,14 +104,18 @@ describe("readCompileJobAccepted (S3)", () => {
       steps: [{ name: "wiki", status: "queued" }, { name: "kg" }],
     });
   });
+
+  it("stays jobId-only: the real 202 accept body carries jobId and never id", () => {
+    expect(readCompileJobAccepted({ id: "cmp_1", status: "queued" })).toBeUndefined();
+  });
 });
 
 describe("readCompileJob (S3)", () => {
   const fullJob = {
-    jobId: "cmp_01J0000000000000000000001",
+    id: "cmp_01J0000000000000000000001",
     kind: "compile",
     stackId: "stack-1",
-    status: "ok",
+    status: "done",
     createdAt: "2026-12-28T10:00:00.000Z",
     startedAt: "2026-12-28T10:00:01.000Z",
     endedAt: "2026-12-28T10:00:09.000Z",
@@ -133,14 +137,17 @@ describe("readCompileJob (S3)", () => {
       {
         name: "prose",
         status: "skipped",
-        reasons: ["LLMWIKI_CONTRADICTION_ENGINE!=1"],
-        statusReason: "TYPESAFE_API_KEY is empty",
+        reasons: [
+          'prose step skipped: contradiction engine is off (LLMWIKI_CONTRADICTION_ENGINE is not "1")',
+        ],
+        statusReason:
+          "prose step skipped: contradiction engine is off (TYPESAFE_API_KEY is empty)",
         counts: {
-          pages: 12,
-          claims: 40,
+          pagesEvaluated: 12,
+          claimsEvaluated: 40,
           findingsCreated: 3,
           findingsUpdated: 1,
-          pairsSkippedByCeiling: 5,
+          pairsDroppedByCap: 5,
           errors: 0,
         },
       },
@@ -200,7 +207,7 @@ describe("readCompileJob (S3)", () => {
       jobId: "cmp_01J0000000000000000000001",
       kind: "compile",
       stackId: "stack-1",
-      status: "ok",
+      status: "done",
       createdAt: "2026-12-28T10:00:00.000Z",
       startedAt: "2026-12-28T10:00:01.000Z",
       endedAt: "2026-12-28T10:00:09.000Z",
@@ -222,14 +229,17 @@ describe("readCompileJob (S3)", () => {
         {
           name: "prose",
           status: "skipped",
-          reasons: ["LLMWIKI_CONTRADICTION_ENGINE!=1"],
-          statusReason: "TYPESAFE_API_KEY is empty",
+          reasons: [
+            'prose step skipped: contradiction engine is off (LLMWIKI_CONTRADICTION_ENGINE is not "1")',
+          ],
+          statusReason:
+            "prose step skipped: contradiction engine is off (TYPESAFE_API_KEY is empty)",
           counts: {
-            pages: 12,
-            claims: 40,
+            pagesEvaluated: 12,
+            claimsEvaluated: 40,
             findingsCreated: 3,
             findingsUpdated: 1,
-            pairsSkippedByCeiling: 5,
+            pairsDroppedByCap: 5,
             errors: 0,
           },
         },
@@ -279,14 +289,18 @@ describe("readCompileJob (S3)", () => {
     });
 
     const proseStep = job?.steps?.[4];
-    expect(proseStep?.reasons).toEqual(["LLMWIKI_CONTRADICTION_ENGINE!=1"]);
-    expect(proseStep?.statusReason).toBe("TYPESAFE_API_KEY is empty");
+    expect(proseStep?.reasons).toEqual([
+      'prose step skipped: contradiction engine is off (LLMWIKI_CONTRADICTION_ENGINE is not "1")',
+    ]);
+    expect(proseStep?.statusReason).toBe(
+      "prose step skipped: contradiction engine is off (TYPESAFE_API_KEY is empty)",
+    );
     expect(proseStep?.counts).toEqual({
-      pages: 12,
-      claims: 40,
+      pagesEvaluated: 12,
+      claimsEvaluated: 40,
       findingsCreated: 3,
       findingsUpdated: 1,
-      pairsSkippedByCeiling: 5,
+      pairsDroppedByCap: 5,
       errors: 0,
     });
   });
@@ -326,7 +340,7 @@ describe("readCompileJob (S3)", () => {
 
   it("does not invent counts or sections when the payload does not carry them", () => {
     const bare = readCompileJob({
-      jobId: "cmp_bare",
+      id: "cmp_bare",
       steps: [{ name: "prose", status: "skipped" }],
       lint: {},
     });
@@ -357,7 +371,7 @@ describe("readCompileJob (S3)", () => {
 
   it("drops unknown step names, unknown tokens, numeric strings, blank strings and unreadable sections", () => {
     const job = readCompileJob({
-      jobId: "cmp_bad",
+      id: "cmp_bad",
       kind: "ingest",
       stackId: "   ",
       status: "exploded",
@@ -400,28 +414,125 @@ describe("readCompileJob (S3)", () => {
     expect("stalledSince" in job!).toBe(false);
   });
 
-  it("returns undefined when the payload carries no readable jobId", () => {
-    for (const body of [{}, { jobId: "  " }, { jobId: null }, null, "cmp_1", []]) {
+  it("returns undefined when the payload carries no readable id or jobId", () => {
+    for (const body of [
+      {},
+      { id: "  " },
+      { jobId: "  " },
+      { id: null, jobId: 7 },
+      null,
+      "cmp_1",
+      [],
+    ]) {
       expect(readCompileJob(body)).toBeUndefined();
     }
   });
 
   it("reads the object-shaped statusReason and drops an unknown kind token", () => {
-    expect(readCompileJob({ jobId: "cmp_1", statusReason: { reason: "stalled", kind: "derived" } }))
+    expect(readCompileJob({ id: "cmp_1", statusReason: { reason: "stalled", kind: "derived" } }))
       .toEqual({ jobId: "cmp_1", statusReason: { reason: "stalled", kind: "derived" } });
-    expect(readCompileJob({ jobId: "cmp_1", statusReason: { reason: "stalled", kind: "guessed" } }))
+    expect(readCompileJob({ id: "cmp_1", statusReason: { reason: "stalled", kind: "guessed" } }))
       .toEqual({ jobId: "cmp_1", statusReason: { reason: "stalled" } });
+  });
+
+  it("reads a real detail payload keyed by id (no jobId) and returns it as jobId", () => {
+    const job = readCompileJob({
+      id: "cmp_01JREALDETAIL",
+      kind: "compile",
+      stackId: "stack-1",
+      source: "recompile",
+      status: "done",
+      createdAt: "2026-12-28T10:00:00.000Z",
+      updatedAt: "2026-12-28T10:00:09.000Z",
+      steps: [
+        { name: "wiki", status: "ok", summary: "compiled", counts: {}, reasons: [] },
+        { name: "kg", status: "ok", summary: "compiled", counts: {}, reasons: [] },
+        { name: "lintKg", status: "warning", summary: "1 finding", counts: {}, reasons: [] },
+        { name: "lintCorpus", status: "ok", summary: "clean", counts: {}, reasons: [] },
+        { name: "prose", status: "ok", summary: "done", counts: { pagesEvaluated: 12 }, reasons: [] },
+      ],
+      dimensions: [{ name: "wiki", status: "succeeded", summary: "12 pages" }],
+      lint: { verdict: "warning", byDimension: {}, findingsByDimension: {} },
+      statusReason: { reason: "1 lint finding", kind: "derived" },
+      stalledSince: undefined,
+    });
+
+    expect(job).toEqual({
+      jobId: "cmp_01JREALDETAIL",
+      kind: "compile",
+      stackId: "stack-1",
+      status: "done",
+      createdAt: "2026-12-28T10:00:00.000Z",
+      steps: [
+        { name: "wiki", status: "ok", summary: "compiled", counts: undefined, reasons: [] },
+        { name: "kg", status: "ok", summary: "compiled", counts: undefined, reasons: [] },
+        { name: "lintKg", status: "warning", summary: "1 finding", counts: undefined, reasons: [] },
+        { name: "lintCorpus", status: "ok", summary: "clean", counts: undefined, reasons: [] },
+        { name: "prose", status: "ok", summary: "done", counts: { pagesEvaluated: 12 }, reasons: [] },
+      ],
+      dimensions: [{ name: "wiki", status: "succeeded", summary: "12 pages" }],
+      statusReason: { reason: "1 lint finding", kind: "derived" },
+    });
+    expect(job?.jobId).toBe("cmp_01JREALDETAIL");
+  });
+
+  it("prefers id over jobId when both are present and still tolerates legacy jobId alone", () => {
+    expect(readCompileJob({ id: "cmp_real", jobId: "cmp_legacy" })?.jobId).toBe("cmp_real");
+    expect(readCompileJob({ jobId: "cmp_legacy" })?.jobId).toBe("cmp_legacy");
+  });
+
+  it("separates the job status vocabulary from the step status vocabulary", () => {
+    for (const status of ["queued", "running", "done", "partial", "failed", "busy"] as const) {
+      expect(readCompileJob({ id: "cmp_1", status })?.status, status).toBe(status);
+    }
+    for (const status of ["ok", "warning", "skipped", "unknown", "exploded"]) {
+      const job = readCompileJob({ id: "cmp_1", status });
+      expect(job, status).toEqual({ jobId: "cmp_1" });
+      expect("status" in job!, status).toBe(false);
+    }
+    for (const status of ["ok", "warning", "skipped", "failed", "busy", "running", "queued"] as const) {
+      expect(
+        readCompileJob({ id: "cmp_1", steps: [{ name: "wiki", status }] })?.steps?.[0]?.status,
+        status,
+      ).toBe(status);
+    }
+    for (const status of ["done", "partial", "unknown", "exploded"]) {
+      expect(
+        readCompileJob({ id: "cmp_1", steps: [{ name: "wiki", status }] })?.steps?.[0],
+        status,
+      ).toEqual({ name: "wiki" });
+    }
   });
 });
 
 describe("readCompileJobs (S3)", () => {
+  it("reads the real { jobs } list whose items carry id", () => {
+    expect(
+      readCompileJobs({
+        jobs: [
+          { id: "cmp_1", status: "running" },
+          { id: "cmp_2", status: "partial" },
+        ],
+      }),
+    ).toEqual([
+      { jobId: "cmp_1", status: "running" },
+      { jobId: "cmp_2", status: "partial" },
+    ]);
+  });
+
   it("reads the { jobs } envelope and drops unreadable entries", () => {
     expect(
       readCompileJobs({
-        jobs: [{ jobId: "cmp_1", status: "running" }, { status: "ok" }, "nope", { jobId: "cmp_2" }],
+        jobs: [
+          { id: "cmp_1", status: "running" },
+          { status: "done" },
+          "nope",
+          { id: "cmp_2" },
+        ],
       }),
     ).toEqual([{ jobId: "cmp_1", status: "running" }, { jobId: "cmp_2" }]);
     expect(readCompileJobs({ jobs: [] })).toEqual([]);
+    // Legacy jobId items are still tolerated alongside the real `id` shape.
     expect(readCompileJobs([{ jobId: "cmp_1" }])).toEqual([{ jobId: "cmp_1" }]);
   });
 
@@ -492,7 +603,7 @@ describe("api.ts compile-job methods (S3/S7)", () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       seen.push([url, init ?? {}]);
       return jsonResponse(200, {
-        jobs: [{ jobId: "cmp_1", status: "queued" }, { jobId: "cmp_2", status: "ok" }],
+        jobs: [{ id: "cmp_1", status: "queued" }, { id: "cmp_2", status: "done" }],
       });
     });
     const api = client(fetchMock as unknown as typeof fetch);
@@ -505,7 +616,7 @@ describe("api.ts compile-job methods (S3/S7)", () => {
     expect(init.method).toBe("GET");
     expect(init.body).toBeUndefined();
     expect(((init.headers ?? {}) as Record<string, string>)["x-stack-id"]).toBeUndefined();
-    expect(jobs).toEqual([{ jobId: "cmp_1", status: "queued" }, { jobId: "cmp_2", status: "ok" }]);
+    expect(jobs).toEqual([{ jobId: "cmp_1", status: "queued" }, { jobId: "cmp_2", status: "done" }]);
   });
 
   it("listCompileJobs returns undefined when the body does not parse or carries no jobs list", async () => {
@@ -532,7 +643,7 @@ describe("api.ts compile-job methods (S3/S7)", () => {
     const seen: Array<[string, RequestInit]> = [];
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       seen.push([url, init ?? {}]);
-      return jsonResponse(200, { jobId: "cmp/1 2", stackId: "stack/1 2", status: "ok" });
+      return jsonResponse(200, { id: "cmp/1 2", stackId: "stack/1 2", status: "done" });
     });
     const api = client(fetchMock as unknown as typeof fetch);
 
@@ -544,13 +655,13 @@ describe("api.ts compile-job methods (S3/S7)", () => {
     expect(init.method).toBe("GET");
     expect(init.body).toBeUndefined();
     expect(((init.headers ?? {}) as Record<string, string>)["x-stack-id"]).toBeUndefined();
-    expect(job).toEqual({ jobId: "cmp/1 2", stackId: "stack/1 2", status: "ok" });
+    expect(job).toEqual({ jobId: "cmp/1 2", stackId: "stack/1 2", status: "done" });
   });
 
   it("getCompileJob returns undefined when the body does not parse or carries no readable jobId", async () => {
     for (const response of [
       () => new Response("not json", { status: 200 }),
-      () => jsonResponse(200, { status: "ok" }),
+      () => jsonResponse(200, { status: "done" }),
     ]) {
       const fetchMock = vi.fn(async () => response());
       const api = client(fetchMock as unknown as typeof fetch);

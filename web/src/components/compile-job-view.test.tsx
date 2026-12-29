@@ -51,10 +51,163 @@ function stepNode(root: HTMLElement, name: string): HTMLElement {
 }
 
 describe("CompileJobView: the five steps and the prose step (S6)", () => {
+  it("renders a real host detail payload: id, partial status, prose skipped with the real engine reason and real count keys, lint page", () => {
+    const reason =
+      'prose step skipped: contradiction engine is off (TYPESAFE_API_KEY is empty)';
+    const job = jobFrom({
+      id: "cmp_01JREALDETAIL",
+      kind: "compile",
+      stackId: "stack-1",
+      source: "recompile",
+      status: "partial",
+      createdAt: "2026-12-28T10:00:00.000Z",
+      updatedAt: "2026-12-28T10:00:09.000Z",
+      steps: [
+        {
+          name: "wiki",
+          status: "ok",
+          startedAt: "2026-12-28T10:00:01.000Z",
+          endedAt: "2026-12-28T10:00:02.000Z",
+          summary: "12 pages compiled",
+          counts: {},
+          reasons: [],
+        },
+        {
+          name: "kg",
+          status: "failed",
+          startedAt: "2026-12-28T10:00:02.000Z",
+          endedAt: "2026-12-28T10:00:03.000Z",
+          summary: "kg failed",
+          counts: {},
+          reasons: ["kg error"],
+        },
+        { name: "lintKg", status: "ok", startedAt: null, endedAt: null, summary: "clean", counts: {}, reasons: [] },
+        { name: "lintCorpus", status: "warning", startedAt: null, endedAt: null, summary: "1 finding", counts: {}, reasons: [] },
+        {
+          name: "prose",
+          status: "skipped",
+          startedAt: null,
+          endedAt: null,
+          summary: `prose step (scope "all") skipped: ${reason}`,
+          counts: {
+            pagesEvaluated: 0,
+            claimsEvaluated: 0,
+            candidatesRead: 0,
+            pairsDeduped: 0,
+            pairsJudged: 0,
+            pairsDroppedByCap: 0,
+            droppedDecidable: 0,
+            droppedUndecidable: 0,
+            findingsCreated: 0,
+            findingsUpdated: 0,
+            findingsKept: 0,
+            maxPairs: 200,
+            billablePairCeiling: 200,
+            errors: 0,
+          },
+          reasons: [reason],
+        },
+      ],
+      dimensions: [
+        { name: "wiki", status: "succeeded", summary: "12 pages" },
+        { name: "kg", status: "failed", error: "kg error" },
+      ],
+      lint: {
+        verdict: "warning",
+        byDimension: {
+          wiki: {
+            findingCount: 3,
+            findingsByThreat: { HIGH: 1, MEDIUM: 2 },
+            untieredCount: 0,
+            blocked: false,
+          },
+        },
+        findingsByDimension: {
+          wiki: {
+            findings: [
+              {
+                rule: "broken-citation",
+                severity: "warning",
+                threat: "HIGH",
+                message: "cita rota",
+                file: "wiki/a.md",
+                line: 12,
+              },
+              {
+                rule: "orphan-link",
+                severity: "warning",
+                threat: "MEDIUM",
+                message: "sin enlace",
+              },
+            ],
+            truncated: true,
+            omittedCount: 1,
+          },
+        },
+      },
+    });
+    render(<CompileJobView job={job} />);
+    const root = screen.getByTestId("compile-job-view");
+
+    expect(within(root).getByTestId("compile-job-id").textContent).toBe("cmp_01JREALDETAIL");
+    expect(within(root).getByTestId("compile-job-status").textContent).toBe("partial");
+
+    const nodes = stepNodes(root);
+    expect(nodes.map((node) => node.getAttribute("data-compile-step"))).toEqual([
+      ...COMPILE_STEP_NAMES,
+    ]);
+    expect(nodes.map((node) => node.getAttribute("data-compile-step-state"))).toEqual([
+      "ok",
+      "failed",
+      "ok",
+      "warning",
+      "skipped",
+    ]);
+
+    const prose = stepNode(root, "prose");
+    expect(within(prose).getByTestId("compile-step-prose-skip-reason").textContent).toBe(reason);
+    const rows = within(prose).getAllByTestId("compile-step-prose-count");
+    expect(rows.map((row) => row.getAttribute("data-count-key"))).toEqual([
+      "pagesEvaluated",
+      "claimsEvaluated",
+      "candidatesRead",
+      "pairsDeduped",
+      "pairsJudged",
+      "pairsDroppedByCap",
+      "droppedDecidable",
+      "droppedUndecidable",
+      "findingsCreated",
+      "findingsUpdated",
+      "findingsKept",
+      "maxPairs",
+      "billablePairCeiling",
+      "errors",
+    ]);
+    expect(rows.map((row) => row.getAttribute("data-count-value"))).toEqual([
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "200",
+      "200",
+      "0",
+    ]);
+
+    expect(within(root).getByTestId("compile-job-lint")).toBeTruthy();
+    expect(within(root).getByTestId("lint-dimension-findings-wiki")).toBeTruthy();
+  });
+
   it("shows the five steps in contract order with their states, and prose ok with every published counter and no skip reason", () => {
     const job = jobFrom({
-      jobId: "cmp_prose_ok",
-      status: "ok",
+      id: "cmp_prose_ok",
+      status: "done",
       steps: [
         { name: "wiki", status: "ok" },
         { name: "kg", status: "ok" },
@@ -64,11 +217,11 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
           name: "prose",
           status: "ok",
           counts: {
-            pages: 12,
-            claims: 30,
+            pagesEvaluated: 12,
+            claimsEvaluated: 30,
             findingsCreated: 4,
             findingsUpdated: 2,
-            pairsSkippedByCeiling: 7,
+            pairsDroppedByCap: 7,
             errors: 0,
           },
         },
@@ -92,7 +245,7 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
 
     // The job's own identity and status.
     expect(within(root).getByTestId("compile-job-id").textContent).toBe("cmp_prose_ok");
-    expect(within(root).getByTestId("compile-job-status").textContent).toBe("ok");
+    expect(within(root).getByTestId("compile-job-status").textContent).toBe("done");
 
     const prose = stepNode(root, "prose");
     const proseState = within(prose).getByTestId("compile-step-prose-state");
@@ -102,11 +255,11 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
     // Every published counter, verbatim label and number, in the payload's own order.
     const rows = within(prose).getAllByTestId("compile-step-prose-count");
     expect(rows.map((row) => row.getAttribute("data-count-key"))).toEqual([
-      "pages",
-      "claims",
+      "pagesEvaluated",
+      "claimsEvaluated",
       "findingsCreated",
       "findingsUpdated",
-      "pairsSkippedByCeiling",
+      "pairsDroppedByCap",
       "errors",
     ]);
     expect(rows.map((row) => row.getAttribute("data-count-value"))).toEqual([
@@ -118,11 +271,11 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
       "0",
     ]);
     expect(rows.map((row) => row.textContent)).toEqual([
-      ingestText("compileJobCountRow")("pages", 12),
-      ingestText("compileJobCountRow")("claims", 30),
+      ingestText("compileJobCountRow")("pagesEvaluated", 12),
+      ingestText("compileJobCountRow")("claimsEvaluated", 30),
       ingestText("compileJobCountRow")("findingsCreated", 4),
       ingestText("compileJobCountRow")("findingsUpdated", 2),
-      ingestText("compileJobCountRow")("pairsSkippedByCeiling", 7),
+      ingestText("compileJobCountRow")("pairsDroppedByCap", 7),
       ingestText("compileJobCountRow")("errors", 0),
     ]);
     expect(within(prose).getByTestId("compile-step-prose-counts")).toBeTruthy();
@@ -135,10 +288,10 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
 
   it("renders the exact skipped reason of prose from a plain-string statusReason", () => {
     const reason =
-      "LLMWIKI_CONTRADICTION_ENGINE!=1: el motor de contradicciones está deshabilitado";
+      'prose step skipped: contradiction engine is off (LLMWIKI_CONTRADICTION_ENGINE is not "1")';
     const job = jobFrom({
-      jobId: "cmp_prose_skipped_string",
-      status: "warning",
+      id: "cmp_prose_skipped_string",
+      status: "partial",
       steps: [{ name: "prose", status: "skipped", statusReason: reason }],
     });
     render(<CompileJobView job={job} />);
@@ -153,10 +306,11 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
   });
 
   it("renders the exact skipped reason of prose from the { reason, kind } object form", () => {
-    const reason = "TYPESAFE_API_KEY vacío: el motor de contradicciones no está configurado";
+    const reason =
+      "prose step skipped: contradiction engine is off (TYPESAFE_API_KEY is empty)";
     const job = jobFrom({
-      jobId: "cmp_prose_skipped_object",
-      status: "warning",
+      id: "cmp_prose_skipped_object",
+      status: "partial",
       steps: [
         { name: "prose", status: "skipped", statusReason: { reason, kind: "observed" } },
       ],
@@ -176,13 +330,17 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
   });
 
   it("falls back to reasons[] and then summary for a skipped reason", () => {
+    const engineReason =
+      'prose step skipped: contradiction engine is off (LLMWIKI_CONTRADICTION_ENGINE is not "1")';
+    const keyReason =
+      "prose step skipped: contradiction engine is off (TYPESAFE_API_KEY is empty)";
     const fromReasons = jobFrom({
-      jobId: "cmp_prose_skipped_reasons",
+      id: "cmp_prose_skipped_reasons",
       steps: [
         {
           name: "prose",
           status: "skipped",
-          reasons: ["TYPESAFE_API_KEY vacío", "el motor de contradicciones está deshabilitado"],
+          reasons: [engineReason, keyReason],
         },
       ],
     });
@@ -192,23 +350,24 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
       within(proseWithReasons)
         .getAllByTestId("compile-step-prose-skip-reason")
         .map((node) => node.textContent),
-    ).toEqual(["TYPESAFE_API_KEY vacío", "el motor de contradicciones está deshabilitado"]);
+    ).toEqual([engineReason, keyReason]);
     first.unmount();
 
+    const summary = `prose step (scope "all") skipped: ${keyReason}`;
     const fromSummary = jobFrom({
-      jobId: "cmp_prose_skipped_summary",
-      steps: [{ name: "prose", status: "skipped", summary: "sin motor de contradicciones" }],
+      id: "cmp_prose_skipped_summary",
+      steps: [{ name: "prose", status: "skipped", summary }],
     });
     render(<CompileJobView job={fromSummary} />);
     const proseWithSummary = stepNode(screen.getByTestId("compile-job-view"), "prose");
     expect(
       within(proseWithSummary).getByTestId("compile-step-prose-skip-reason").textContent,
-    ).toBe("sin motor de contradicciones");
+    ).toBe(summary);
   });
 
   it("declares a skipped step with no published reason instead of inventing one", () => {
     const job = jobFrom({
-      jobId: "cmp_prose_skipped_noreason",
+      id: "cmp_prose_skipped_noreason",
       steps: [{ name: "prose", status: "skipped" }],
     });
     render(<CompileJobView job={job} />);
@@ -222,7 +381,7 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
 
   it("renders a non-skipped step's published summary and reasons beside its status", () => {
     const job = jobFrom({
-      jobId: "cmp_step_details",
+      id: "cmp_step_details",
       steps: [
         {
           name: "kg",
@@ -250,9 +409,9 @@ describe("CompileJobView: the five steps and the prose step (S6)", () => {
 describe("CompileJobView: lint dimensions reuse DimensionFindings (S6)", () => {
   it("mounts DimensionFindings where a findingCount is readable, including a truncated page", () => {
     const job = jobFrom({
-      jobId: "cmp_lint_page",
-      status: "warning",
-      steps: [{ name: "prose", status: "ok", counts: { pages: 1 } }],
+      id: "cmp_lint_page",
+      status: "partial",
+      steps: [{ name: "prose", status: "ok", counts: { pagesEvaluated: 1 } }],
       lint: {
         byDimension: { wiki: { findingCount: 3, blocked: false } },
         findingsByDimension: {
@@ -293,8 +452,8 @@ describe("CompileJobView: lint dimensions reuse DimensionFindings (S6)", () => {
 
   it("never fabricates a findingCount: a page without byDimension.findingCount mounts nothing", () => {
     const job = jobFrom({
-      jobId: "cmp_lint_nocount",
-      steps: [{ name: "prose", status: "ok", counts: { pages: 1 } }],
+      id: "cmp_lint_nocount",
+      steps: [{ name: "prose", status: "ok", counts: { pagesEvaluated: 1 } }],
       lint: {
         findingsByDimension: {
           wiki: { findings: [], truncated: false, omittedCount: 0 },
@@ -313,8 +472,8 @@ describe("CompileJobView: lint dimensions reuse DimensionFindings (S6)", () => {
 
   it("passes a count without a page through to DimensionFindings' own not-in-payload state", () => {
     const job = jobFrom({
-      jobId: "cmp_lint_nopage",
-      steps: [{ name: "prose", status: "ok", counts: { pages: 1 } }],
+      id: "cmp_lint_nopage",
+      steps: [{ name: "prose", status: "ok", counts: { pagesEvaluated: 1 } }],
       lint: { byDimension: { kg: { findingCount: 2, blocked: false } } },
     });
     render(<CompileJobView job={job} />);
@@ -326,8 +485,8 @@ describe("CompileJobView: lint dimensions reuse DimensionFindings (S6)", () => {
 
   it("mounts no LintRuns when the lint carries no readable runs", () => {
     const job = jobFrom({
-      jobId: "cmp_lint_noruns",
-      steps: [{ name: "prose", status: "ok", counts: { pages: 1 } }],
+      id: "cmp_lint_noruns",
+      steps: [{ name: "prose", status: "ok", counts: { pagesEvaluated: 1 } }],
       lint: { byDimension: { wiki: { findingCount: 0, blocked: false } } },
     });
     render(<CompileJobView job={job} />);
@@ -341,8 +500,8 @@ describe("CompileJobView: lint dimensions reuse DimensionFindings (S6)", () => {
 describe("CompileJobView: the prose findings reminder (S6)", () => {
   it("says the prose findings stay in «Acciones sobre contradicciones», composed from the single title key", () => {
     const job = jobFrom({
-      jobId: "cmp_notice",
-      steps: [{ name: "prose", status: "ok", counts: { pages: 1 } }],
+      id: "cmp_notice",
+      steps: [{ name: "prose", status: "ok", counts: { pagesEvaluated: 1 } }],
     });
     render(<CompileJobView job={job} />);
     const notice = screen.getByTestId("compile-step-prose-notice");
@@ -358,7 +517,7 @@ describe("CompileJobView: the prose findings reminder (S6)", () => {
   });
 
   it("draws the reminder even when the payload published no prose step at all", () => {
-    const job = jobFrom({ jobId: "cmp_notice_noprostep" });
+    const job = jobFrom({ id: "cmp_notice_noprostep" });
     render(<CompileJobView job={job} />);
 
     const prose = stepNode(screen.getByTestId("compile-job-view"), "prose");
@@ -371,7 +530,7 @@ describe("CompileJobView: the prose findings reminder (S6)", () => {
 describe("CompileJobView: tolerance in the view (S6, S7)", () => {
   it("renders without throwing for an unknown status token, an unknown step name and missing steps, and never reads absent as ok", () => {
     const job = jobFrom({
-      jobId: "cmp_tolerant",
+      id: "cmp_tolerant",
       status: "exploding",
       steps: [
         { name: "wiki", status: "ok" },
@@ -418,7 +577,7 @@ describe("CompileJobView: tolerance in the view (S6, S7)", () => {
 describe("CompileJobView: absent counts and reasons (S6, S7)", () => {
   it("renders no fabricated 0, no empty label and no invented reason when the payload carries no counts or reasons", () => {
     const job = jobFrom({
-      jobId: "cmp_bare",
+      id: "cmp_bare",
       steps: [{ name: "prose", status: "ok" }, { name: "kg", status: "skipped" }],
     });
     render(<CompileJobView job={job} />);
@@ -449,26 +608,29 @@ describe("CompileJobView: absent counts and reasons (S6, S7)", () => {
 
   it("renders every published counter exactly, a published 0 included, and never a key the payload did not carry", () => {
     const job = jobFrom({
-      jobId: "cmp_partial_counts",
-      steps: [{ name: "prose", status: "ok", counts: { pages: 2, errors: 0 } }],
+      id: "cmp_partial_counts",
+      steps: [{ name: "prose", status: "ok", counts: { pagesEvaluated: 2, errors: 0 } }],
     });
     render(<CompileJobView job={job} />);
     const prose = stepNode(screen.getByTestId("compile-job-view"), "prose");
 
     const rows = within(prose).getAllByTestId("compile-step-prose-count");
-    expect(rows.map((row) => row.getAttribute("data-count-key"))).toEqual(["pages", "errors"]);
+    expect(rows.map((row) => row.getAttribute("data-count-key"))).toEqual([
+      "pagesEvaluated",
+      "errors",
+    ]);
     expect(rows.map((row) => row.textContent)).toEqual([
-      ingestText("compileJobCountRow")("pages", 2),
+      ingestText("compileJobCountRow")("pagesEvaluated", 2),
       ingestText("compileJobCountRow")("errors", 0),
     ]);
 
     const text = prose.textContent ?? "";
     // A published 0 IS a measurement and renders; missing keys render nothing at all.
-    expect(text).toContain("pages: 2");
+    expect(text).toContain("pagesEvaluated: 2");
     expect(text).toContain("errors: 0");
-    expect(text).not.toContain("claims");
+    expect(text).not.toContain("claimsEvaluated");
     expect(text).not.toContain("findingsCreated");
-    expect(text).not.toContain("pairsSkippedByCeiling");
+    expect(text).not.toContain("pairsDroppedByCap");
   });
 });
 
@@ -476,7 +638,7 @@ describe("CompileJobView: the job's own status, reason, stall stamp and a runnin
   it("renders the job id, its readable status, an object statusReason with its kind and stalledSince", () => {
     const reason = "el paso prose quedó estancado";
     const job = jobFrom({
-      jobId: "cmp_job_reason_object",
+      id: "cmp_job_reason_object",
       status: "running",
       statusReason: { reason, kind: "derived" },
       stalledSince: "2026-12-28T10:00:00.000Z",
@@ -504,8 +666,8 @@ describe("CompileJobView: the job's own status, reason, stall stamp and a runnin
   it("renders a plain-string statusReason verbatim and writes no kind node", () => {
     const reason = "quedó sin trabajo pendiente";
     const job = jobFrom({
-      jobId: "cmp_job_reason_string",
-      status: "warning",
+      id: "cmp_job_reason_string",
+      status: "partial",
       statusReason: reason,
     });
     render(<CompileJobView job={job} />);
@@ -518,10 +680,10 @@ describe("CompileJobView: the job's own status, reason, stall stamp and a runnin
 
   it("renders the job's own published summary, counts and reasons verbatim", () => {
     const job = jobFrom({
-      jobId: "cmp_job_payload",
-      status: "warning",
+      id: "cmp_job_payload",
+      status: "partial",
       summary: "compilación con advertencias",
-      counts: { pages: 5, warnings: 2 },
+      counts: { pagesEvaluated: 5, findingsCreated: 2 },
       reasons: ["una advertencia de lint"],
     });
     render(<CompileJobView job={job} />);
@@ -533,8 +695,8 @@ describe("CompileJobView: the job's own status, reason, stall stamp and a runnin
     expect(
       within(root).getAllByTestId("compile-job-count").map((row) => row.textContent),
     ).toEqual([
-      ingestText("compileJobCountRow")("pages", 5),
-      ingestText("compileJobCountRow")("warnings", 2),
+      ingestText("compileJobCountRow")("pagesEvaluated", 5),
+      ingestText("compileJobCountRow")("findingsCreated", 2),
     ]);
     expect(within(root).getByTestId("compile-job-reason").textContent).toBe(
       "una advertencia de lint",
@@ -543,12 +705,12 @@ describe("CompileJobView: the job's own status, reason, stall stamp and a runnin
 
   it("surfaces the runningJob when given one and draws nothing for it when omitted", () => {
     const job = jobFrom({
-      jobId: "cmp_job_done",
-      status: "ok",
+      id: "cmp_job_done",
+      status: "done",
       steps: [{ name: "prose", status: "ok" }],
     });
     const runningJob = jobFrom({
-      jobId: "cmp_job_live",
+      id: "cmp_job_live",
       status: "running",
       steps: [{ name: "prose", status: "running" }],
     });
@@ -566,8 +728,8 @@ describe("CompileJobView: the job's own status, reason, stall stamp and a runnin
   });
 
   it("declares a runningJob without a readable status instead of inventing one", () => {
-    const job = jobFrom({ jobId: "cmp_job_done_again" });
-    const runningJob = jobFrom({ jobId: "cmp_job_live_nostatus", status: "bogus" });
+    const job = jobFrom({ id: "cmp_job_done_again" });
+    const runningJob = jobFrom({ id: "cmp_job_live_nostatus", status: "bogus" });
     render(<CompileJobView job={job} runningJob={runningJob} />);
     const live = screen.getByTestId("compile-running-job");
 
