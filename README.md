@@ -1385,7 +1385,7 @@ Two variables control it:
 | Variable | Effect |
 |---|---|
 | `MCP_SERVER_URL` | The Streamable HTTP endpoint, e.g. `http://172.30.0.10:4173/mcp`. Empty disables automatic provisioning. |
-| `MCP_GRANT_ALL_TOOLS` | `false` (default) grants the shipped role's read-only tools. `true` grants **every** tool the host publishes, including the writes `ingest_source`, `compile_wiki`, `compile_kg`, `export_okf`, `run_eval` and `ingest_job_delete`, and also exposes the local `ingest_markdown` and `replace_document` write tools. Writes stay opt-in. |
+| `MCP_GRANT_ALL_TOOLS` | `false` (default) grants every read-only tool the product knows. `true` grants **every** tool the host publishes, including the writes `ingest_source`, `compile_wiki`, `compile_kg`, `export_okf`, `run_eval` and `ingest_job_delete`, and also exposes the local `ingest_markdown` and `replace_document` write tools. Writes stay opt-in. |
 
 The CLI remains available for dry runs, bulk repair, or a deployment that prefers an
 explicit provisioning step:
@@ -1463,6 +1463,10 @@ It grants only read tools:
   running, never a new job.
 - **Wiki reads** — `query_wiki`, `search_pages`, `read_page`, `get_context_pack`,
   `wiki_status`, `lint_wiki`, `list_pages`.
+- **Contradiction reads** — `list_contradictions`, `list_contradiction_verdicts`,
+  `list_contradiction_blocks`, `contradiction_veracity`. Stack-scoped knowledge-graph
+  reads over contradiction findings, their verdicts, the open contradiction blocks and
+  the veracity summary.
 
 `verify_artifact` used to be granted and no longer is: the host stopped publishing it
 (the 2026-11-18 build lists seventeen tools and that is not one of them), and a grant
@@ -1471,8 +1475,8 @@ database, nothing granted in practice.
 
 The five tools that **write** to the wiki host — `ingest_source`, `compile_wiki`,
 `export_okf`, `import_okf`, `run_eval` — stay out: exposing them would allow operations
-this project never decided to permit. The grant list is every read-only tool the shipped
-role names, so the role's own instructions always have the tools they ask for.
+this project never decided to permit. The read-only grant follows every read-only tool
+the product knows, so the role's own instructions always have the tools they ask for.
 
 Without this step the agent sees no Stack tools, and it cannot answer questions
 about Stacks.

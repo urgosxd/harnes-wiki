@@ -12,7 +12,7 @@
  * nothing and silently grants no capability.
  */
 
-/** Reads over one Stack, plus the graph dimension. */
+/** Reads over one Stack, plus the graph dimension and the contradiction surface. */
 export const MCP_STACK_TOOLS = [
   "list_stacks",
   "query_stack",
@@ -20,6 +20,10 @@ export const MCP_STACK_TOOLS = [
   "get_entities",
   "ingest_jobs_list",
   "ingest_job_status",
+  "list_contradictions",
+  "list_contradiction_verdicts",
+  "list_contradiction_blocks",
+  "contradiction_veracity",
 ] as const;
 
 /** Reads over the compiled wiki. */

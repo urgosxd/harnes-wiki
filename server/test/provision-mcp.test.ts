@@ -107,6 +107,9 @@ const MUTATING_TOOLS = [
   "export_okf",
   "import_okf",
   "run_eval",
+  "resolve_contradiction",
+  "resolve_contradiction_block",
+  "accept_finding",
 ];
 
 /**
