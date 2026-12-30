@@ -276,6 +276,7 @@ async function main(): Promise<void> {
         mcpRequestTimeoutMs: config.mcpRequestTimeoutMs,
         grantAllTools: config.grantAllTools,
         ingestMarkdown: { documents, ingest, publicBaseUrl: config.publicBaseUrl },
+        replaceDocument: { documents, ingest },
       });
     })();
 

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { grantedTools } from "../src/pi/tenant-runtime.ts";
-import { MCP_ALL_TOOLS, MCP_READ_TOOLS } from "../src/pi/mcp-tools.ts";
+import { MCP_ALL_TOOLS, MCP_READ_TOOLS, MCP_WRITE_TOOLS } from "../src/pi/mcp-tools.ts";
 import { resolveMcpProvisioning } from "../src/pi/mcp-provision.ts";
 
 /**
@@ -97,6 +97,23 @@ test("the derived surface is not empty and names both page reads", () => {
   assert.ok(
     derived.includes("list_pages"),
     "list_pages must reach the tool surface, or the agent cannot discover pages it was not told about",
+  );
+});
+
+test("replace_document stays off the MCP proxy: absent from every granted list (S8)", () => {
+  assert.equal((MCP_READ_TOOLS as readonly string[]).includes("replace_document"), false);
+  assert.equal((MCP_WRITE_TOOLS as readonly string[]).includes("replace_document"), false);
+  assert.equal((MCP_ALL_TOOLS as readonly string[]).includes("replace_document"), false);
+  const readOnly = resolveMcpProvisioning({ MCP_SERVER_URL: "http://host.test/mcp" });
+  const grantedAll = resolveMcpProvisioning({
+    MCP_SERVER_URL: "http://host.test/mcp",
+    MCP_GRANT_ALL_TOOLS: "true",
+  });
+  assert.equal(readOnly?.tools.includes("replace_document"), false, "the default grant never exposes replace_document");
+  assert.equal(
+    grantedAll?.tools.includes("replace_document"),
+    false,
+    "even the opt-in grant never proxies the raw MCP write",
   );
 });
 

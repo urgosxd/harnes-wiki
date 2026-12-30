@@ -77,7 +77,7 @@ services:
       # Tenant MCP endpoint auto-provisioned for every account. Empty disables it.
       MCP_SERVER_URL: ${MCP_SERVER_URL:-}
       # `true` grants every tool the host publishes, writes included, and also exposes the
-      # local ingest_markdown write tool. Off by default; writes stay opt-in.
+      # local ingest_markdown and replace_document write tools. Off by default; writes stay opt-in.
       MCP_GRANT_ALL_TOOLS: ${MCP_GRANT_ALL_TOOLS:-false}
       # Origin the ingest service reaches THIS container at. A capability URL is
       # handed to another container, so a relative path or the browser's origin

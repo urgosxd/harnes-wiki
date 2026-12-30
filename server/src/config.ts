@@ -53,7 +53,8 @@ export interface Config {
   sourceRetractionEnabled: boolean;
   /**
    * Whether `MCP_GRANT_ALL_TOOLS` is on. Writes stay opt-in: it grants the host's write
-   * tools and also exposes the local `ingest_markdown` write tool. Default off.
+   * tools and also exposes the local `ingest_markdown` and `replace_document` write tools.
+   * Default off.
    */
   grantAllTools: boolean;
   /**

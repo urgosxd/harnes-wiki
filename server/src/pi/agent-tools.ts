@@ -11,6 +11,7 @@ import type { TSchema } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { assertPathInsideRoot, PathEscapeError, confinedReadOperations } from "./sandbox.ts";
 import { createIngestMarkdownTool, type IngestMarkdownDeps } from "./ingest-markdown-tool.ts";
+import { createReplaceDocumentTool, type ReplaceDocumentDeps } from "./replace-document-tool.ts";
 
 /**
  * Which coding tools a chat session may use.
@@ -37,6 +38,10 @@ export interface AgentToolOptions {
   enableIngestMarkdown?: boolean;
   /** Dependencies of the local `ingest_markdown` tool, from the composition root. */
   ingestMarkdown?: IngestMarkdownDeps;
+  /** Enable the local `replace_document` write tool. Default false. */
+  enableReplaceDocument?: boolean;
+  /** Dependencies of the local `replace_document` tool, from the composition root. */
+  replaceDocument?: ReplaceDocumentDeps;
 }
 
 const READ_ONLY = ["read", "grep", "find", "ls"] as const;
@@ -84,6 +89,8 @@ export function createAgentTools(options: AgentToolOptions): AgentTool<TSchema, 
     enableWrites = false,
     enableIngestMarkdown = false,
     ingestMarkdown,
+    enableReplaceDocument = false,
+    replaceDocument,
   } = options;
 
   // The tools are a heterogeneous list: each has its own parameter schema, so the
@@ -112,6 +119,9 @@ export function createAgentTools(options: AgentToolOptions): AgentTool<TSchema, 
   if (enableIngestMarkdown && ingestMarkdown) {
     tools.push(createIngestMarkdownTool(ingestMarkdown));
   }
+  if (enableReplaceDocument && replaceDocument) {
+    tools.push(createReplaceDocumentTool(replaceDocument));
+  }
 
   return tools;
 }
@@ -122,5 +132,6 @@ export function agentToolNames(options: AgentToolOptions): string[] {
   if (options.enableBash) names.push("bash");
   if (options.enableWrites) names.push("write", "edit");
   if (options.enableIngestMarkdown && options.ingestMarkdown) names.push("ingest_markdown");
+  if (options.enableReplaceDocument && options.replaceDocument) names.push("replace_document");
   return names;
 }
