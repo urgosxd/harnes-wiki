@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiClient,
   ApiError,
+  type CompileMode,
   type ListedDocument,
   type StackCompileKgDocumentStatus,
   type StackCompileKgResult,
@@ -181,6 +182,14 @@ export interface IngestWriteOptions {
    * it forwards); `recompileDocument` takes no body, so it never carries one.
    */
   ontologyContract?: OntologyContract | undefined;
+  /**
+   * The compile mode to pass through on a recompile: `all` asks for a forced full
+   * recompilation and `changed` for the incremental one. ABSENT means absent: no `mode`
+   * query key is sent at all, so the service's own default applies. Read only by
+   * `recompileDocument` (the compile-job create and the two sync compile steps); the other
+   * writes on this surface carry no compile mode.
+   */
+  mode?: CompileMode | undefined;
 }
 
 /**
@@ -1587,6 +1596,9 @@ export function useIngest({
         setPollNotice(unresolvedStackIdNotice());
         return;
       }
+      // Read once: the same mode travels on the compile-job create and, on the exact sync
+      // fallback, on the two compile steps. Absent stays absent (no query key).
+      const mode = options.mode;
       const key = `recompile:${id}`;
       if (inFlight.current.has(key)) return;
       inFlight.current.add(key);
@@ -1629,7 +1641,7 @@ export function useIngest({
       let createError: unknown;
       let createThrew = false;
       try {
-        accepted = await client.createCompileJob(targetStackId);
+        accepted = await client.createCompileJob(targetStackId, mode);
       } catch (error) {
         createError = error;
         createThrew = true;
@@ -1710,11 +1722,11 @@ export function useIngest({
 
       try {
         const wiki = await runStep("wiki", async () =>
-          wikiStepOutcome(await client.compileStack(targetStackId)),
+          wikiStepOutcome(await client.compileStack(targetStackId, mode)),
         );
         if (wiki.kind !== "busy") {
           const kg = await runStep("kg", async () =>
-            kgStepOutcome(await client.compileStackKg(targetStackId)),
+            kgStepOutcome(await client.compileStackKg(targetStackId, mode)),
           );
           if (kg.kind !== "busy") {
             const lintKg = await runStep("lintKg", async () => {

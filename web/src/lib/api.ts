@@ -251,6 +251,14 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The compile mode this surface passes through to the engine contract: `changed` (incremental)
+ * or `all` (forced full recompilation). It is a wire value, not a UI choice, and the optional
+ * parameter that carries it stays OPTIONAL everywhere: an absent mode adds no query key at all,
+ * so the service's own default applies and every pre-existing URL stays byte-identical.
+ */
+export type CompileMode = "changed" | "all";
+
 export interface ApiClientOptions {
   baseUrl?: string;
   /** Returns the auth headers for a request. Kept as a function so a rotated
@@ -1008,11 +1016,14 @@ export class ApiClient {
    * `readStackCompileResult`, and refusals go through the same envelope mapper the source update
    * uses: `409 {"error":{"code":"busy","message":...}}` reaches the caller as `ApiError` with
    * status 409, code `busy` and the message verbatim; 404, 422, 503 and 502 keep their decoding.
+   *
+   * `mode` is an optional passthrough of the engine contract: provided, the URL carries
+   * `?mode=<value>`; absent, the URL is byte-identical and the service's default applies.
    */
-  async compileStack(stackId: string): Promise<StackCompileResult> {
+  async compileStack(stackId: string, mode?: CompileMode): Promise<StackCompileResult> {
     const body = await this.json<unknown>(
       "POST",
-      `/stacks/${encodeURIComponent(stackId)}/compile`,
+      `/stacks/${encodeURIComponent(stackId)}/compile${compileModeQuery(mode)}`,
       undefined,
       undefined,
       (response) => this.sourceUpdateErrorFrom(response),
@@ -1039,11 +1050,14 @@ export class ApiClient {
    * `409 {"error":{"code":"busy","message":…}}` into an `ApiError` carrying status 409, code
    * `busy` and the message verbatim — which is what lets the sequence stop on the lock rather than
    * on the message text.
+   *
+   * `mode` is the same optional passthrough as `compileStack`: provided, `?mode=<value>`;
+   * absent, the URL is byte-identical.
    */
-  async compileStackKg(stackId: string): Promise<StackCompileKgResult> {
+  async compileStackKg(stackId: string, mode?: CompileMode): Promise<StackCompileKgResult> {
     const response = await this.request(
       "POST",
-      `/stacks/${encodeURIComponent(stackId)}/compile-kg`,
+      `/stacks/${encodeURIComponent(stackId)}/compile-kg${compileModeQuery(mode)}`,
       undefined,
       { errorMapper: (response) => this.sourceUpdateErrorFrom(response) },
     );
@@ -1077,11 +1091,17 @@ export class ApiClient {
    * accepted" instead of an invented identity. A body that does not parse also answers `undefined`,
    * never a throw. Refusals go through the shared KG envelope mapper, so `409 busy`, `404` and
    * `501` reach the caller as `ApiError` with the server's status verbatim.
+   *
+   * `mode` is the same optional passthrough as `compileStack`: provided, `?mode=<value>`;
+   * absent, the URL is byte-identical.
    */
-  async createCompileJob(stackId: string): Promise<CompileJobAccepted | undefined> {
+  async createCompileJob(
+    stackId: string,
+    mode?: CompileMode,
+  ): Promise<CompileJobAccepted | undefined> {
     const response = await this.request(
       "POST",
-      `/stacks/${encodeURIComponent(stackId)}/compile-jobs`,
+      `/stacks/${encodeURIComponent(stackId)}/compile-jobs${compileModeQuery(mode)}`,
       undefined,
       { errorMapper: (response) => this.sourceUpdateErrorFrom(response) },
     );
@@ -1438,6 +1458,11 @@ export function newIdempotencyKey(): string {
 function stackQuery(stackId: string | undefined): string {
   const trimmed = stackId?.trim();
   return trimmed ? `?stackId=${encodeURIComponent(trimmed)}` : "";
+}
+
+/** `?mode=` or nothing: an absent mode adds no query key at all. */
+function compileModeQuery(mode: CompileMode | undefined): string {
+  return mode === undefined ? "" : `?mode=${encodeURIComponent(mode)}`;
 }
 
 /**

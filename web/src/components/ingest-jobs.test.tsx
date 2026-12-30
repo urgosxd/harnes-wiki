@@ -4853,3 +4853,222 @@ describe("IngestJobsPanel: the local «Recompilar todo» entry in the jobs list 
     expect(jobListRows(container)).toHaveLength(0);
   });
 });
+
+/**
+ * THE FORCE-FULL TOGGLE AND ITS `mode` PASSTHROUGH (recompile-mode S1/S5; Manager decision B).
+ *
+ * The panel's checkbox defaults OFF and sends NO `mode` query anywhere; ON sends `mode=all` to
+ * the compile-job create AND, on the exact sync fallback, to the wiki compile and the KG
+ * compile, while the two lint steps keep their bare URLs. Every case drives the REAL panel over
+ * the REAL hook and the REAL client on a recording transport — no mocked client method and no
+ * timers: the compile-job path answers a terminal snapshot on the first poll read, so the follow
+ * ends on its own.
+ */
+describe("IngestJobsPanel: force-full recompile toggle and mode passthrough (recompile-mode S1/S5)", () => {
+  const STACK = "A";
+  const CREATE_URL = `/api/stacks/${STACK}/compile-jobs`;
+  const JOB_ID = "cmp_recompile_mode";
+  const DETAIL_URL = `${CREATE_URL}/${JOB_ID}`;
+  const SYNC_STEPS = [
+    `POST /api/stacks/${STACK}/compile`,
+    `POST /api/stacks/${STACK}/compile-kg`,
+    `POST /api/stacks/${STACK}/lint-kg`,
+    "POST /api/lint/corpus",
+  ];
+  const SYNC_PATHS = [
+    `/api/stacks/${STACK}/compile`,
+    `/api/stacks/${STACK}/compile-kg`,
+    `/api/stacks/${STACK}/lint-kg`,
+    "/api/lint/corpus",
+  ];
+  const pathOf = (url: string): string => url.split("?")[0]!;
+
+  const recompileButton = () =>
+    screen.findByRole("button", {
+      name: ingestText("recompileDocumentLabel")("contrato.pdf"),
+    }) as Promise<HTMLButtonElement>;
+
+  const forceFullToggle = async () =>
+    (await screen.findByLabelText(ingestText("forceFullRecompile"))) as HTMLInputElement;
+
+  function stepNodes(container: HTMLElement): HTMLElement[] {
+    return [
+      ...container.querySelectorAll('[data-testid="document-list-row"] [data-recompile-step]'),
+    ] as HTMLElement[];
+  }
+
+  function modeClient(script: { create?: () => Response } = {}) {
+    const seen: Wire[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const href = String(url);
+      const method = init?.method ?? "GET";
+      const path = pathOf(href);
+      seen.push({
+        method,
+        url: href,
+        body:
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined,
+        headers: { ...((init?.headers as Record<string, string> | undefined) ?? {}) },
+      });
+
+      if (method === "POST" && path === CREATE_URL) {
+        return script.create
+          ? script.create()
+          : jsonResponse(
+              {
+                jobId: JOB_ID,
+                kind: "compile",
+                stackId: STACK,
+                status: "queued",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+              202,
+            );
+      }
+      if (method === "GET" && path === DETAIL_URL) {
+        return jsonResponse({ id: JOB_ID, status: "done" });
+      }
+      if (method === "GET" && href.endsWith("/documents")) {
+        return jsonResponse({ documents: [listedDocument()] });
+      }
+      if (method === "GET" && path.endsWith("/stacks")) {
+        return jsonResponse({ stackIds: [STACK] });
+      }
+      if (method === "GET" && path === `/api/stacks/${STACK}/contradictions`) {
+        return jsonResponse([]);
+      }
+      if (method === "GET" && path.includes("/relationships")) {
+        return jsonResponse({ relationships: [] });
+      }
+      if (method === "POST" && path === `/api/stacks/${STACK}/compile`) {
+        return jsonResponse({
+          compiled: 1,
+          skipped: 0,
+          deleted: 0,
+          concepts: 1,
+          pages: 1,
+          errors: [],
+          dimensions: [{ wiki: { status: "done" }, kg: { status: "done" } }],
+        });
+      }
+      if (method === "POST" && path === `/api/stacks/${STACK}/compile-kg`) {
+        return jsonResponse({
+          stackId: STACK,
+          documents: [{ documentId: "d1", filename: "contrato.pdf", status: "compiled" }],
+          totals: {
+            documents: 1,
+            compiled: 1,
+            skipped: 0,
+            failed: 0,
+            findingsCreated: 1,
+            durationMs: 3,
+          },
+        });
+      }
+      if (method === "POST" && path === `/api/stacks/${STACK}/lint-kg`) {
+        return jsonResponse({ stackId: STACK });
+      }
+      if (method === "POST" && path === "/api/lint/corpus") {
+        return jsonResponse({ ranAt: "2026-01-01T00:00:00.000Z" });
+      }
+      return jsonResponse({ jobs: [] });
+    }) as unknown as typeof fetch;
+
+    const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
+    return {
+      client,
+      seen,
+      after: (index: number) => seen.slice(index),
+      postsAfter: (index: number) =>
+        seen
+          .slice(index)
+          .filter((wire) => wire.method === "POST")
+          .map((wire) => `${wire.method} ${wire.url}`),
+      syncPostsAfter: (index: number) =>
+        seen
+          .slice(index)
+          .filter((wire) => wire.method === "POST" && SYNC_PATHS.includes(pathOf(wire.url))),
+    };
+  }
+
+  it("defaults OFF: the control is unchecked and the compile job is created with no mode query", async () => {
+    const h = modeClient();
+    render(<StackPanel client={h.client} stackId={STACK} />);
+    const toggle = await forceFullToggle();
+    expect(toggle.checked).toBe(false);
+    const before = h.seen.length;
+
+    fireEvent.click(await recompileButton());
+
+    await waitFor(() =>
+      expect(h.seen.some((wire) => wire.method === "GET" && wire.url === DETAIL_URL)).toBe(true),
+    );
+    expect(h.postsAfter(before)).toEqual([`POST ${CREATE_URL}`]);
+    expect(h.after(before).some((wire) => wire.url.includes("mode="))).toBe(false);
+    // The job path was taken: none of the four sync routes ran beside the accepted job.
+    expect(h.syncPostsAfter(before)).toEqual([]);
+  });
+
+  it("turned ON: creates the compile job with mode=all and follows with no mode", async () => {
+    const h = modeClient();
+    render(<StackPanel client={h.client} stackId={STACK} />);
+    const toggle = await forceFullToggle();
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(true);
+    const before = h.seen.length;
+
+    fireEvent.click(await recompileButton());
+
+    await waitFor(() =>
+      expect(h.seen.some((wire) => wire.method === "GET" && wire.url === DETAIL_URL)).toBe(true),
+    );
+    expect(h.postsAfter(before)).toEqual([`POST ${CREATE_URL}?mode=all`]);
+    // The poll read is a GET: no compile mode rides on it.
+    expect(
+      h.after(before).find((wire) => wire.method === "GET" && pathOf(wire.url) === DETAIL_URL)
+        ?.url,
+    ).toBe(DETAIL_URL);
+    expect(h.syncPostsAfter(before)).toEqual([]);
+  });
+
+  it("turned ON on the sync fallback: compile and compile-kg carry mode=all and the lints do not", async () => {
+    const h = modeClient({ create: () => jsonResponse({ detail: "Not Found" }, 404) });
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+    const toggle = await forceFullToggle();
+    fireEvent.click(toggle);
+    const before = h.seen.length;
+
+    fireEvent.click(await recompileButton());
+    await waitFor(() => expect(stepNodes(container)).toHaveLength(4));
+
+    expect(h.postsAfter(before)).toEqual([
+      `POST ${CREATE_URL}?mode=all`,
+      `POST /api/stacks/${STACK}/compile?mode=all`,
+      `POST /api/stacks/${STACK}/compile-kg?mode=all`,
+      `POST /api/stacks/${STACK}/lint-kg`,
+      "POST /api/lint/corpus",
+    ]);
+    // The absent create route is a refusal, not a job: nothing was followed.
+    expect(
+      h
+        .after(before)
+        .some((wire) => wire.method === "GET" && pathOf(wire.url).startsWith(`${CREATE_URL}/`)),
+    ).toBe(false);
+  });
+
+  it("left OFF on the sync fallback: no request carries a mode query", async () => {
+    const h = modeClient({ create: () => jsonResponse({ detail: "Not Found" }, 404) });
+    const { container } = render(<StackPanel client={h.client} stackId={STACK} />);
+    const toggle = await forceFullToggle();
+    expect(toggle.checked).toBe(false);
+    const before = h.seen.length;
+
+    fireEvent.click(await recompileButton());
+    await waitFor(() => expect(stepNodes(container)).toHaveLength(4));
+
+    expect(h.postsAfter(before)).toEqual([`POST ${CREATE_URL}`, ...SYNC_STEPS]);
+    expect(h.after(before).some((wire) => wire.url.includes("mode="))).toBe(false);
+  });
+});

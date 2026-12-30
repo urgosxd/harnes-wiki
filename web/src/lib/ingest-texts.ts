@@ -197,6 +197,14 @@ export const INGEST_TEXTS = {
     recompileDocument: "Recompilar todo",
     recompileDocumentLabel: (filename: string) => `Recompilar todo (${filename})`,
     /**
+     * THE FORCE-FULL RECOMPILE CONTROL (recompile-mode S1): a checkbox, default OFF. ON passes
+     * `mode=all` to the compile-job create and to the wiki and KG compile steps; OFF sends no
+     * `mode` at all, so the service's incremental default applies. The parenthesized `all` is
+     * the wire value the request will carry, quoted as the engine contract spells it; the
+     * Spanish prose around it is what a reader acts on.
+     */
+    forceFullRecompile: "Forzar recompilación completa (all)",
+    /**
      * THE IN-FLIGHT WORD, on the row's control and in its running state: the synchronous stack
      * compile answers 200 (or a refusal) in one request, so there is no accepted job to name.
      */

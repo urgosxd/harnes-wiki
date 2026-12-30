@@ -674,6 +674,12 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
   // takes NO body on any of its four steps, so it carries no contract.
   const [ontologyContract, setOntologyContract] = useState<"" | OntologyContract>("");
   /**
+   * FORCE THE FULL RECOMPILE (recompile-mode S1): panel-local, default OFF. OFF sends no
+   * `mode` at all (the incremental default applies); ON threads `mode=all` to the compile-job
+   * create and, on the exact sync fallback, to the wiki and KG compile steps.
+   */
+  const [forceFull, setForceFull] = useState(false);
+  /**
    * WHICH ROW HAS ITS SOURCE-UPDATE FORM OPEN (update-source-in-doc-row S7): one at a time.
    *
    * The panel holds only the CHOICE; the form's own state (the chosen file, the last submit) lives
@@ -968,6 +974,19 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
         <p className="jobs-panel__hint" data-testid="entity-overrides-update-source-hint">
           {ingestText("entityOverridesUpdateSourceHint")}
         </p>
+        {/*
+          THE FORCE-FULL RECOMPILE CONTROL (recompile-mode S1): one panel-level checkbox,
+          default OFF. It applies to the per-document «Recompilar todo» control below; ON passes
+          `mode=all` on the compile writes, OFF sends no `mode`.
+        */}
+        <label className="jobs-panel__checkbox">
+          <input
+            type="checkbox"
+            checked={forceFull}
+            onChange={(event) => setForceFull(event.target.checked)}
+          />
+          <span>{ingestText("forceFullRecompile")}</span>
+        </label>
         {ingest.documents.length === 0 ? (
           <p className="jobs-panel__empty">{ingestText("noDocuments")}</p>
         ) : (
@@ -1035,6 +1054,7 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
                     onClick={() =>
                       void ingest.recompileDocument(document.id, {
                         stackId: stackId ?? undefined,
+                        mode: forceFull ? "all" : undefined,
                       })
                     }
                   >

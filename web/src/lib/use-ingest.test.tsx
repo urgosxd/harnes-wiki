@@ -1870,3 +1870,155 @@ describe("useIngest: recompileDocument runs the four-step «Recompilar todo» se
     expect(view.result.current.recompileOutcomes["d1"]?.kind).toBe("done");
   });
 });
+
+/**
+ * THE `mode` OPTION ON `recompileDocument` (recompile-mode S1/S5; Manager decision B).
+ *
+ * The hook threads an optional `mode` through the same three compile writes: the compile-job
+ * create and, on the exact sync fallback, the wiki compile and the KG compile. Absent stays
+ * absent — the URLs are byte-identical to the ones before the option existed — and the poll read
+ * (a GET) and the two lints never carry it.
+ */
+describe("useIngest: recompileDocument mode passthrough (recompile-mode S1/S5)", () => {
+  const STACK = "A";
+  const CREATE_URL = `/api/stacks/${STACK}/compile-jobs`;
+  const JOB_ID = "cmp_recompile_mode";
+  const DETAIL_URL = `${CREATE_URL}/${JOB_ID}`;
+
+  function modeHarness(create?: () => Response) {
+    const seen: Recorded[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const href = String(url);
+      const method = init?.method ?? "GET";
+      const path = href.split("?")[0]!;
+      seen.push({
+        method,
+        url: href,
+        body:
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined,
+      });
+      if (method === "POST" && path === CREATE_URL) {
+        return create
+          ? create()
+          : json(
+              {
+                jobId: JOB_ID,
+                kind: "compile",
+                stackId: STACK,
+                status: "queued",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+              202,
+            );
+      }
+      if (method === "GET" && path === DETAIL_URL) return json({ id: JOB_ID, status: "done" });
+      if (method === "POST" && path === `/api/stacks/${STACK}/compile`) {
+        return json({
+          compiled: true,
+          status: "done",
+          dimensions: { source: { status: "done", chunks: 7 } },
+        });
+      }
+      if (method === "POST" && path === `/api/stacks/${STACK}/compile-kg`) {
+        return json({
+          stackId: STACK,
+          documents: [{ documentId: "d1", filename: "a.md", status: "compiled" }],
+          totals: {
+            documents: 1,
+            compiled: 1,
+            skipped: 0,
+            failed: 0,
+            findingsCreated: 1,
+            durationMs: 4,
+          },
+        });
+      }
+      if (method === "POST" && path === `/api/stacks/${STACK}/lint-kg`) {
+        return json({ stackId: STACK });
+      }
+      if (method === "POST" && path === "/api/lint/corpus") {
+        return json({ ranAt: "2026-01-01T00:00:00.000Z" });
+      }
+      if (method === "GET" && href.endsWith("/stacks")) return json({ stackIds: [STACK] });
+      if (method === "GET" && href.endsWith("/documents")) return json({ documents: [] });
+      return json({ jobs: [] });
+    }) as unknown as typeof fetch;
+
+    const client = new ApiClient({ baseUrl: "/api", headers: () => ({}), fetchImpl });
+    return {
+      seen,
+      client,
+      posts: () =>
+        seen.filter((call) => call.method === "POST").map((call) => `${call.method} ${call.url}`),
+    };
+  }
+
+  async function renderMode(create?: () => Response) {
+    const h = modeHarness(create);
+    const view = renderHook(() => useIngest({ client: h.client, stackId: STACK }));
+    await waitFor(() => expect(view.result.current.loadingList).toBe(false));
+    return { ...h, view };
+  }
+
+  it("job path with mode=all: the create carries the mode and the poll read does not", async () => {
+    const h = await renderMode();
+
+    await act(async () => {
+      await h.view.result.current.recompileDocument("d1", { mode: "all" });
+    });
+
+    expect(h.posts()).toEqual([`POST ${CREATE_URL}?mode=all`]);
+    expect(h.seen.find((call) => call.method === "GET" && call.url === DETAIL_URL)?.url).toBe(
+      DETAIL_URL,
+    );
+    expect(h.seen.some((call) => call.method === "GET" && call.url.includes("mode="))).toBe(false);
+    expect(h.view.result.current.activeCompileJob?.jobId).toBe(JOB_ID);
+  });
+
+  it("job path without mode: the create and poll URLs are byte-identical to the pre-option ones", async () => {
+    const h = await renderMode();
+
+    await act(async () => {
+      await h.view.result.current.recompileDocument("d1");
+    });
+
+    expect(h.posts()).toEqual([`POST ${CREATE_URL}`]);
+    expect(h.seen.find((call) => call.method === "GET" && call.url === DETAIL_URL)?.url).toBe(
+      DETAIL_URL,
+    );
+  });
+
+  it("sync fallback with mode=all: compile and compile-kg carry mode=all and no other step does", async () => {
+    const h = await renderMode(() => json({ detail: "Not Found" }, 404));
+
+    await act(async () => {
+      await h.view.result.current.recompileDocument("d1", { mode: "all" });
+    });
+
+    expect(h.posts()).toEqual([
+      `POST ${CREATE_URL}?mode=all`,
+      `POST /api/stacks/${STACK}/compile?mode=all`,
+      `POST /api/stacks/${STACK}/compile-kg?mode=all`,
+      `POST /api/stacks/${STACK}/lint-kg`,
+      "POST /api/lint/corpus",
+    ]);
+  });
+
+  it("sync fallback without mode: every POST URL stays byte-identical with no query", async () => {
+    const h = await renderMode(() => json({ detail: "Not Found" }, 404));
+
+    await act(async () => {
+      await h.view.result.current.recompileDocument("d1");
+    });
+
+    expect(h.posts()).toEqual([
+      `POST ${CREATE_URL}`,
+      `POST /api/stacks/${STACK}/compile`,
+      `POST /api/stacks/${STACK}/compile-kg`,
+      `POST /api/stacks/${STACK}/lint-kg`,
+      "POST /api/lint/corpus",
+    ]);
+  });
+});
