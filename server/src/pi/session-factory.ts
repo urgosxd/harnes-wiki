@@ -86,6 +86,13 @@ export const SESSION_HEADER_VERSION = 3;
  * the document and the values are hashes, counts and graph keys the person needs to see
  * to believe the replacement.
  *
+ * `resolve_contradiction` is here for the same human-approval reason: its preview carries the
+ * finding summary, the chosen status, the effective `refutedRelationshipIds`, the effect and the
+ * sha256 the person must read before approving the write, and its confirmed result is the
+ * engine's record with `refutedRelationshipIds` and `refutedSourceDocumentIds`. Nothing there is
+ * sensitive: the caller owns the Stack and the values are ids and sentences the person needs to
+ * believe the resolution.
+ *
  * Adding a name here is a privacy decision: whatever that tool returns reaches the
  * browser, so it belongs only if the answer is not sensitive.
  */
@@ -93,6 +100,7 @@ export const TOOLS_WITH_OBSERVABLE_RESULT: ReadonlySet<string> = new Set([
   "list_stacks",
   "ingest_markdown",
   "replace_document",
+  "resolve_contradiction",
 ]);
 
 /**

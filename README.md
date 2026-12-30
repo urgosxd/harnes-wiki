@@ -1385,7 +1385,7 @@ Two variables control it:
 | Variable | Effect |
 |---|---|
 | `MCP_SERVER_URL` | The Streamable HTTP endpoint, e.g. `http://172.30.0.10:4173/mcp`. Empty disables automatic provisioning. |
-| `MCP_GRANT_ALL_TOOLS` | `false` (default) grants every read-only tool the product knows. `true` grants **every** tool the host publishes, including the writes `ingest_source`, `compile_wiki`, `compile_kg`, `export_okf`, `run_eval` and `ingest_job_delete`, and also exposes the local `ingest_markdown` and `replace_document` write tools. Writes stay opt-in. |
+| `MCP_GRANT_ALL_TOOLS` | `false` (default) grants every read-only tool the product knows. `true` grants **every** tool the host publishes, including the writes `ingest_source`, `compile_wiki`, `compile_kg`, `export_okf`, `run_eval` and `ingest_job_delete`, and also exposes the local `ingest_markdown`, `replace_document` and `resolve_contradiction` write tools. Writes stay opt-in. |
 
 The CLI remains available for dry runs, bulk repair, or a deployment that prefers an
 explicit provisioning step:
@@ -1480,6 +1480,30 @@ the product knows, so the role's own instructions always have the tools they ask
 
 Without this step the agent sees no Stack tools, and it cannot answer questions
 about Stacks.
+
+### Local write tools (write grant only)
+
+`MCP_GRANT_ALL_TOOLS=true` also mounts local write tools that are not MCP grants. Their
+identity and Stack come from the request, never from a tool parameter, and only the keys
+the contract names are forwarded upstream.
+
+- **`resolve_contradiction`** — records a human verdict on one stored contradiction finding.
+  Without `confirm` it is preview only: it reads the Stack's contradiction listing, writes
+  nothing and returns the finding, the chosen status, the effective
+  `refutedRelationshipIds`, the effect and a `sha256` over the exact action. Confirming
+  requires `confirm: true` and that exact `previewSha256`; a missing or wrong digest refuses
+  with zero writes. `status` is one of `keep_both`, `mark_disputed`, `supersede`,
+  `reject_claim`, `request_more_evidence`, `human_review` or `refuted` (case-sensitive,
+  untrimmed). The first six record only the status and resolution time and retire no graph
+  edges; `reason`, `actor` and `refutedBy` are ignored for them. `refuted` retires the listed
+  relationship edges via `EdgeRetired` and records the resolution (an open HIGH block stays
+  open); it requires non-blank `reason` and `actor` and an optional `refutedBy` array of
+  affected relationship ids — defaulting to the sole affected relationship, required when two
+  or more are affected. Confirming returns the engine's real payload, including
+  `refutedRelationshipIds` and `refutedSourceDocumentIds`, with upstream refusals and errors
+  visible. Its preview and confirmed results are lifted out to the browser. The raw MCP
+  writes `resolve_contradiction`, `resolve_contradiction_block` and `accept_finding` stay off
+  every allowlist.
 
 ### Which Stack the agent reads
 

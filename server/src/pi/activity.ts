@@ -18,6 +18,7 @@ const TOOL_LABELS: Record<string, string> = {
   edit: "Updating a file",
   ingest_markdown: "Ingesting markdown",
   replace_document: "Replacing a document",
+  resolve_contradiction: "Resolving a contradiction",
   get_order: "Looking up an order",
 };
 

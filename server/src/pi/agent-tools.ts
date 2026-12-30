@@ -12,6 +12,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { assertPathInsideRoot, PathEscapeError, confinedReadOperations } from "./sandbox.ts";
 import { createIngestMarkdownTool, type IngestMarkdownDeps } from "./ingest-markdown-tool.ts";
 import { createReplaceDocumentTool, type ReplaceDocumentDeps } from "./replace-document-tool.ts";
+import { createResolveContradictionTool, type ResolveContradictionDeps } from "./resolve-contradiction-tool.ts";
 
 /**
  * Which coding tools a chat session may use.
@@ -42,6 +43,10 @@ export interface AgentToolOptions {
   enableReplaceDocument?: boolean;
   /** Dependencies of the local `replace_document` tool, from the composition root. */
   replaceDocument?: ReplaceDocumentDeps;
+  /** Write grant (`MCP_GRANT_ALL_TOOLS`): mounts the local `resolve_contradiction` tool when deps exist. Default false. */
+  grantAllTools?: boolean;
+  /** Dependencies of the local `resolve_contradiction` tool, from the composition root. */
+  resolveContradiction?: ResolveContradictionDeps;
 }
 
 const READ_ONLY = ["read", "grep", "find", "ls"] as const;
@@ -91,6 +96,8 @@ export function createAgentTools(options: AgentToolOptions): AgentTool<TSchema, 
     ingestMarkdown,
     enableReplaceDocument = false,
     replaceDocument,
+    grantAllTools = false,
+    resolveContradiction,
   } = options;
 
   // The tools are a heterogeneous list: each has its own parameter schema, so the
@@ -122,6 +129,9 @@ export function createAgentTools(options: AgentToolOptions): AgentTool<TSchema, 
   if (enableReplaceDocument && replaceDocument) {
     tools.push(createReplaceDocumentTool(replaceDocument));
   }
+  if (grantAllTools && resolveContradiction) {
+    tools.push(createResolveContradictionTool(resolveContradiction));
+  }
 
   return tools;
 }
@@ -133,5 +143,6 @@ export function agentToolNames(options: AgentToolOptions): string[] {
   if (options.enableWrites) names.push("write", "edit");
   if (options.enableIngestMarkdown && options.ingestMarkdown) names.push("ingest_markdown");
   if (options.enableReplaceDocument && options.replaceDocument) names.push("replace_document");
+  if (options.grantAllTools && options.resolveContradiction) names.push("resolve_contradiction");
   return names;
 }

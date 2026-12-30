@@ -277,6 +277,7 @@ async function main(): Promise<void> {
         grantAllTools: config.grantAllTools,
         ingestMarkdown: { documents, ingest, publicBaseUrl: config.publicBaseUrl },
         replaceDocument: { documents, ingest },
+        resolveContradiction: { ingest },
       });
     })();
 

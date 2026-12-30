@@ -185,6 +185,10 @@ export interface ResolveContradictionResult {
   reason: string;
   resolvedAt: string;
   message: string;
+  /** The finding's relationship sides retired by this call, sorted; `[]` when none or refused. */
+  refutedRelationshipIds: readonly string[];
+  /** Source documents behind the refuted claims, sorted and deduplicated; `[]` when none or refused. */
+  refutedSourceDocumentIds: readonly string[];
 }
 
 /** R3 200 payload (the act takes no request body at all). */

@@ -14,6 +14,7 @@ import type { TSchema } from "typebox";
 import { agentToolNames, createAgentTools, type AgentToolOptions } from "./agent-tools.ts";
 import type { IngestMarkdownDeps } from "./ingest-markdown-tool.ts";
 import type { ReplaceDocumentDeps } from "./replace-document-tool.ts";
+import type { ResolveContradictionDeps } from "./resolve-contradiction-tool.ts";
 import { currentStackId } from "./stack-context.ts";
 import { rolePromptExtension } from "./agent-role.ts";
 import { stackPromptExtension } from "./stack-prompt.ts";
@@ -141,13 +142,15 @@ export class TenantRuntime {
     /**
      * Whether the write gate (`MCP_GRANT_ALL_TOOLS`) is on. Passed to `createAgentTools`
      * as its local-tool flags (the local `ingest_markdown` and `replace_document` write
-     * tools); default off.
+     * tools, plus the local `resolve_contradiction` tool); default off.
      */
     grantAllTools?: boolean;
     /** Store, ingest client and public origin for the local `ingest_markdown` tool. */
     ingestMarkdown?: IngestMarkdownDeps | undefined;
     /** Store and ingest client for the local `replace_document` tool. */
     replaceDocument?: ReplaceDocumentDeps | undefined;
+    /** Ingest client for the local `resolve_contradiction` tool. */
+    resolveContradiction?: ResolveContradictionDeps | undefined;
   }): Promise<TenantRuntime> {
     const { tenant, agentDir, workspaceDir, systemPrompt } = options;
     const mcpRequestTimeoutMs = options.mcpRequestTimeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
@@ -221,6 +224,8 @@ export class TenantRuntime {
         ...(options.ingestMarkdown ? { ingestMarkdown: options.ingestMarkdown } : {}),
         enableReplaceDocument: options.grantAllTools === true,
         ...(options.replaceDocument ? { replaceDocument: options.replaceDocument } : {}),
+        grantAllTools: options.grantAllTools === true,
+        ...(options.resolveContradiction ? { resolveContradiction: options.resolveContradiction } : {}),
       });
     }
     try {
