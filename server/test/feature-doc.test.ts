@@ -348,6 +348,7 @@ if (inCheckout) {
         "ontology-contract-strict-r2.md",
         "prod-hardening.md",
         "prose-contradiction-ui.md",
+        "recompile-mode.md",
         "recompile-todo-honest-status.md",
         "recompile-todo.md",
         "refute-claim-ui.md",
