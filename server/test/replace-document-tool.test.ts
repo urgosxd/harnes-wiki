@@ -753,6 +753,10 @@ test("the description states the two-step flow, the wikiSource meanings, retired
     [/dryRun/, "names dryRun"],
     [/dryRun applies ONLY with documentId/, "says dryRun applies only with documentId"],
     [/invalid_request/, "says dryRun without documentId is refused invalid_request"],
+    [/defaults? to mode "changed"/, "says compile_wiki and compile_kg default to mode \"changed\""],
+    [/incremental/, "says the default changed compilation is incremental"],
+    [/mode:\s*"all"/, "names the mode:\"all\" form"],
+    [/only when the user asks for a full recompilation/, "says mode \"all\" is only for a user-requested full recompilation"],
   ];
   for (const [pattern, message] of required) assert.match(description, pattern, message);
   assert.doesNotMatch(description, /HTTP endpoint/i, "the old compile_kg HTTP-only limit is superseded");

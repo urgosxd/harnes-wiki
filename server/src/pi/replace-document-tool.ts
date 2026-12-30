@@ -111,7 +111,8 @@ const DESCRIPTION =
   "\"updated\" means the linked wiki page was regenerated, \"not_linked\" means this document has no wiki " +
   "page, and \"unchanged\" means the content hash was already current and nothing changed. retiredEdges " +
   "are the graph edges the new content no longer supports: they stop being served, and the retirement is " +
-  "irreversible because graph_events is append-only.";
+  "irreversible because graph_events is append-only. Both compile_wiki and compile_kg default to mode " +
+  "\"changed\" (incremental); pass mode:\"all\" only when the user asks for a full recompilation.";
 
 const parameters = Type.Object({
   documentId: Type.Optional(

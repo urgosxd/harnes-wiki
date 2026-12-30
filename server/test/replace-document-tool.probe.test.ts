@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentToolNames, createAgentTools } from "../src/pi/agent-tools.ts";
+import { MCP_WRITE_TOOLS } from "../src/pi/mcp-tools.ts";
 import type { ReplaceDocumentDeps } from "../src/pi/replace-document-tool.ts";
 import { withRequestContext } from "../src/pi/stack-context.ts";
 import { TenantRuntime } from "../src/pi/tenant-runtime.ts";
@@ -371,7 +372,27 @@ test("P9 description carries every S17 clause (S3/S17)", () => {
     "documentId to compile one document",
     "dryRun applies ONLY with documentId",
     "refused invalid_request",
+    'default to mode "changed" (incremental)',
+    'pass mode:"all" only when the user asks for a full recompilation',
   ]) assert.ok(d.includes(phrase), `description missing: ${phrase}`);
   assert.equal(d.includes("compile_kg is an HTTP endpoint and not an MCP tool"), false, "the superseded compile_kg limit must be gone");
   assert.equal(d.includes("engine contract is not extended"), false, "the superseded engine-contract limit must be gone");
+});
+
+test("P10 description pins the mode guidance as an append-only clause and keeps the write allowlist unchanged (S3)", () => {
+  const { tool } = setup();
+  const d = tool.description ?? "";
+  const guidance =
+    'Both compile_wiki and compile_kg default to mode "changed" (incremental); pass mode:"all" only when the user asks for a full recompilation.';
+  assert.ok(
+    d.endsWith("irreversible because graph_events is append-only. " + guidance),
+    "the mode guidance follows the append-only retirement sentence verbatim and ends the description",
+  );
+  assert.equal(d.length, 1579, "description carries exactly the pre-existing clauses plus the 140-char guidance sentence");
+  assert.deepEqual(
+    [...MCP_WRITE_TOOLS],
+    ["ingest_source", "compile_wiki", "compile_kg", "export_okf", "run_eval", "ingest_job_delete"],
+    "compile_wiki and compile_kg stay allowlisted with no new tools",
+  );
+  assert.equal((MCP_WRITE_TOOLS as readonly string[]).includes("replace_document"), false, "replace_document is not an MCP grant");
 });
