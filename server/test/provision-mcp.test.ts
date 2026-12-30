@@ -103,6 +103,7 @@ const ROLE = join(serverRoot, "agents", "wiki-agentic-search.md");
 const MUTATING_TOOLS = [
   "ingest_source",
   "compile_wiki",
+  "compile_kg",
   "export_okf",
   "import_okf",
   "run_eval",

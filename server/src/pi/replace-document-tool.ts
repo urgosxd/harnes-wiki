@@ -100,7 +100,10 @@ const DESCRIPTION =
   "Replace an existing document's markdown source bytes in place in the Stack selected for this turn. " +
   "Name the target with documentId or filename. This does NOT auto-compile the wiki: after a replacement " +
   "the wiki prose stays stale until you call compile_wiki. The flow is two steps: call replace_document " +
-  "with confirm: true and the preview's previewSha256, then call compile_wiki. Call this tool WITHOUT " +
+  "with confirm: true and the preview's previewSha256, then compile: call compile_wiki for the wiki AND " +
+  "compile_kg for the knowledge graph. compile_kg takes the selected Stack's stackId, and optionally " +
+  "documentId to compile one document and dryRun; dryRun applies ONLY with documentId, and compile_kg " +
+  "with dryRun true and no documentId is refused invalid_request. Call this tool WITHOUT " +
   "confirm first to get a preview, show preview.content (the exact markdown) to the user verbatim with " +
   "preview.filename, preview.bytes and preview.sha256, and only after the user approves call it again with " +
   "confirm: true and previewSha256 equal to the preview's sha256. Preview then confirm with previewSha256 " +
@@ -108,8 +111,7 @@ const DESCRIPTION =
   "\"updated\" means the linked wiki page was regenerated, \"not_linked\" means this document has no wiki " +
   "page, and \"unchanged\" means the content hash was already current and nothing changed. retiredEdges " +
   "are the graph edges the new content no longer supports: they stop being served, and the retirement is " +
-  "irreversible because graph_events is append-only. Recorded limit: compile_kg is an HTTP endpoint and " +
-  "not an MCP tool, so there is no compile_kg tool here and the engine contract is not extended.";
+  "irreversible because graph_events is append-only.";
 
 const parameters = Type.Object({
   documentId: Type.Optional(

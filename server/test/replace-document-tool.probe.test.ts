@@ -367,7 +367,11 @@ test("P9 description carries every S17 clause (S3/S17)", () => {
     "stop being served",
     "irreversible",
     "graph_events is append-only",
-    "compile_kg is an HTTP endpoint and not an MCP tool",
-    "engine contract is not extended",
+    "compile_wiki for the wiki AND compile_kg for the knowledge graph",
+    "documentId to compile one document",
+    "dryRun applies ONLY with documentId",
+    "refused invalid_request",
   ]) assert.ok(d.includes(phrase), `description missing: ${phrase}`);
+  assert.equal(d.includes("compile_kg is an HTTP endpoint and not an MCP tool"), false, "the superseded compile_kg limit must be gone");
+  assert.equal(d.includes("engine contract is not extended"), false, "the superseded engine-contract limit must be gone");
 });

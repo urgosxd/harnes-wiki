@@ -328,6 +328,7 @@ if (inCheckout) {
       [
         "auto-retired-non-actionable.md",
         "capability-path-id-resolution.md",
+        "chat-compile-kg.md",
         "chat-jump-to-latest.md",
         "chat-replace-document.md",
         "compile-job-consumer.md",

@@ -730,7 +730,7 @@ test("identity and Stack come only from the request ALS; absent values refuse an
   assert.equal(put.path, `/stacks/${STACK}/documents/${UPSTREAM_ID}`, "stackId is never read from the input");
 });
 
-test("the description states the two-step flow, the wikiSource meanings, retiredEdges and the compile_kg limit (S3/S17)", () => {
+test("the description states the two-step flow, the wikiSource meanings, retiredEdges and the compile_wiki + compile_kg post-replacement flow (S2/S3/S17)", () => {
   const { tool } = setup();
   const description = tool.description ?? "";
   const required: Array<[RegExp, string]> = [
@@ -748,8 +748,13 @@ test("the description states the two-step flow, the wikiSource meanings, retired
     [/no longer supports/i, "says what retiredEdges are"],
     [/irreversible|append-only/i, "says retirement is irreversible"],
     [/compile_kg/, "names compile_kg"],
-    [/HTTP endpoint/i, "says compile_kg is an HTTP endpoint"],
-    [/not an MCP tool/i, "says compile_kg is not an MCP tool"],
+    [/knowledge graph/i, "says compile_kg compiles the knowledge graph"],
+    [/documentId/, "names documentId"],
+    [/dryRun/, "names dryRun"],
+    [/dryRun applies ONLY with documentId/, "says dryRun applies only with documentId"],
+    [/invalid_request/, "says dryRun without documentId is refused invalid_request"],
   ];
   for (const [pattern, message] of required) assert.match(description, pattern, message);
+  assert.doesNotMatch(description, /HTTP endpoint/i, "the old compile_kg HTTP-only limit is superseded");
+  assert.doesNotMatch(description, /not an MCP tool/i, "the old compile_kg not-an-MCP-tool limit is superseded");
 });

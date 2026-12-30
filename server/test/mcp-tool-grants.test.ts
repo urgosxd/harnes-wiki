@@ -100,6 +100,88 @@ test("the derived surface is not empty and names both page reads", () => {
   );
 });
 
+test("compile_kg joins the write grant only: absent from reads, present in writes and all, gated by MCP_GRANT_ALL_TOOLS (S1/S3/S7)", () => {
+  assert.equal(
+    (MCP_WRITE_TOOLS as readonly string[]).includes("compile_kg"),
+    true,
+    "compile_kg belongs to the write grant: it compiles the knowledge graph",
+  );
+  assert.equal(
+    (MCP_READ_TOOLS as readonly string[]).includes("compile_kg"),
+    false,
+    "the shipped read-only grant must never carry a write tool",
+  );
+  assert.equal(
+    (MCP_ALL_TOOLS as readonly string[]).includes("compile_kg"),
+    true,
+    "the opt-in grant publishes compile_kg because it derives from the read and write lists",
+  );
+
+  const readOnly = resolveMcpProvisioning({ MCP_SERVER_URL: "http://host.test/mcp" });
+  const grantedAll = resolveMcpProvisioning({
+    MCP_SERVER_URL: "http://host.test/mcp",
+    MCP_GRANT_ALL_TOOLS: "true",
+  });
+  assert.equal(
+    readOnly?.tools.includes("compile_kg"),
+    false,
+    "a read-only deployment must not provision compile_kg",
+  );
+  assert.equal(readOnly?.tools.length, MCP_READ_TOOLS.length, "the default provisioning list is the read grant verbatim");
+  assert.equal(
+    grantedAll?.tools.includes("compile_kg"),
+    true,
+    "MCP_GRANT_ALL_TOOLS=true must provision compile_kg",
+  );
+  assert.deepEqual(grantedAll?.tools, [...MCP_ALL_TOOLS], "the opt-in grant is the full published list, compile_kg included");
+
+  assert.equal(
+    grantedTools(MCP_READ_TOOLS, PUBLISHED).includes("compile_kg"),
+    false,
+    "the runtime surface built from the read-only grant must not contain compile_kg",
+  );
+  assert.equal(
+    grantedTools(MCP_ALL_TOOLS, PUBLISHED).includes("compile_kg"),
+    true,
+    "the runtime surface built from the opt-in grant must contain compile_kg",
+  );
+});
+
+test("allowlist parity: reads stay 13, writes become 6, all is their union (S1/S3)", () => {
+  assert.deepEqual(
+    [...MCP_READ_TOOLS],
+    [
+      "list_stacks",
+      "query_stack",
+      "traverse_stack",
+      "get_entities",
+      "ingest_jobs_list",
+      "ingest_job_status",
+      "query_wiki",
+      "search_pages",
+      "list_pages",
+      "read_page",
+      "get_context_pack",
+      "wiki_status",
+      "lint_wiki",
+    ],
+    "the read-only allowlist is unchanged, name for name and in its order",
+  );
+  assert.deepEqual(
+    [...MCP_WRITE_TOOLS],
+    ["ingest_source", "compile_wiki", "compile_kg", "export_okf", "run_eval", "ingest_job_delete"],
+    "the write allowlist gains compile_kg only",
+  );
+  assert.deepEqual(
+    [...MCP_ALL_TOOLS],
+    [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS],
+    "the opt-in allowlist is exactly the reads followed by the writes",
+  );
+  assert.equal(MCP_READ_TOOLS.length, 13, "MCP_READ_TOOLS stays at 13 tools");
+  assert.equal(MCP_WRITE_TOOLS.length, 6, "MCP_WRITE_TOOLS becomes 6 tools");
+  assert.equal(MCP_ALL_TOOLS.length, 19, "MCP_ALL_TOOLS becomes 19 tools");
+});
+
 test("replace_document stays off the MCP proxy: absent from every granted list (S8)", () => {
   assert.equal((MCP_READ_TOOLS as readonly string[]).includes("replace_document"), false);
   assert.equal((MCP_WRITE_TOOLS as readonly string[]).includes("replace_document"), false);

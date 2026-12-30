@@ -50,6 +50,7 @@ export const MCP_READ_TOOLS = [
 export const MCP_WRITE_TOOLS = [
   "ingest_source",
   "compile_wiki",
+  "compile_kg",
   "export_okf",
   "run_eval",
   "ingest_job_delete",

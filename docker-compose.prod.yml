@@ -137,7 +137,7 @@ services:
       # disables automatic provisioning (the legacy/dev default).
       MCP_SERVER_URL: ${MCP_SERVER_URL:-}
       # Writes are opt-in. `true` grants every tool the host publishes, including
-      # ingest_source, compile_wiki, export_okf, run_eval and ingest_job_delete, and also
+      # ingest_source, compile_wiki, compile_kg, export_okf, run_eval and ingest_job_delete, and also
       # exposes the local ingest_markdown and replace_document write tools; the default keeps
       # the shipped role's read-only grant and writes stay opt-in.
       MCP_GRANT_ALL_TOOLS: ${MCP_GRANT_ALL_TOOLS:-false}
