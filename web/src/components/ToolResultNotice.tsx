@@ -1,4 +1,9 @@
 import { Markdown } from "./Markdown.tsx";
+import { entityOverridesUpdateWikiStateMessage, ingestText } from "../lib/ingest-texts.ts";
+import {
+  readDocumentSourceUpdateResult,
+  type DocumentSourceUpdateResult,
+} from "../lib/relationships.ts";
 
 /**
  * One tool result the server chose to publish to the browser (`tool_result`).
@@ -16,6 +21,11 @@ import { Markdown } from "./Markdown.tsx";
  * request leaves this component, and nothing is sent back to the model: approval happens
  * in the conversation, with the model calling the tool again. A block that could approve
  * would be a second approval path the tool's `previewSha256` check knows nothing about.
+ *
+ * `replace_document` keeps the same preview branch (its preview mirrors the ingest
+ * envelope on purpose), keeps the verbatim fallback for failures, and renders a
+ * successful replacement through the same tolerant reader the source-update panel uses:
+ * `sourceHash`, `chunks`, the `wikiSource` sentence and the retired edges.
  */
 
 export interface ToolResultNoticeProps {
@@ -34,6 +44,7 @@ export interface ToolResultNoticeProps {
 const TOOL_LABELS: Record<string, string> = {
   ingest_markdown: "Ingesting markdown",
   list_stacks: "Listing Stacks",
+  replace_document: "Replacing a document",
 };
 
 /** "widget_frobnicate" -> "Widget frobnicate". Identifier furniture is not product copy. */
@@ -84,8 +95,90 @@ function parsePreview(text: string): Preview | undefined {
   };
 }
 
+/** Contract keys that mark a JSON object as the replacement answer this block reads. */
+const REPLACEMENT_KEYS = [
+  "documentId",
+  "sourceHash",
+  "chunks",
+  "retiredEdges",
+  "wikiSource",
+  "wikiSourceUpdated",
+] as const;
+
+/**
+ * The successful replacement result, or `undefined` for any other text.
+ *
+ * Reading is delegated to `readDocumentSourceUpdateResult`, the same tolerant reader the
+ * source-update panel uses: an unknown or unreadable token is dropped there, never
+ * invented here. A JSON object carrying none of the contract's keys is not this shape and
+ * keeps the verbatim fallback, and so does every failure.
+ */
+function parseReplacement(text: string): DocumentSourceUpdateResult | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  if (!REPLACEMENT_KEYS.some((key) => key in value)) return undefined;
+  return readDocumentSourceUpdateResult(value);
+}
+
+/** The confirmed replacement's own fields, shown as the server sent them. */
+function ReplacementResult({ result }: { result: DocumentSourceUpdateResult }) {
+  return (
+    <div className="tool-result__replacement" data-testid="replace-document-result">
+      <dl className="tool-result__meta">
+        <dt>{ingestText("entityOverridesUpdateSourceHashLabel")}</dt>
+        <dd data-testid="replace-document-source-hash">{result.sourceHash}</dd>
+        <dt>{ingestText("entityOverridesUpdateChunksLabel")}</dt>
+        <dd data-testid="replace-document-chunks">{result.chunks}</dd>
+      </dl>
+      {/*
+        The per-state sentence is dispatched by the texts module from the result's own
+        state: this block branches on no state token and invents none when the answer
+        reported none.
+      */}
+      <p className="tool-result__wiki-state" role="status" data-testid="replace-document-wiki-state">
+        {entityOverridesUpdateWikiStateMessage(result.wikiSource)}
+      </p>
+      {result.retiredEdges.length === 0 ? (
+        <p data-testid="replace-document-no-retired-edges">
+          {ingestText("entityOverridesUpdateNoRetiredEdges")}
+        </p>
+      ) : (
+        <div data-testid="replace-document-retired-edges">
+          <p>{ingestText("entityOverridesUpdateRetiredEdgesLabel")}</p>
+          <ul className="tool-result__retired-edges">
+            {result.retiredEdges.map((edge, position) => (
+              <li
+                key={`${edge.from}-${edge.to}-${edge.type}-${position}`}
+                data-testid="replace-document-retired-edge"
+              >
+                <dl className="tool-result__meta">
+                  <dt>{ingestText("entityOverridesFromLabel")}</dt>
+                  <dd>{edge.from}</dd>
+                  <dt>{ingestText("entityOverridesToLabel")}</dt>
+                  <dd>{edge.to}</dd>
+                  <dt>{ingestText("entityOverridesTypeLabel")}</dt>
+                  <dd>{edge.type}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ToolResultNotice({ tool, text, isError }: ToolResultNoticeProps) {
   const preview = parsePreview(text);
+  const replacement =
+    preview === undefined && tool === "replace_document" && !isError
+      ? parseReplacement(text)
+      : undefined;
   const label = toolLabel(tool);
   const className = isError ? "tool-result tool-result--error" : "tool-result";
 
@@ -129,6 +222,8 @@ export function ToolResultNotice({ tool, text, isError }: ToolResultNoticeProps)
             <Markdown text={preview.content} />
           </div>
         </>
+      ) : replacement ? (
+        <ReplacementResult result={replacement} />
       ) : (
         <pre className="tool-result__text">{text}</pre>
       )}

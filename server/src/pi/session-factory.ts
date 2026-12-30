@@ -79,12 +79,20 @@ export const SESSION_HEADER_VERSION = 3;
  * approving the write: the markdown, filename and sha256 have to reach the browser for
  * that decision, untruncated (the 25 MB validation cap is the only bound).
  *
+ * `replace_document` is here for the same human-approval reason: its preview carries the
+ * markdown, filename and sha256 the person must read, and its confirmed result is the
+ * record of what the write did — `sourceHash`, `chunks`, `wikiSource` and the
+ * `retiredEdges` that stopped being served. Nothing there is sensitive: the caller owns
+ * the document and the values are hashes, counts and graph keys the person needs to see
+ * to believe the replacement.
+ *
  * Adding a name here is a privacy decision: whatever that tool returns reaches the
  * browser, so it belongs only if the answer is not sensitive.
  */
 export const TOOLS_WITH_OBSERVABLE_RESULT: ReadonlySet<string> = new Set([
   "list_stacks",
   "ingest_markdown",
+  "replace_document",
 ]);
 
 /**
@@ -183,6 +191,8 @@ export async function runTurn(options: {
           // Only the tools whose output the caller needs, and never as a general
           // channel: a tool result can contain anything the model was allowed to
           // read, and forwarding all of them would leak that to the browser.
+          // `replace_document` puts its whole result in one text block, so the
+          // joined text below is all the browser needs.
           if (TOOLS_WITH_OBSERVABLE_RESULT.has(event.toolName)) {
             const content = event.result?.content as
               | Array<{ type?: string; text?: string }>

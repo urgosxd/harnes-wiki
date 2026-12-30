@@ -1,16 +1,19 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { agentToolNames, createAgentTools } from "../src/pi/agent-tools.ts";
+import { toolLabel } from "../src/pi/activity.ts";
 import type { IngestMarkdownDeps } from "../src/pi/ingest-markdown-tool.ts";
 import { withRequestContext } from "../src/pi/stack-context.ts";
 import { loadConfig, parseGrantAllTools } from "../src/config.ts";
-import { TOOLS_WITH_OBSERVABLE_RESULT } from "../src/pi/session-factory.ts";
+import { MemoryEntryStore, TOOLS_WITH_OBSERVABLE_RESULT, runTurn } from "../src/pi/session-factory.ts";
+import { TenantRuntime } from "../src/pi/tenant-runtime.ts";
 import { MAX_UPLOAD_BYTES } from "../src/api/document-routes.ts";
-import { DocumentStore } from "../src/db/document-store.ts";
+import { DocumentStore, type DocumentRecord } from "../src/db/document-store.ts";
 import { IngestClient } from "../src/ingest/client.ts";
 
 // The local `ingest_markdown` tool driven through real createAgentTools wiring, an in-memory
@@ -35,7 +38,11 @@ type UpstreamAnswer = { kind: "response"; status: number; body: unknown } | { ki
 type RecordedRequest = { url: string; method: string; headers: Record<string, string>; body: string | undefined };
 
 const workspaceDir = mkdtempSync(join(tmpdir(), "ingest-markdown-tool-"));
-after(() => rmSync(workspaceDir, { recursive: true, force: true }));
+const scratchDirs: string[] = [];
+after(() => {
+  rmSync(workspaceDir, { recursive: true, force: true });
+  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+});
 const MARKDOWN = "# Informe\n\nAño 2026 — ñandú\n";
 const SHA = createHash("sha256").update(Buffer.from(MARKDOWN, "utf8")).digest("hex");
 const USER = "alice";
@@ -168,6 +175,141 @@ test("the gate keeps ingest_markdown off by default and exposes it when on (S2/S
 test("ingest_markdown is an observable tool result so the preview reaches the browser (S3/S16)", () => {
   assert.equal(TOOLS_WITH_OBSERVABLE_RESULT.has("ingest_markdown"), true);
   assert.equal(TOOLS_WITH_OBSERVABLE_RESULT.has("list_stacks"), true, "list_stacks stays observable");
+});
+
+test("replace_document is observable and has a human label instead of the generic fallback (S2/S18)", () => {
+  assert.equal(TOOLS_WITH_OBSERVABLE_RESULT.has("replace_document"), true);
+  assert.equal(TOOLS_WITH_OBSERVABLE_RESULT.has("ingest_markdown"), true, "ingest_markdown stays observable");
+  assert.equal(TOOLS_WITH_OBSERVABLE_RESULT.has("list_stacks"), true, "list_stacks stays observable");
+  assert.equal(toolLabel("replace_document"), "Replacing a document");
+  assert.notEqual(toolLabel("replace_document"), "Using a tool");
+});
+
+test("a replace_document text result reaches the observable-result hook whole, as the tool_result frame carries it (S2/S18)", async () => {
+  const REPLACE_OWNED_ID = "5f0c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+  const REPLACE_UPSTREAM_ID = "up-42";
+  const PREVIOUS_HASH = "a".repeat(64);
+  const REPLACED_BODY = {
+    documentId: REPLACE_UPSTREAM_ID,
+    sourceHash: "b".repeat(64),
+    chunks: 3,
+    retiredEdges: [
+      { from: "ent-a", to: "ent-b", type: "supports", polarity: "positive", modality: "asserted" },
+      { from: "ent-c", to: "ent-d", type: "contradicts", polarity: "negative", modality: "hedged" },
+    ],
+    wikiSourceUpdated: true,
+    wikiSource: "updated",
+    assessment: { status: "succeeded", findingsCreated: 2 },
+  };
+
+  const agentDir = mkdtempSync(join(tmpdir(), "replace-observable-agent-"));
+  const runtimeWs = mkdtempSync(join(tmpdir(), "replace-observable-ws-"));
+  scratchDirs.push(agentDir, runtimeWs);
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: {} }), "utf8");
+  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({}), "utf8");
+
+  const requests: Array<{ method: string; path: string }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const method = init?.method ?? "GET";
+    const path = new URL(url).pathname;
+    requests.push({ method, path });
+    const answer = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    if (method === "GET" && path.endsWith("/sources")) return answer(200, { sources: [] });
+    if (method === "GET" && path.endsWith("/documents")) {
+      return answer(200, [{ id: REPLACE_UPSTREAM_ID, filename: "informe.md", source_hash: PREVIOUS_HASH }]);
+    }
+    if (method === "PUT") return answer(200, REPLACED_BODY);
+    throw new Error(`unexpected upstream request: ${method} ${url}`);
+  }) as typeof fetch;
+
+  const owned: DocumentRecord = {
+    id: REPLACE_OWNED_ID,
+    userId: USER,
+    filename: "informe.md",
+    contentType: "text/markdown",
+    bytes: 1,
+    secret: "secret-1",
+    createdAt: new Date(0),
+    contentHash: PREVIOUS_HASH,
+  };
+  const runtime = await TenantRuntime.create({
+    tenant: { id: "replace-observable", mcpServers: [], exposedMcpTools: [], scopes: [] },
+    agentDir,
+    workspaceDir: runtimeWs,
+    systemPrompt: "You are a test assistant.",
+    capabilities: { readTools: true, skills: false },
+    grantAllTools: true,
+    replaceDocument: {
+      documents: {
+        findOwned: async (documentId, userId) =>
+          documentId === owned.id && userId === USER ? owned : undefined,
+        listForUser: async (userId) => (userId === USER ? [owned] : []),
+      },
+      ingest: new IngestClient({ baseUrl: "http://ingest.test", timeoutMs: 2000, fetchImpl }),
+    },
+  });
+
+  const providerId = "replace-observable-faux";
+  const faux = fauxProvider({
+    provider: providerId,
+    models: [{ id: "replace-observable-1", contextWindow: 100_000, maxTokens: 4096 }],
+  });
+  runtime.modelRuntime.registerNativeProvider(faux.provider);
+  const model = runtime.modelRuntime.getModel(providerId, "replace-observable-1");
+  assert.ok(model, `the faux model ${providerId}/replace-observable-1 must be registered`);
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("replace_document", {
+        documentId: REPLACE_OWNED_ID,
+        content: MARKDOWN,
+        confirm: true,
+        previewSha256: SHA,
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("done"),
+  ]);
+
+  const observed: Array<{ tool: string; text: string; isError: boolean }> = [];
+  try {
+    const result = await withRequestContext({ stackId: STACK, userId: USER }, () =>
+      runTurn({
+        runtime,
+        store: new MemoryEntryStore(),
+        conversationId: "conv-replace-observable",
+        message: "replace the document source",
+        workspaceDir: runtimeWs,
+        agentDir,
+        model,
+        thinkingLevel: "off",
+        hooks: {
+          onToolResult: (tool, text, isError) => observed.push({ tool, text, isError }),
+        },
+      }),
+    );
+
+    assert.equal(result.outcome, "ok", `the turn failed: ${result.errorMessage}`);
+    assert.equal(observed.length, 1, "the tool result must reach onToolResult exactly once");
+    assert.equal(observed[0]!.tool, "replace_document");
+    assert.equal(observed[0]!.isError, false);
+    assert.deepEqual(
+      JSON.parse(observed[0]!.text),
+      REPLACED_BODY,
+      "the whole JSON result travels, including retiredEdges and wikiSource",
+    );
+    assert.equal(
+      requests.filter(
+        (r) => r.method === "PUT" && r.path === `/stacks/${STACK}/documents/${REPLACE_UPSTREAM_ID}`,
+      ).length,
+      1,
+      "the observable result is the real replacement's answer",
+    );
+  } finally {
+    await runtime.close();
+  }
 });
 
 test("preview returns the exact markdown and its hash with zero writes and zero upstream calls (S5/S14)", async () => {

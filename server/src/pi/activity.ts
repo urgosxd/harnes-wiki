@@ -17,6 +17,7 @@ const TOOL_LABELS: Record<string, string> = {
   write: "Writing a file",
   edit: "Updating a file",
   ingest_markdown: "Ingesting markdown",
+  replace_document: "Replacing a document",
   get_order: "Looking up an order",
 };
 
