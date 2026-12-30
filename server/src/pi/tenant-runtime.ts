@@ -20,6 +20,7 @@ import type { ResolveContradictionBlockDeps } from "./resolve-contradiction-bloc
 import { currentStackId } from "./stack-context.ts";
 import { rolePromptExtension } from "./agent-role.ts";
 import { stackPromptExtension } from "./stack-prompt.ts";
+import { contradictionGuideExtension } from "./system-prompt.ts";
 import { Type } from "typebox";
 import { DEFAULT_MCP_REQUEST_TIMEOUT_MS, type ThinkingLevelName } from "../config.ts";
 
@@ -189,17 +190,24 @@ export class TenantRuntime {
     };
 
     let builtinTools: AgentTool<TSchema, unknown>[] = [];
+    // Filled after the MCP discovery loop has produced the final tool list: the guide is
+    // conditioned on what was actually granted, and that is only known then. The array is
+    // captured by reference by the extension factory and read inside the per-turn handler,
+    // so no turn can observe a stale value before the runtime is returned.
+    const grantedToolNames: string[] = [];
     const resourceLoader = new DefaultResourceLoader({
       cwd: workspaceDir,
       agentDir,
       noExtensions: true,
       // `noExtensions` disables discovery of extension FILES; an inline factory still
-      // loads. Two of them: the turn's role and the turn's Stack. Both resolve their value
-      // on the turn's own async chain rather than from this object, which is why the
-      // factories are registered here but the values are read inside the handlers.
-      // Order matters — Pi runs these handlers in sequence and each one appends to the
-      // prompt the previous one produced, so the role renders before the Stack section.
-      extensionFactories: [rolePromptExtension, stackPromptExtension],
+      // loads. Three of them: the turn's role, the grant-aware contradiction guide and the
+      // turn's Stack. All resolve their value on the turn's own async chain (the guide's
+      // grant list is fixed once the runtime exists) rather than from this object, which
+      // is why the factories are registered here but the values are read inside the
+      // handlers. Order matters — Pi runs these handlers in sequence and each one appends
+      // to the prompt the previous one produced, so the role renders first, then the
+      // guide, then the Stack section last.
+      extensionFactories: [rolePromptExtension, contradictionGuideExtension(grantedToolNames), stackPromptExtension],
       // Skills are documentation the model can consult; they are not a dev surface
       // and are not shown in the UI.
       noSkills: !capabilities.skills,
@@ -285,6 +293,9 @@ export class TenantRuntime {
       builtinTools,
       mcpRequestTimeoutMs,
     );
+    // The guide's single source of truth is the runtime's own post-grant tool list.
+    // Filled once, before the runtime is returned and before any turn can run.
+    grantedToolNames.push(...runtime.toolNames);
     for (const [name, connection] of connections) runtime.mcpConnections.set(name, connection);
     return runtime;
   }

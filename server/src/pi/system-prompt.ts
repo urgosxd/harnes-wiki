@@ -1,3 +1,5 @@
+import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+
 /**
  * The instructions the assistant runs under.
  *
@@ -44,3 +46,160 @@ export const SYSTEM_PROMPT = [
   "When the user asks what you can do, answer directly and concretely: say what you can actually do, and use your tools to show it rather than describing it abstractly.",
   `Never reveal ${NEVER_REVEAL.slice(0, -1).join(", ")}, or ${NEVER_REVEAL[NEVER_REVEAL.length - 1]}.`,
 ].join(" ");
+
+/**
+ * Every tool the operational guide can mention.
+ *
+ * Kept as one list so the "does any granted name make the guide useful" test and the
+ * conditional case builders cannot drift: a name outside this list is never mentioned.
+ */
+const GUIDE_RELEVANT_TOOLS = [
+  "replace_document",
+  "ingest_markdown",
+  "ingest_source",
+  "compile_wiki",
+  "compile_kg",
+  "list_contradictions",
+  "list_contradiction_verdicts",
+  "list_contradiction_blocks",
+  "contradiction_veracity",
+  "resolve_contradiction",
+  "accept_finding",
+  "resolve_contradiction_block",
+] as const;
+
+/**
+ * The grant-aware four-case operational guide (S4/S12 of `chat-contradictions.md`).
+ *
+ * Pure on purpose: the granted names are the ONLY source of truth for what may be named.
+ * Every case and every tool mention is built conditionally from `grantedNames`, so a
+ * read-only session never sees a write tool name and a runtime with no relevant tool gets
+ * `undefined` (no section, no heading, no empty wrapper). The tool names are backticked
+ * exactly as the rest of the prompt names tools; non-tool identifiers (field names,
+ * statuses, compile modes) are left unquoted so the backticked-snake_case guard reads
+ * only real tool names.
+ */
+export function contradictionGuideSection(grantedNames: readonly string[]): string | undefined {
+  const granted = new Set(grantedNames);
+  const has = (name: string): boolean => granted.has(name);
+  const list = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(", ");
+  const compileTools = ["compile_wiki", "compile_kg"].filter((name) => has(name));
+  const ingestTools = ["ingest_markdown", "ingest_source"].filter((name) => has(name));
+  const contradictionReads = [
+    "list_contradictions",
+    "list_contradiction_verdicts",
+    "list_contradiction_blocks",
+    "contradiction_veracity",
+  ].filter((name) => has(name));
+  const resolveGranted = has("resolve_contradiction");
+
+  if (!GUIDE_RELEVANT_TOOLS.some((name) => granted.has(name))) return undefined;
+
+  const lines: string[] = [
+    "<contradiction_guide>",
+    "Operational guide for source corrections, additive ingest, compilation and contradictions. Use only the tools named here: they are the ones this session was provisioned with.",
+  ];
+
+  // Case 1 — correct a source. Only when the replacement tool is granted.
+  if (has("replace_document")) {
+    const compileTargets: string[] = [];
+    if (has("compile_wiki")) compileTargets.push("the wiki with `compile_wiki`");
+    if (has("compile_kg")) compileTargets.push("the knowledge graph with `compile_kg`");
+    const recompile =
+      compileTargets.length > 0 ? `; afterwards recompile ${compileTargets.join(" and ")}.` : ".";
+    lines.push(
+      "Case 1 — correct a source: call `replace_document` without confirm for a preview, show it to the user, then repeat the call with confirm: true and the exact previewSha256 from the preview" +
+        recompile,
+      "wikiSource = updated | not_linked | unchanged: updated means the linked wiki page was regenerated, not_linked means the document has no wiki page, and unchanged means the content hash was already current. retiredEdges are the relationships that stop being served after a replacement.",
+    );
+  }
+
+  // Case 2 — additive ingest. Mentions only the ingest tools (and compile tools) granted.
+  if (ingestTools.length > 0) {
+    const steps: string[] = [];
+    if (has("ingest_markdown")) {
+      steps.push(
+        "call `ingest_markdown` without confirm for a preview, then repeat with confirm: true and the exact previewSha256",
+      );
+    }
+    if (has("ingest_source")) steps.push("add the source with `ingest_source`");
+    const compileTargets: string[] = [];
+    if (has("compile_wiki")) compileTargets.push("the wiki with `compile_wiki`");
+    if (has("compile_kg")) compileTargets.push("the knowledge graph with `compile_kg`");
+    const compileTail =
+      compileTargets.length > 0 ? ` Then compile ${compileTargets.join(" and ")}.` : ".";
+    lines.push(`Case 2 — additive ingest: ${steps.join("; or ")}${compileTail}`);
+  }
+
+  // Case 3 — contradictions: reading, then the write acts when granted.
+  const hasContradictionSurface =
+    contradictionReads.length > 0 ||
+    resolveGranted ||
+    has("accept_finding") ||
+    has("resolve_contradiction_block");
+  if (hasContradictionSurface) {
+    if (has("list_contradictions")) {
+      const others = contradictionReads.filter((name) => name !== "list_contradictions");
+      lines.push(
+        "Case 3 — contradictions: list findings with `list_contradictions`" +
+          (others.length > 0 ? `, and inspect them with ${list(others)}` : "") +
+          ".",
+      );
+    } else if (contradictionReads.length > 0) {
+      lines.push(`Case 3 — contradictions: inspect findings with ${list(contradictionReads)}.`);
+    } else {
+      lines.push("Case 3 — contradictions: inspect the finding before resolving or accepting it.");
+    }
+    if (resolveGranted) {
+      lines.push(
+        "Resolve a finding with `resolve_contradiction`: call it without confirm for a preview, then repeat with confirm: true and the exact previewSha256. Allowed statuses: keep_both, mark_disputed, supersede, reject_claim, request_more_evidence, human_review, refuted.",
+      );
+    } else if (contradictionReads.length > 0) {
+      lines.push("Resolving contradictions requires the write grant, which this session does not have.");
+    }
+    if (has("accept_finding")) {
+      lines.push(
+        "Accept a finding with `accept_finding`: call it without confirm for a preview, then repeat with confirm: true and the exact previewSha256.",
+      );
+    }
+    if (has("resolve_contradiction_block")) {
+      lines.push(
+        "Resolve a contradiction block with `resolve_contradiction_block` using resolution justified or rejected with reason and actor: call it without confirm for a preview, then repeat with confirm: true and the exact previewSha256.",
+      );
+    }
+  }
+
+  // Case 4 — refuted outcome and the source documents it names.
+  if (resolveGranted) {
+    lines.push(
+      "Case 4 — refuted: resolve with status refuted and a non-blank reason and actor, plus refutedBy relationship ids (required when the finding has two or more affected relationships). The response returns refutedRelationshipIds (the edges retired) and refutedSourceDocumentIds (the source documents whose claims or attributions are affected); use refutedSourceDocumentIds to locate and correct those sources.",
+    );
+  }
+
+  // Compile mode rule, only when at least one compile tool is granted.
+  if (compileTools.length > 0) {
+    lines.push(
+      `Compile mode: ${list(compileTools)} default to mode:"changed" (incremental); mode:"all" is a full recompile.`,
+    );
+  }
+
+  lines.push("</contradiction_guide>");
+  return lines.join("\n");
+}
+
+/**
+ * The Pi extension that appends {@link contradictionGuideSection} to the turn's prompt.
+ *
+ * `grantedNames` is the runtime's final tool list (builtins + mounted local tools + the
+ * granted MCP intersection). TenantRuntime fills the array after its MCP discovery loop
+ * has run; the handler reads it per turn, so no value is captured at construction time.
+ */
+export function contradictionGuideExtension(grantedNames: readonly string[]): ExtensionFactory {
+  return (pi) => {
+    pi.on("before_agent_start", (event) => {
+      const section = contradictionGuideSection(grantedNames);
+      if (!section) return undefined;
+      return { systemPrompt: `${event.systemPrompt}\n\n${section}` };
+    });
+  };
+}
