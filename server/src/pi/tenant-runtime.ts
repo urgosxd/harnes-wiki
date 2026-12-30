@@ -15,6 +15,8 @@ import { agentToolNames, createAgentTools, type AgentToolOptions } from "./agent
 import type { IngestMarkdownDeps } from "./ingest-markdown-tool.ts";
 import type { ReplaceDocumentDeps } from "./replace-document-tool.ts";
 import type { ResolveContradictionDeps } from "./resolve-contradiction-tool.ts";
+import type { AcceptFindingDeps } from "./accept-finding-tool.ts";
+import type { ResolveContradictionBlockDeps } from "./resolve-contradiction-block-tool.ts";
 import { currentStackId } from "./stack-context.ts";
 import { rolePromptExtension } from "./agent-role.ts";
 import { stackPromptExtension } from "./stack-prompt.ts";
@@ -142,7 +144,8 @@ export class TenantRuntime {
     /**
      * Whether the write gate (`MCP_GRANT_ALL_TOOLS`) is on. Passed to `createAgentTools`
      * as its local-tool flags (the local `ingest_markdown` and `replace_document` write
-     * tools, plus the local `resolve_contradiction` tool); default off.
+     * tools, plus the local `resolve_contradiction`, `accept_finding` and
+     * `resolve_contradiction_block` tools); default off.
      */
     grantAllTools?: boolean;
     /** Store, ingest client and public origin for the local `ingest_markdown` tool. */
@@ -151,6 +154,10 @@ export class TenantRuntime {
     replaceDocument?: ReplaceDocumentDeps | undefined;
     /** Ingest client for the local `resolve_contradiction` tool. */
     resolveContradiction?: ResolveContradictionDeps | undefined;
+    /** Ingest client for the local `accept_finding` tool. */
+    acceptFinding?: AcceptFindingDeps | undefined;
+    /** Ingest client for the local `resolve_contradiction_block` tool. */
+    resolveContradictionBlock?: ResolveContradictionBlockDeps | undefined;
   }): Promise<TenantRuntime> {
     const { tenant, agentDir, workspaceDir, systemPrompt } = options;
     const mcpRequestTimeoutMs = options.mcpRequestTimeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
@@ -226,6 +233,10 @@ export class TenantRuntime {
         ...(options.replaceDocument ? { replaceDocument: options.replaceDocument } : {}),
         grantAllTools: options.grantAllTools === true,
         ...(options.resolveContradiction ? { resolveContradiction: options.resolveContradiction } : {}),
+        ...(options.acceptFinding ? { acceptFinding: options.acceptFinding } : {}),
+        ...(options.resolveContradictionBlock
+          ? { resolveContradictionBlock: options.resolveContradictionBlock }
+          : {}),
       });
     }
     try {

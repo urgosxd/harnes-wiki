@@ -93,6 +93,13 @@ export const SESSION_HEADER_VERSION = 3;
  * sensitive: the caller owns the Stack and the values are ids and sentences the person needs to
  * believe the resolution.
  *
+ * `accept_finding` and `resolve_contradiction_block` are here for the same human-approval
+ * reason: each preview carries the finding or block summary, the effect and the sha256 the
+ * person must read before approving the write, and each confirmed result is the engine's
+ * record (counts and sentences, or the block's finding id and resolution status). Nothing
+ * there is sensitive: the caller owns the Stack and the values are ids and sentences the
+ * person needs to believe the action.
+ *
  * Adding a name here is a privacy decision: whatever that tool returns reaches the
  * browser, so it belongs only if the answer is not sensitive.
  */
@@ -101,6 +108,8 @@ export const TOOLS_WITH_OBSERVABLE_RESULT: ReadonlySet<string> = new Set([
   "ingest_markdown",
   "replace_document",
   "resolve_contradiction",
+  "accept_finding",
+  "resolve_contradiction_block",
 ]);
 
 /**

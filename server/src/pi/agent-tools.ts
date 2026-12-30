@@ -13,6 +13,11 @@ import { assertPathInsideRoot, PathEscapeError, confinedReadOperations } from ".
 import { createIngestMarkdownTool, type IngestMarkdownDeps } from "./ingest-markdown-tool.ts";
 import { createReplaceDocumentTool, type ReplaceDocumentDeps } from "./replace-document-tool.ts";
 import { createResolveContradictionTool, type ResolveContradictionDeps } from "./resolve-contradiction-tool.ts";
+import { createAcceptFindingTool, type AcceptFindingDeps } from "./accept-finding-tool.ts";
+import {
+  createResolveContradictionBlockTool,
+  type ResolveContradictionBlockDeps,
+} from "./resolve-contradiction-block-tool.ts";
 
 /**
  * Which coding tools a chat session may use.
@@ -43,10 +48,14 @@ export interface AgentToolOptions {
   enableReplaceDocument?: boolean;
   /** Dependencies of the local `replace_document` tool, from the composition root. */
   replaceDocument?: ReplaceDocumentDeps;
-  /** Write grant (`MCP_GRANT_ALL_TOOLS`): mounts the local `resolve_contradiction` tool when deps exist. Default false. */
+  /** Write grant (`MCP_GRANT_ALL_TOOLS`): mounts the local `resolve_contradiction`, `accept_finding` and `resolve_contradiction_block` tools when deps exist. Default false. */
   grantAllTools?: boolean;
   /** Dependencies of the local `resolve_contradiction` tool, from the composition root. */
   resolveContradiction?: ResolveContradictionDeps;
+  /** Dependencies of the local `accept_finding` tool, from the composition root. */
+  acceptFinding?: AcceptFindingDeps;
+  /** Dependencies of the local `resolve_contradiction_block` tool, from the composition root. */
+  resolveContradictionBlock?: ResolveContradictionBlockDeps;
 }
 
 const READ_ONLY = ["read", "grep", "find", "ls"] as const;
@@ -98,6 +107,8 @@ export function createAgentTools(options: AgentToolOptions): AgentTool<TSchema, 
     replaceDocument,
     grantAllTools = false,
     resolveContradiction,
+    acceptFinding,
+    resolveContradictionBlock,
   } = options;
 
   // The tools are a heterogeneous list: each has its own parameter schema, so the
@@ -132,6 +143,12 @@ export function createAgentTools(options: AgentToolOptions): AgentTool<TSchema, 
   if (grantAllTools && resolveContradiction) {
     tools.push(createResolveContradictionTool(resolveContradiction));
   }
+  if (grantAllTools && acceptFinding) {
+    tools.push(createAcceptFindingTool(acceptFinding));
+  }
+  if (grantAllTools && resolveContradictionBlock) {
+    tools.push(createResolveContradictionBlockTool(resolveContradictionBlock));
+  }
 
   return tools;
 }
@@ -144,5 +161,7 @@ export function agentToolNames(options: AgentToolOptions): string[] {
   if (options.enableIngestMarkdown && options.ingestMarkdown) names.push("ingest_markdown");
   if (options.enableReplaceDocument && options.replaceDocument) names.push("replace_document");
   if (options.grantAllTools && options.resolveContradiction) names.push("resolve_contradiction");
+  if (options.grantAllTools && options.acceptFinding) names.push("accept_finding");
+  if (options.grantAllTools && options.resolveContradictionBlock) names.push("resolve_contradiction_block");
   return names;
 }

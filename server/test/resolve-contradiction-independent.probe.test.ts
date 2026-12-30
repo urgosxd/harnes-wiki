@@ -515,8 +515,17 @@ test("probe validation mirrors BFF codes before any upstream call (invalid_statu
 // ---------- OBSERVABILITY / LABELS / RUNTIME ----------
 
 test("probe observability: exact allowlist, label, and preview result reaches onToolResult with JSON payload", async () => {
-  assert.deepEqual([...TOOLS_WITH_OBSERVABLE_RESULT].sort(), ["ingest_markdown", "list_stacks", "replace_document", "resolve_contradiction"]);
+  assert.deepEqual([...TOOLS_WITH_OBSERVABLE_RESULT].sort(), [
+    "accept_finding",
+    "ingest_markdown",
+    "list_stacks",
+    "replace_document",
+    "resolve_contradiction",
+    "resolve_contradiction_block",
+  ]);
   assert.equal(toolLabel("resolve_contradiction"), "Resolving a contradiction");
+  assert.equal(toolLabel("accept_finding"), "Accepting a finding");
+  assert.equal(toolLabel("resolve_contradiction_block"), "Resolving a contradiction block");
 
   const agentDir = tmp("t3-obs-agent-");
   mkdirSync(agentDir, { recursive: true });

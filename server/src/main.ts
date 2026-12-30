@@ -278,6 +278,8 @@ async function main(): Promise<void> {
         ingestMarkdown: { documents, ingest, publicBaseUrl: config.publicBaseUrl },
         replaceDocument: { documents, ingest },
         resolveContradiction: { ingest },
+        acceptFinding: { ingest },
+        resolveContradictionBlock: { ingest },
       });
     })();
 

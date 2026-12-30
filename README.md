@@ -1385,7 +1385,7 @@ Two variables control it:
 | Variable | Effect |
 |---|---|
 | `MCP_SERVER_URL` | The Streamable HTTP endpoint, e.g. `http://172.30.0.10:4173/mcp`. Empty disables automatic provisioning. |
-| `MCP_GRANT_ALL_TOOLS` | `false` (default) grants every read-only tool the product knows. `true` grants **every** tool the host publishes, including the writes `ingest_source`, `compile_wiki`, `compile_kg`, `export_okf`, `run_eval` and `ingest_job_delete`, and also exposes the local `ingest_markdown`, `replace_document` and `resolve_contradiction` write tools. Writes stay opt-in. |
+| `MCP_GRANT_ALL_TOOLS` | `false` (default) grants every read-only tool the product knows. `true` grants **every** tool the host publishes, including the writes `ingest_source`, `compile_wiki`, `compile_kg`, `export_okf`, `run_eval` and `ingest_job_delete`, and also exposes the local `ingest_markdown`, `replace_document`, `resolve_contradiction`, `accept_finding` and `resolve_contradiction_block` write tools. Writes stay opt-in. |
 
 The CLI remains available for dry runs, bulk repair, or a deployment that prefers an
 explicit provisioning step:
@@ -1501,9 +1501,32 @@ the contract names are forwarded upstream.
   affected relationship ids — defaulting to the sole affected relationship, required when two
   or more are affected. Confirming returns the engine's real payload, including
   `refutedRelationshipIds` and `refutedSourceDocumentIds`, with upstream refusals and errors
-  visible. Its preview and confirmed results are lifted out to the browser. The raw MCP
-  writes `resolve_contradiction`, `resolve_contradiction_block` and `accept_finding` stay off
-  every allowlist.
+  visible. Its preview and confirmed results are lifted out to the browser.
+- **`accept_finding`** — records the acceptance decision for one stored contradiction finding.
+  Without `confirm` it is preview only: it reads the Stack's contradiction listing, writes
+  nothing and returns the finding, the effect (accepting records the decision; no graph edges
+  are retired) and a `sha256` over the exact action. Confirming requires `confirm: true` and
+  that exact `previewSha256`; a missing or wrong digest refuses with zero writes. It POSTs to
+  the accept route with zero body bytes and returns the engine's real payload (`outcome`,
+  `findingId`, `rule`, `reason`, `findingCount`, `acceptedCount`, `message`), including an
+  `outcome:"refused"` body, with upstream refusals and errors visible. Its preview and confirmed
+  results are lifted out to the browser.
+- **`resolve_contradiction_block`** — resolves one stored contradiction block (quarantine).
+  Without `confirm` it is preview only: it reads the Stack's block listings (open first, then
+  justified or rejected only when the token is absent), writes nothing and returns the block,
+  the chosen `resolution`, the effect (`justified` LIFTS the quarantine, `rejected` SUSTAINS it)
+  and a `sha256` over the exact action. Confirming requires `confirm: true` and that exact
+  `previewSha256`; a missing or wrong digest refuses with zero writes. `resolution` is exactly
+  `justified` or `rejected` (case-sensitive, untrimmed); `reason` and `actor` are required
+  non-blank strings forwarded as given. It POSTs the exact JSON body `{resolution, reason,
+  actor}` and returns the engine's real payload (`outcome`, `token`, `findingId`, `status`,
+  `reason`, `note`, `resolvedAt`, `message`), including an `outcome:"refused"` body, with
+  upstream refusals and errors visible. Its preview and confirmed results are lifted out to the
+  browser.
+
+The raw MCP writes `resolve_contradiction`, `resolve_contradiction_block` and `accept_finding`
+stay off every allowlist; the local tools above are mounted directly by the write grant, never
+proxied as MCP tools.
 
 ### Which Stack the agent reads
 
