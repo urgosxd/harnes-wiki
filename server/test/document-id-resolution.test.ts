@@ -1,8 +1,10 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { IngestClient } from "../src/ingest/client.ts";
 import {
   isUuid,
   readWikiDocumentRows,
+  resolveUpstreamDocumentId,
   selectLinkedUpstreamDocumentId,
   selectUpstreamDocumentId,
   type WikiDocumentRow,
@@ -296,5 +298,386 @@ describe("isUuid", () => {
     ]) {
       assert.equal(isUuid(value), false, JSON.stringify(value));
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resolveUpstreamDocumentId — the shared orchestration (S10 resolution, S11)
+// ---------------------------------------------------------------------------
+
+interface RecordedListingRequest {
+  method: string;
+  url: string;
+}
+
+interface FakeOwnedDocument {
+  id: string;
+  userId: string;
+  filename: string;
+  contentHash: string | null;
+  secret: string;
+}
+
+/** The same narrow read port the route takes, scoped by userId like DocumentStore. */
+class FakeDocumentsPort {
+  readonly lookups: Array<{ documentId: string; userId: string }> = [];
+  private readonly records: FakeOwnedDocument[];
+
+  constructor(records: FakeOwnedDocument[] = []) {
+    this.records = records;
+  }
+
+  async findOwned(
+    documentId: string,
+    userId: string,
+  ): Promise<
+    { id: string; filename: string; contentHash: string | null; secret: string } | undefined
+  > {
+    this.lookups.push({ documentId, userId });
+    const found = this.records.find((row) => row.id === documentId && row.userId === userId);
+    return found
+      ? {
+          id: found.id,
+          filename: found.filename,
+          contentHash: found.contentHash,
+          secret: found.secret,
+        }
+      : undefined;
+  }
+}
+
+type ListingAnswer = { status: number; body: unknown } | { throws: Error };
+
+/**
+ * The REAL `IngestClient` over a recording `fetchImpl` — no client method is mocked — so the
+ * recorded requests prove which listings were read and that no write ever happened.
+ */
+function recordingClient(
+  answers: { sources?: ListingAnswer; documents?: ListingAnswer } = {},
+): { client: IngestClient; requests: RecordedListingRequest[] } {
+  const requests: RecordedListingRequest[] = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const method = init?.method ?? "GET";
+    requests.push({ method, url });
+    const path = new URL(url).pathname;
+    let answer: ListingAnswer | undefined;
+    if (method === "GET" && path.endsWith("/sources")) answer = answers.sources;
+    else if (method === "GET" && path.endsWith("/documents")) answer = answers.documents;
+    if (answer === undefined) throw new Error(`unexpected upstream request: ${method} ${url}`);
+    if ("throws" in answer) throw answer.throws;
+    return new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  const client = new IngestClient({ baseUrl: "http://ingest.test", timeoutMs: 2000, fetchImpl });
+  return { client, requests };
+}
+
+describe("resolveUpstreamDocumentId (shared id-mapping orchestration)", () => {
+  const USER_ID = "user-1";
+  const STACK_ID = "stack-1";
+  const BFF_ID = "5f0c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+  const SECRET = "capability-secret-1";
+  const HASH_C = "c".repeat(64);
+
+  const owned = (overrides: Partial<FakeOwnedDocument> = {}): FakeOwnedDocument => ({
+    id: BFF_ID,
+    userId: USER_ID,
+    filename: "informe.md",
+    contentHash: HASH_A,
+    secret: SECRET,
+    ...overrides,
+  });
+
+  const sourcesListing = (rows: unknown[]): ListingAnswer => ({
+    status: 200,
+    body: { sources: rows },
+  });
+
+  const documentsListing = (rows: unknown[]): ListingAnswer => ({ status: 200, body: rows });
+
+  const pathsOf = (requests: RecordedListingRequest[]): string[] =>
+    requests.map((request) => `${request.method} ${new URL(request.url).pathname}`);
+
+  test("returns a non-UUID id verbatim without touching the store or any listing", async () => {
+    const documents = new FakeDocumentsPort([owned()]);
+    const { client, requests } = recordingClient();
+
+    const result = await resolveUpstreamDocumentId(
+      { documents, client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: "not-a-uuid" },
+    );
+
+    assert.deepEqual(result, { outcome: "resolved", documentId: "not-a-uuid", via: "verbatim" });
+    assert.deepEqual(documents.lookups, [], "a malformed id never reaches the store");
+    assert.deepEqual(requests, [], "no listing is read for a verbatim id");
+  });
+
+  test("returns an unowned UUID verbatim after one scoped lookup and never reads a listing", async () => {
+    const documents = new FakeDocumentsPort([owned({ userId: "another-user" })]);
+    const { client, requests } = recordingClient();
+
+    const result = await resolveUpstreamDocumentId(
+      { documents, client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(result, { outcome: "resolved", documentId: BFF_ID, via: "verbatim" });
+    assert.deepEqual(
+      documents.lookups,
+      [{ documentId: BFF_ID, userId: USER_ID }],
+      "the lookup is scoped by the caller argument",
+    );
+    assert.deepEqual(requests, [], "no listing is read for an unowned id");
+  });
+
+  test("returns any id verbatim when no documents port is supplied", async () => {
+    const { client, requests } = recordingClient();
+
+    const result = await resolveUpstreamDocumentId(
+      { client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(result, { outcome: "resolved", documentId: BFF_ID, via: "verbatim" });
+    assert.deepEqual(requests, []);
+  });
+
+  test("resolves an owned UUID capability-first over the two listings", async () => {
+    const documents = new FakeDocumentsPort([owned({ filename: "mentra-rrhh.md" })]);
+    const { client, requests } = recordingClient({
+      sources: sourcesListing([
+        {
+          documentId: "old-upstream-id",
+          storagePath: `/documents/${BFF_ID}/${SECRET}/upstream-name.md`,
+          sourceIdentity: HASH_B,
+          state: "compiled",
+        },
+      ]),
+      documents: documentsListing([
+        // The filename fallback would pick up-99; only the capability link can pick up-42.
+        { id: "up-99", filename: "mentra-rrhh.md", source_hash: HASH_A },
+        { id: "up-42", filename: "upstream-name.md", source_hash: HASH_B },
+      ]),
+    });
+
+    const result = await resolveUpstreamDocumentId(
+      { documents, client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(result, { outcome: "resolved", documentId: "up-42", via: "capability" });
+    assert.deepEqual(pathsOf(requests), [
+      `GET /stacks/${STACK_ID}/sources`,
+      `GET /stacks/${STACK_ID}/documents`,
+    ]);
+  });
+
+  test("falls back to filename+contentHash when the capability path finds nothing", async () => {
+    const documents = new FakeDocumentsPort([owned({ contentHash: HASH_A })]);
+    const { client, requests } = recordingClient({
+      sources: sourcesListing([]),
+      documents: documentsListing([
+        { id: "up-1", filename: "informe.md", source_hash: HASH_B },
+        { id: "up-2", filename: "informe.md", source_hash: HASH_A },
+      ]),
+    });
+
+    const result = await resolveUpstreamDocumentId(
+      { documents, client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(result, { outcome: "resolved", documentId: "up-2", via: "filename" });
+    assert.deepEqual(pathsOf(requests), [
+      `GET /stacks/${STACK_ID}/sources`,
+      `GET /stacks/${STACK_ID}/documents`,
+    ]);
+  });
+
+  test("answers refused document_id_unresolved with the exact 409 detail and zero writes", async () => {
+    const documents = new FakeDocumentsPort([owned({ filename: "nuevo.md" })]);
+    const { client, requests } = recordingClient({
+      sources: sourcesListing([]),
+      documents: documentsListing([{ id: "up-9", filename: "otro.md", source_hash: HASH_B }]),
+    });
+
+    const result = await resolveUpstreamDocumentId(
+      { documents, client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(result, {
+      outcome: "refused",
+      code: "document_id_unresolved",
+      detail:
+        `no document named "nuevo.md" exists in stack "${STACK_ID}", so document ` +
+        `"${BFF_ID}" cannot be mapped to an upstream document id`,
+    });
+    assert.deepEqual(pathsOf(requests), [
+      `GET /stacks/${STACK_ID}/sources`,
+      `GET /stacks/${STACK_ID}/documents`,
+    ]);
+  });
+
+  test("answers refused document_id_ambiguous with the exact 409 detail for both ambiguities", async () => {
+    const cases: Array<{ label: string; contentHash: string; rows: unknown[]; detail: string }> = [
+      {
+        label: "2+ hash matches",
+        contentHash: HASH_A,
+        rows: [
+          { id: "up-1", filename: "informe.md", source_hash: HASH_A },
+          { id: "up-2", filename: "informe.md", source_hash: HASH_A },
+        ],
+        detail:
+          `2 documents named "informe.md" carry the same content hash, so document ` +
+          `"${BFF_ID}" cannot be mapped to one upstream document id without guessing which one to overwrite`,
+      },
+      {
+        label: "2+ filename candidates without a hash match",
+        contentHash: HASH_C,
+        rows: [
+          { id: "up-1", filename: "informe.md", source_hash: HASH_A },
+          { id: "up-2", filename: "informe.md", source_hash: HASH_B },
+        ],
+        detail:
+          `2 documents in stack "${STACK_ID}" are named "informe.md" and none carries its content hash, ` +
+          `so document "${BFF_ID}" cannot be mapped to one upstream document id without guessing which one to overwrite`,
+      },
+    ];
+
+    for (const entry of cases) {
+      const documents = new FakeDocumentsPort([owned({ contentHash: entry.contentHash })]);
+      const { client, requests } = recordingClient({
+        sources: sourcesListing([]),
+        documents: documentsListing(entry.rows),
+      });
+
+      const result = await resolveUpstreamDocumentId(
+        { documents, client },
+        { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+      );
+
+      assert.deepEqual(
+        result,
+        { outcome: "refused", code: "document_id_ambiguous", detail: entry.detail },
+        entry.label,
+      );
+      assert.equal(requests.length, 2, `${entry.label}: two listing reads and nothing else`);
+    }
+  });
+
+  test("answers refused document_listing_unreadable with the exact 502 detail for both listings", async () => {
+    const sourcesCase = recordingClient({ sources: { status: 200, body: { unexpected: true } } });
+    const sourcesResult = await resolveUpstreamDocumentId(
+      { documents: new FakeDocumentsPort([owned()]), client: sourcesCase.client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(sourcesResult, {
+      outcome: "refused",
+      code: "document_listing_unreadable",
+      detail:
+        `the upstream sources listing for stack "${STACK_ID}" could not be read, so document ` +
+        `"${BFF_ID}" cannot be mapped to an upstream document id`,
+    });
+    assert.equal(sourcesCase.requests.length, 1, "an unreadable sources listing stops the resolution");
+
+    const documentsCase = recordingClient({
+      sources: sourcesListing([]),
+      documents: { status: 200, body: { unexpected: true } },
+    });
+    const documentsResult = await resolveUpstreamDocumentId(
+      { documents: new FakeDocumentsPort([owned()]), client: documentsCase.client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(documentsResult, {
+      outcome: "refused",
+      code: "document_listing_unreadable",
+      detail:
+        `the upstream documents listing for stack "${STACK_ID}" could not be read, so document ` +
+        `"${BFF_ID}" cannot be mapped to an upstream document id`,
+    });
+    assert.equal(documentsCase.requests.length, 2);
+  });
+
+  test("reports a non-200 listing refusal as data and stops before the next listing", async () => {
+    const documents = new FakeDocumentsPort([owned()]);
+    const listingBody = { detail: `Stack '${STACK_ID}' not found`, code: "stack_not_found" };
+    const { client, requests } = recordingClient({
+      sources: { status: 404, body: listingBody },
+      documents: documentsListing([]),
+    });
+
+    const result = await resolveUpstreamDocumentId(
+      { documents, client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(result, { outcome: "listing_refused", upstreamStatus: 404, body: listingBody });
+    assert.equal(requests.length, 1, "the sources refusal stops before the documents listing");
+  });
+
+  test("reports a non-503 listing 5xx and an unreachable service as upstream_failed", async () => {
+    const failing = recordingClient({
+      sources: sourcesListing([]),
+      documents: { status: 500, body: { detail: "boom" } },
+    });
+    const originalError = console.error;
+    const logged: string[] = [];
+    console.error = (...args: unknown[]) => {
+      logged.push(args.map((arg) => String(arg)).join(" "));
+    };
+    let failedResult;
+    try {
+      failedResult = await resolveUpstreamDocumentId(
+        { documents: new FakeDocumentsPort([owned()]), client: failing.client },
+        { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+      );
+    } finally {
+      console.error = originalError;
+    }
+
+    assert.deepEqual(failedResult, {
+      outcome: "upstream_failed",
+      code: "ingest_service_error",
+      detail: "the ingest service answered 500",
+    });
+    assert.ok(
+      logged.some(
+        (line) =>
+          line.startsWith("[ingest-upstream-502] status=500 ") &&
+          line.includes(`path=/stacks/${STACK_ID}/documents `),
+      ),
+      "the listing fault is logged with method and path",
+    );
+
+    const unreachable = recordingClient({ sources: { throws: new TypeError("fetch failed") } });
+    const unreachableResult = await resolveUpstreamDocumentId(
+      { documents: new FakeDocumentsPort([owned()]), client: unreachable.client },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+    assert.equal(unreachableResult.outcome, "upstream_failed");
+    if (unreachableResult.outcome === "upstream_failed") {
+      assert.equal(unreachableResult.code, "ingest_service_network");
+      assert.match(unreachableResult.detail, /cannot reach the ingest service/);
+    }
+  });
+
+  test("answers not_configured when an owned UUID needs listings and no client is configured", async () => {
+    const documents = new FakeDocumentsPort([owned()]);
+
+    const result = await resolveUpstreamDocumentId(
+      { documents },
+      { userId: USER_ID, stackId: STACK_ID, documentId: BFF_ID },
+    );
+
+    assert.deepEqual(result, {
+      outcome: "not_configured",
+      detail: "this deployment has no INGEST_API_BASE_URL, so it cannot act on contradictions",
+    });
   });
 });

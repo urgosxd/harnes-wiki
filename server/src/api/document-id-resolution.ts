@@ -60,6 +60,12 @@ import {
   type CapabilityCandidateRow,
   type SourceCapabilityReason,
 } from "../ingest/source-capability.ts";
+import {
+  IngestServiceUnreachable,
+  type UpstreamResponse,
+} from "../ingest/client.ts";
+import { capabilityPath } from "./document-routes.ts";
+import { logUpstream502 } from "./upstream-502-log.ts";
 
 /** One upstream document row, reduced to what the mapping reads. */
 export interface WikiDocumentRow {
@@ -307,4 +313,252 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  */
 export function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
+}
+
+// ---------------------------------------------------------------------------
+// THE ORCHESTRATION: shared by the BFF PUT route and the local replace_document tool
+// ---------------------------------------------------------------------------
+
+/** The narrow owned-record read the resolver needs; satisfied by the BFF document store. */
+export interface DocumentIdentityLookup {
+  findOwned(documentId: string, userId: string): Promise<BffDocumentIdentity | undefined>;
+}
+
+/** The two read-only listings the resolver reads; satisfied by `IngestClient`. */
+export interface DocumentIdListingClient {
+  listStackSources(stackId: string): Promise<UpstreamResponse>;
+  listStackDocuments(stackId: string): Promise<UpstreamResponse>;
+}
+
+export interface ResolveUpstreamDocumentIdDeps {
+  /** Absent -> every id travels verbatim (legacy upstream-id flow). */
+  documents?: DocumentIdentityLookup | undefined;
+  /** Absent -> an owned UUID answers `not_configured`; a verbatim id needs no listings. */
+  client?: DocumentIdListingClient | undefined;
+}
+
+/** Identity comes ONLY from these caller arguments: nothing reads headers or global state. */
+export interface ResolveUpstreamDocumentIdInput {
+  /** The authenticated caller; scopes the owned-record lookup. */
+  userId: string;
+  /** The selected Stack whose read-only listings are read. */
+  stackId: string;
+  /** The BFF document id (a UUID) or a legacy upstream id. */
+  documentId: string;
+}
+
+/** The local refusal codes, with the code literals the route has always answered. */
+export type DocumentIdRefusalCode =
+  | "document_id_unresolved"
+  | "document_id_ambiguous"
+  | "document_listing_unreadable";
+
+/**
+ * What the shared resolution decided. HTTP-free on purpose: the BFF PUT route maps each arm
+ * to its status and envelope, and the local `replace_document` tool maps the same arm to a
+ * tool refusal. Every local refusal already carries the exact code and detail literal.
+ */
+export type DocumentIdResolutionResult =
+  | {
+      outcome: "resolved";
+      /** The id the source replacement addresses upstream. */
+      documentId: string;
+      /** Which rule produced it; `verbatim` means no owned BFF record was mapped. */
+      via: "verbatim" | "capability" | "filename";
+    }
+  /** A local refusal the route answers as 409 (unresolved/ambiguous) or 502 (unreadable). */
+  | { outcome: "refused"; code: DocumentIdRefusalCode; detail: string }
+  /** A listing answered non-200 below 500 or 503, forwarded by the route verbatim. */
+  | { outcome: "listing_refused"; upstreamStatus: number; body: unknown }
+  /** A deployment fault while reading a listing (non-503 5xx or unreachable): route 502. */
+  | { outcome: "upstream_failed"; code: string; detail: string }
+  /** No ingest client configured while an owned UUID needed listings: route 503. */
+  | { outcome: "not_configured"; detail: string };
+
+/**
+ * The ONE 503 detail literal for a deployment with no ingest backend configured. Exported so
+ * the BFF route's `requireClient()` and the shared resolver use the same bytes, never a copy.
+ */
+export const NOT_CONFIGURED_DETAIL =
+  "this deployment has no INGEST_API_BASE_URL, so it cannot act on contradictions";
+
+/**
+ * THE ORCHESTRATION: resolve the upstream document id for one source replacement.
+ *
+ * The SINGLE owner of the mapping, called by the BFF PUT route and by the local
+ * `replace_document` tool.
+ *
+ * - No documents port, or an id that is not a well-formed UUID -> verbatim (no store, no
+ *   listing, no chance of a Postgres uuid error).
+ * - A UUID with no owned BFF record (unknown or foreign) -> verbatim (legacy flow).
+ * - An owned BFF record -> CAPABILITY PATH FIRST: read `GET /stacks/:stackId/sources`, match
+ *   our capability path with the ONE rule in `ingest/source-capability.ts` (duplicates are
+ *   ordered by rule D, never rejected as ambiguous), then read `GET /stacks/:stackId/documents`
+ *   and link the winner's `sourceIdentity`/`documentId` to exactly ONE row. When the path
+ *   finds nothing, or links 0 or 2+ rows, the filename fallback decides over the same rows.
+ *
+ * Nothing is written here and no HTTP response is produced: every outcome is data for the
+ * caller to map. Unexpected errors from a listing call are not swallowed.
+ */
+export async function resolveUpstreamDocumentId(
+  deps: ResolveUpstreamDocumentIdDeps,
+  input: ResolveUpstreamDocumentIdInput,
+): Promise<DocumentIdResolutionResult> {
+  const { userId, stackId, documentId } = input;
+  const documents = deps.documents;
+  if (!documents) return { outcome: "resolved", documentId, via: "verbatim" };
+  if (!isUuid(documentId)) return { outcome: "resolved", documentId, via: "verbatim" };
+
+  const record = await documents.findOwned(documentId, userId);
+  if (!record) return { outcome: "resolved", documentId, via: "verbatim" };
+
+  const client = deps.client;
+  if (!client) return { outcome: "not_configured", detail: NOT_CONFIGURED_DETAIL };
+
+  /**
+   * Read one listing: 4xx and 503 return their status/body for verbatim forwarding, any
+   * other 5xx is logged and becomes an upstream fault, an unreachable service is an
+   * upstream fault too. Returns the body of a 200.
+   */
+  const fetchListing = async (
+    resource: "sources" | "documents",
+  ): Promise<
+    { outcome: "read"; body: unknown } | { outcome: "stop"; result: DocumentIdResolutionResult }
+  > => {
+    let listing: UpstreamResponse;
+    try {
+      listing =
+        resource === "sources"
+          ? await client.listStackSources(stackId)
+          : await client.listStackDocuments(stackId);
+    } catch (error) {
+      if (error instanceof IngestServiceUnreachable) {
+        return {
+          outcome: "stop",
+          result: {
+            outcome: "upstream_failed",
+            code: `ingest_service_${error.reason}`,
+            detail: error.message,
+          },
+        };
+      }
+      throw error;
+    }
+
+    if (listing.status !== 200) {
+      if (listing.status < 500 || listing.status === 503) {
+        return {
+          outcome: "stop",
+          result: {
+            outcome: "listing_refused",
+            upstreamStatus: listing.status,
+            body: listing.body ?? {},
+          },
+        };
+      }
+      logUpstream502({
+        status: listing.status,
+        body: listing.body,
+        method: "GET",
+        path: `/stacks/${encodeURIComponent(stackId)}/${resource}`,
+      });
+      return {
+        outcome: "stop",
+        result: {
+          outcome: "upstream_failed",
+          code: "ingest_service_error",
+          detail: `the ingest service answered ${listing.status}`,
+        },
+      };
+    }
+    return { outcome: "read", body: listing.body };
+  };
+
+  // (1)-(3) THE CAPABILITY PATH FIRST. It is the only anchor that names OUR row, and it
+  // lives in the ONE builder (`capabilityPath()`): nothing is reconstructed here.
+  const wanted = capabilityPath({
+    id: record.id,
+    secret: record.secret,
+    filename: record.filename,
+  });
+  const sourcesListing = await fetchListing("sources");
+  if (sourcesListing.outcome === "stop") return sourcesListing.result;
+
+  const capability = resolveCapabilityFirst(record, sourcesListing.body, wanted);
+  if (capability.outcome === "unreadable") {
+    // An unreadable listing is UNKNOWN, never "0 capability rows".
+    return {
+      outcome: "refused",
+      code: "document_listing_unreadable",
+      detail:
+        `the upstream sources listing for stack "${stackId}" could not be read, so document ` +
+        `"${documentId}" cannot be mapped to an upstream document id`,
+    };
+  }
+  if (capability.outcome === "matched" && capability.hashLikeDiffers) {
+    // INFORMATIONAL only: reported when duplicates disagree on hashLike, never a selector.
+    try {
+      console.info(
+        JSON.stringify({
+          time: new Date().toISOString(),
+          level: "info",
+          message: "capability-matched duplicate rows disagree on hashLike",
+          stackId,
+          documentId,
+          matched: capability.ordered.length,
+        }),
+      );
+    } catch {
+      // Observability must never change the answer.
+    }
+  }
+
+  // (4)-(5) THE DOCUMENTS LISTING links the capability winner, or the filename fallback
+  // decides. Both branches read the same rows, so it is always fetched once.
+  const documentsListing = await fetchListing("documents");
+  if (documentsListing.outcome === "stop") return documentsListing.result;
+
+  const rows = readWikiDocumentRows(documentsListing.body);
+  if (rows === undefined) {
+    // Unreadable is NOT "0 matches": the listing answered something we could not read, so
+    // the upstream id is unknown rather than absent.
+    return {
+      outcome: "refused",
+      code: "document_listing_unreadable",
+      detail:
+        `the upstream documents listing for stack "${stackId}" could not be read, so document ` +
+        `"${documentId}" cannot be mapped to an upstream document id`,
+    };
+  }
+
+  const { selection, via } = resolveUpstreamDocumentSelection(
+    record,
+    capability.outcome === "matched"
+      ? { identityLink: capability.identityLink, docLink: capability.docLink }
+      : undefined,
+    rows,
+  );
+  if (selection.outcome === "resolved") {
+    return { outcome: "resolved", documentId: selection.documentId, via };
+  }
+  if (selection.outcome === "unresolved") {
+    return {
+      outcome: "refused",
+      code: "document_id_unresolved",
+      detail:
+        `no document named "${record.filename}" exists in stack "${stackId}", so document ` +
+        `"${record.id}" cannot be mapped to an upstream document id`,
+    };
+  }
+  const reason = selection.byHash
+    ? `${selection.candidateCount} documents named "${record.filename}" carry the same content hash`
+    : `${selection.candidateCount} documents in stack "${stackId}" are named "${record.filename}" ` +
+      `and none carries its content hash`;
+  return {
+    outcome: "refused",
+    code: "document_id_ambiguous",
+    detail:
+      `${reason}, so document "${record.id}" cannot be mapped to one upstream document id ` +
+      `without guessing which one to overwrite`,
+  };
 }
