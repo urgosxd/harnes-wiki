@@ -307,6 +307,97 @@ describe("the additive compile-job BFF routes", () => {
   });
 
   // ---------------------------------------------------------------------------
+  // 1b. POST create — optional ?mode=changed|all validated locally and forwarded
+  // ---------------------------------------------------------------------------
+
+  test("POST /stacks/:stackId/compile-jobs forwards mode=all and mode=changed beside stackId", async () => {
+    for (const mode of ["all", "changed"] as const) {
+      host.arm(202, ACCEPTED_BODY, {
+        method: "POST",
+        path: "/api/compile/jobs",
+        search: { stackId: "s1", mode },
+      });
+      const before = host.seen.length;
+
+      const res = await call(baseUrl, `/stacks/s1/compile-jobs?mode=${mode}`, { method: "POST" });
+
+      assert.equal(res.status, 202, mode);
+      assert.equal(res.text, ACCEPTED_BODY, `${mode}: the accept body reaches the client`);
+      assert.equal(host.seen.length - before, 1, `${mode}: exactly one upstream request`);
+      const seen = host.seen[before];
+      assert.equal(seen?.method, "POST", mode);
+      assert.equal(seen?.path, "/api/compile/jobs", mode);
+      assert.equal(seen?.rawSearch, `?stackId=s1&mode=${mode}`, mode);
+      assert.deepEqual(seen?.searchParams, [["stackId", "s1"], ["mode", mode]], mode);
+      assert.equal(seen?.bodyBytes, 0, `${mode}: the create route is body-less upstream`);
+      assert.deepEqual(host.violations, [], mode);
+    }
+  });
+
+  test("POST /stacks/:stackId/compile-jobs leaves an absent or single blank mode absent upstream", async () => {
+    for (const query of ["", "?mode=", "?mode=%20%20"]) {
+      host.arm(202, ACCEPTED_BODY, {
+        method: "POST",
+        path: "/api/compile/jobs",
+        search: { stackId: "s1" },
+      });
+      const before = host.seen.length;
+
+      const res = await call(baseUrl, `/stacks/s1/compile-jobs${query}`, { method: "POST" });
+
+      assert.equal(res.status, 202, query);
+      assert.equal(host.seen.length - before, 1, query);
+      const seen = host.seen[before];
+      assert.equal(seen?.rawSearch, "?stackId=s1", `${query}: no mode parameter is sent`);
+      assert.deepEqual(seen?.searchParams, [["stackId", "s1"]], query);
+      assert.deepEqual(host.violations, [], query);
+    }
+  });
+
+  test("POST /stacks/:stackId/compile-jobs refuses an invalid mode with 400 invalid_mode and zero upstream requests", async () => {
+    const cases: ReadonlyArray<{ query: string; got: string }> = [
+      { query: "mode=full", got: '"full"' },
+      { query: "mode=All", got: '"All"' },
+      { query: "mode=all%20", got: '"all "' },
+    ];
+    for (const entry of cases) {
+      const before = host.seen.length;
+
+      const res = await call(baseUrl, `/stacks/s1/compile-jobs?${entry.query}`, {
+        method: "POST",
+      });
+
+      const message = `mode must be exactly "changed" or "all" (case-sensitive, untrimmed), got ${entry.got}`;
+      assert.equal(res.status, 400, entry.query);
+      assert.equal(res.text, JSON.stringify({ error: "invalid_mode", message }), entry.query);
+      assert.deepEqual(res.body, { error: "invalid_mode", message }, entry.query);
+      assert.equal(host.seen.length, before, `${entry.query}: zero upstream requests`);
+    }
+  });
+
+  test("POST /stacks/:stackId/compile-jobs refuses a repeated mode with 400 invalid_mode and zero upstream requests", async () => {
+    const cases: ReadonlyArray<{ query: string; values: string }> = [
+      { query: "mode=all&mode=changed", values: '["all","changed"]' },
+      { query: "mode=all&mode=", values: '["all",""]' },
+    ];
+    for (const entry of cases) {
+      const before = host.seen.length;
+
+      const res = await call(baseUrl, `/stacks/s1/compile-jobs?${entry.query}`, {
+        method: "POST",
+      });
+
+      const message =
+        'mode must name exactly one of "changed" or "all" (case-sensitive, untrimmed); ' +
+        `the request sent 2 values: ${entry.values}`;
+      assert.equal(res.status, 400, entry.query);
+      assert.equal(res.text, JSON.stringify({ error: "invalid_mode", message }), entry.query);
+      assert.deepEqual(res.body, { error: "invalid_mode", message }, entry.query);
+      assert.equal(host.seen.length, before, `${entry.query}: zero upstream requests`);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
   // 2. GET listing — naked passthrough of `{jobs}`, no envelope of our own
   // ---------------------------------------------------------------------------
 

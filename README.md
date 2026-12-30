@@ -62,8 +62,9 @@ deployment that deliberately has no accounts. The web client does not support th
 | `GET` | `/ingest/jobs` | Retained jobs, newest first |
 | `GET` | `/ingest/jobs/:id` | One job snapshot; the poller's only read |
 | `GET` | `/stacks` | The Stack ids the service lists, so a client can offer a choice. Read-only |
-| `POST` | `/stacks/:stackId/compile` | Regenerate the wiki prose for the Stack synchronously from the content already stored: upstream `POST /api/compile?stackId=<stackId>` with no body and no API key; `200 {...CompileResult, dimensions}`, `409 busy` and other 4xx/503 verbatim, any other 5xx → `502 ingest_service_error` |
-| `POST` | `/stacks/:stackId/compile-kg` | Recompile the KG for every live document of the Stack synchronously: upstream `POST /stacks/:stackId/compile-kg` with no body and no API key, using its own `RECOMPILE_KG_TIMEOUT_MS` deadline; `200`, `409 busy` and other 4xx/503 verbatim, any other 5xx → `502 ingest_service_error` |
+| `POST` | `/stacks/:stackId/compile` | Regenerate the wiki prose for the Stack synchronously from the content already stored: upstream `POST /api/compile?stackId=<stackId>` with no body and no API key. Optional `mode` query parameter (`changed`\|`all`, default `changed`; absent forwarded as nothing, invalid `400 invalid_mode`); `200 {...CompileResult, dimensions}`, `409 busy` and other 4xx/503 verbatim, any other 5xx → `502 ingest_service_error` |
+| `POST` | `/stacks/:stackId/compile-kg` | Recompile the KG for every live document of the Stack synchronously: upstream `POST /stacks/:stackId/compile-kg` with no body and no API key, using its own `RECOMPILE_KG_TIMEOUT_MS` deadline. Optional `mode` query parameter (`changed`\|`all`, default `changed`; absent forwarded as nothing, invalid `400 invalid_mode`); `200`, `409 busy` and other 4xx/503 verbatim, any other 5xx → `502 ingest_service_error` |
+| `POST` | `/stacks/:stackId/compile-jobs` | Start a compile job for the Stack: upstream `POST /api/compile/jobs?stackId=<stackId>` with no body and no API key, answering `202` with the job accept. Optional `mode` query parameter (`changed`\|`all`, default `changed`; absent forwarded as nothing, invalid `400 invalid_mode`); `202`, `409 busy`, `501` and other 4xx/503 verbatim, any other 5xx → `502 ingest_service_error` |
 | `POST` | `/stacks/:stackId/lint-kg` | Run the KG lint for the Stack synchronously: upstream `POST /stacks/:stackId/lint` with no body and no API key, using the general `INGEST_API_TIMEOUT_MS` deadline; passthrough follows the same rule as above |
 
 `POST /conversations/:id/turns` **requires** an `Idempotency-Key` header. Responses:
@@ -847,6 +848,20 @@ The `202` reports the **effective** contract in a required `ontologyContract` fi
 job snapshot carries it optionally, and its absence on a legacy row means that row runs
 and retries as `persist`. `POST /ingest/jobs/:id/retry` forwards nothing: the service
 re-runs the job with the contract stored on its row and ignores any body field.
+
+### The compile mode: a query parameter, never a body field
+
+`POST /stacks/:stackId/compile`, `POST /stacks/:stackId/compile-kg` and
+`POST /stacks/:stackId/compile-jobs` accept an optional `mode` query parameter. The two
+accepted values are the engine contract's own literals, matched **exactly**: `changed`
+and `all`. No trimming and no case folding — `full`, `All`, `all ` and any other value
+are refused with `400 invalid_mode` **before any upstream call**, so a bad value never
+reaches the service; a repeated `mode` parameter is refused the same way.
+
+| Request | What this server sends upstream |
+|---|---|
+| `mode` absent or blank | No `mode` parameter at all — the engine's effective default is `changed`, and sending it would state something the caller did not |
+| `mode=changed` or `mode=all` | `&mode=<value>` beside `stackId` on `POST /api/compile?stackId=` and `POST /api/compile/jobs?stackId=`, and `?mode=<value>` on `POST /stacks/:stackId/compile-kg` — the QUERY, never the BODY |
 
 ### Uploading: why it takes two endpoints
 

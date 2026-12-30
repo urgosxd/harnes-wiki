@@ -52,8 +52,11 @@ import { logUpstream502 } from "./upstream-502-log.ts";
  * without a network.
  */
 export interface CompileJobClient {
-  /** `POST /api/compile/jobs?stackId=<stackId>`, body-less, answering `202` with the accept. */
-  createCompileJob(stackId: string): Promise<UpstreamResponse>;
+  /**
+   * `POST /api/compile/jobs?stackId=<stackId>[&mode=<mode>]`, body-less, answering `202`
+   * with the accept. The optional `mode` is forwarded only when the route validated it.
+   */
+  createCompileJob(stackId: string, mode?: string): Promise<UpstreamResponse>;
   /** `GET /api/compile/jobs?stackId=<stackId>`, the Stack's retained jobs as `{jobs}`. */
   listCompileJobs(stackId: string): Promise<UpstreamResponse>;
   /** `GET /api/compile/jobs/:jobId?stackId=<stackId>`, one job snapshot. */
@@ -67,6 +70,35 @@ export interface CompileJobRouteDeps {
    * `404` that reads as "this product cannot compile".
    */
   ingest: CompileJobClient | undefined;
+}
+
+/** The compile-mode literals the engine contract accepts for `?mode=`. */
+const COMPILE_MODES = ["changed", "all"] as const;
+
+/** How a refused value is spelled in the message; `undefined` has no JSON spelling. */
+function describe(raw: unknown): string {
+  return JSON.stringify(raw) ?? "undefined";
+}
+
+/**
+ * Refuse a mode outside the literals, mirroring `requireEnumField` in
+ * `api/contradiction-routes.ts` (R4 precedent): exact match, case-sensitive, untrimmed.
+ */
+function requireEnumField<T extends string>(
+  raw: unknown,
+  code: string,
+  label: string,
+  literals: readonly T[],
+): T {
+  if (typeof raw === "string" && (literals as readonly string[]).includes(raw)) return raw as T;
+  const quoted = literals.map((value) => JSON.stringify(value));
+  const list =
+    quoted.length > 1 ? `${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1)}` : (quoted[0] ?? "");
+  throw new HttpError(
+    400,
+    code,
+    `${label} must be exactly ${list} (case-sensitive, untrimmed), got ${describe(raw)}`,
+  );
 }
 
 export function registerCompileJobRoutes(router: Router, deps: CompileJobRouteDeps): void {
@@ -146,7 +178,25 @@ export function registerCompileJobRoutes(router: Router, deps: CompileJobRouteDe
     const stackId = ctx.params.stackId ?? "";
     // No body is read: the host contract carries the Stack in the query only, and a client
     // body is ignored rather than forwarded.
-    await forward(ctx.res, (c) => c.createCompileJob(stackId));
+    // Optional `?mode=changed|all` is validated here before any upstream call, mirroring
+    // the R4 query-enum precedent in `api/contradiction-routes.ts`: every occurrence is
+    // read, absent (or a single blank) stays absent so the host default applies, a single
+    // value must match a literal exactly, and a repeated parameter is refused.
+    const values = ctx.url.searchParams.getAll("mode");
+    let mode: string | undefined;
+    if (values.length === 0 || (values.length === 1 && (values[0] as string).trim() === "")) {
+      mode = undefined;
+    } else if (values.length === 1) {
+      mode = requireEnumField(values[0], "invalid_mode", "mode", COMPILE_MODES);
+    } else {
+      throw new HttpError(
+        400,
+        "invalid_mode",
+        'mode must name exactly one of "changed" or "all" (case-sensitive, untrimmed); ' +
+          `the request sent ${values.length} values: ${describe(values)}`,
+      );
+    }
+    await forward(ctx.res, (c) => c.createCompileJob(stackId, mode));
   });
 
   router.get("/stacks/:stackId/compile-jobs", async (ctx) => {

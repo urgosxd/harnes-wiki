@@ -160,16 +160,18 @@ export interface ContradictionClient {
     input: UpdateDocumentSourceInput,
   ): Promise<UpstreamResponse>;
   /**
-   * HOST stack compile: `POST /api/compile?stackId=<stackId>` — regenerates the wiki prose
-   * synchronously from the stored sources, no body and no API key.
+   * HOST stack compile: `POST /api/compile?stackId=<stackId>[&mode=<mode>]` — regenerates
+   * the wiki prose synchronously from the stored sources, no body and no API key. The
+   * optional `mode` is forwarded only when the route validated it.
    */
-  compileStack(stackId: string): Promise<UpstreamResponse>;
+  compileStack(stackId: string, mode?: string): Promise<UpstreamResponse>;
   /**
-   * Stack-wide KG recompile: `POST /stacks/:stackId/compile-kg` — the KG compile phase for
-   * every live document of the Stack, synchronously, no body and no API key. Carries its own
-   * deadline in the adapter (`recompileKgTimeoutMs`), never one chosen here.
+   * Stack-wide KG recompile: `POST /stacks/:stackId/compile-kg[?mode=<mode>]` — the KG
+   * compile phase for every live document of the Stack, synchronously, no body and no API
+   * key. Carries its own deadline in the adapter (`recompileKgTimeoutMs`), never one chosen
+   * here. The optional `mode` is forwarded only when the route validated it.
    */
-  compileStackKg(stackId: string): Promise<UpstreamResponse>;
+  compileStackKg(stackId: string, mode?: string): Promise<UpstreamResponse>;
   /**
    * KG lint for the whole Stack: `POST /stacks/:stackId/lint` — no body and no API key. One
    * path segment of difference on this side (`lint-kg`), none upstream.
@@ -222,6 +224,9 @@ export const RESOLVE_STATUSES = [
 
 /** R4's `?status=` filter literals. */
 const BLOCK_STATUSES = ["open", "justified", "rejected"] as const;
+
+/** The compile-mode literals the engine contract accepts for `?mode=`. */
+const COMPILE_MODES = ["changed", "all"] as const;
 
 /** R5's resolution literals. */
 const BLOCK_RESOLUTIONS = ["justified", "rejected"] as const;
@@ -304,6 +309,36 @@ function describe(raw: unknown): string {
   return JSON.stringify(raw) ?? "undefined";
 }
 
+/**
+ * Read an OPTIONAL query enum before any upstream call, mirroring the R4 precedent
+ * (`GET /stacks/:stackId/contradiction-blocks[?status=]`): EVERY occurrence is read, an
+ * absent or single blank value stays absent so the upstream default applies, a single
+ * non-blank value must match a literal exactly, and a repeated parameter is refused rather
+ * than resolved by a precedence rule.
+ */
+function optionalQueryEnum<T extends string>(
+  values: readonly string[],
+  code: string,
+  label: string,
+  literals: readonly T[],
+): T | undefined {
+  if (values.length === 0 || (values.length === 1 && (values[0] as string).trim() === "")) {
+    return undefined;
+  }
+  if (values.length === 1) {
+    return requireEnumField(values[0], code, label, literals);
+  }
+  const quoted = literals.map((value) => JSON.stringify(value));
+  const list =
+    quoted.length > 1 ? `${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1)}` : (quoted[0] ?? "");
+  throw new HttpError(
+    400,
+    code,
+    `${label} must name exactly one of ${list} (case-sensitive, untrimmed); the request ` +
+      `sent ${values.length} values: ${describe(values)}`,
+  );
+}
+
 export function registerContradictionRoutes(router: Router, deps: ContradictionRouteDeps): void {
   const client = deps.ingest;
 
@@ -378,7 +413,17 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
     // The body is deliberately NOT read: the stack compile takes none (only `?stackId=`),
     // and a client body is ignored rather than forwarded. The upstream path is the host's
     // `/api/compile?stackId=`, NOT the KG per-document route, which never compiles prose.
-    await forward(ctx.res, (c) => c.compileStack(stackId));
+    // Optional `?mode=changed|all` is validated here before any upstream call with the R4
+    // query-enum precedent: absent (or a single blank) stays absent so the service's own
+    // default applies, a single value must match a literal exactly, and a repeated
+    // parameter is refused.
+    const mode = optionalQueryEnum(
+      ctx.url.searchParams.getAll("mode"),
+      "invalid_mode",
+      "mode",
+      COMPILE_MODES,
+    );
+    await forward(ctx.res, (c) => c.compileStack(stackId, mode));
   });
 
   // ---------------------------------------------------------------------------
@@ -390,7 +435,15 @@ export function registerContradictionRoutes(router: Router, deps: ContradictionR
     // No body is read: the contract takes none, and a client body is ignored rather than
     // forwarded. The status rule, the `[ingest-upstream-502]` record and the
     // `503 ingest_not_configured` guard all come from `forward()`, like every other act.
-    await forward(ctx.res, (c) => c.compileStackKg(stackId));
+    // Optional `?mode=changed|all` follows the same local query-enum validation as
+    // `/compile`, with zero upstream requests on refusal.
+    const mode = optionalQueryEnum(
+      ctx.url.searchParams.getAll("mode"),
+      "invalid_mode",
+      "mode",
+      COMPILE_MODES,
+    );
+    await forward(ctx.res, (c) => c.compileStackKg(stackId, mode));
   });
 
   router.post("/stacks/:stackId/lint-kg", async (ctx) => {

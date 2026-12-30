@@ -464,11 +464,14 @@ export class IngestClient {
    * server-to-server call with no `Origin` header when the `Host` matches its bound address
    * and `Sec-Fetch-Site` is not `cross-site` — which is exactly what `request()` sends, since
    * it never forwards a browser header and never injects one.
+   *
+   * `mode` is an optional passthrough of the engine contract: provided, the query carries
+   * `&mode=<value>`; absent, the URL is byte-identical and the service's default applies.
    */
-  async compileStack(stackId: string): Promise<UpstreamResponse> {
+  async compileStack(stackId: string, mode?: string): Promise<UpstreamResponse> {
     return this.request(
       "POST",
-      `/api/compile${stackQuery(stackId)}`,
+      `/api/compile${compileQuery({ stackId, mode })}`,
       undefined,
       undefined,
       this.compileTimeoutMs,
@@ -489,11 +492,14 @@ export class IngestClient {
    *
    * This is the ONE caller of `recompileKgTimeoutMs`: a stack-wide KG compile runs per
    * document, sequentially, inside one response, so it can outlive every other deadline.
+   *
+   * `mode` is the same optional passthrough as `compileStack`: provided, `?mode=<value>`;
+   * absent, the URL carries no query at all.
    */
-  async compileStackKg(stackId: string): Promise<UpstreamResponse> {
+  async compileStackKg(stackId: string, mode?: string): Promise<UpstreamResponse> {
     return this.request(
       "POST",
-      `/stacks/${encodeURIComponent(stackId)}/compile-kg`,
+      `/stacks/${encodeURIComponent(stackId)}/compile-kg${compileQuery({ mode })}`,
       undefined,
       undefined,
       this.recompileKgTimeoutMs,
@@ -534,9 +540,11 @@ export class IngestClient {
    *
    * Body-less on purpose: no body argument is passed to `request()`, so it sends neither a
    * payload nor a `content-type`. The host contract carries the Stack in the query only.
+   * `mode` is the same optional passthrough as `compileStack`: provided,
+   * `&mode=<value>`; absent, the URL is byte-identical.
    */
-  async createCompileJob(stackId: string): Promise<UpstreamResponse> {
-    return this.request("POST", `/api/compile/jobs${stackQuery(stackId)}`);
+  async createCompileJob(stackId: string, mode?: string): Promise<UpstreamResponse> {
+    return this.request("POST", `/api/compile/jobs${compileQuery({ stackId, mode })}`);
   }
 
   /** Read every retained compile job of one Stack: `GET /api/compile/jobs?stackId=<stackId>`. */
@@ -868,6 +876,30 @@ function createQuery(input: {
   const contract = input.ontologyContract;
   if (contract !== undefined && contract.trim() !== "") {
     pairs.push(`ontology_contract=${encodeURIComponent(contract)}`);
+  }
+  return pairs.length > 0 ? `?${pairs.join("&")}` : "";
+}
+
+/**
+ * The query for the compile-family routes that accept `mode`: `?stackId=...&mode=...` on
+ * `compileStack` and `createCompileJob`, and `?mode=...` on `compileStackKg`.
+ *
+ * Deliberately SEPARATE from `stackQuery`, for the same reason `createQuery` is: widening
+ * that shared builder would change URLs of every ingest-job read, so it stays byte-identical
+ * and this builder serves the compile calls alone. The rules are the same per pair: a blank
+ * or absent value contributes nothing, the value is `encodeURIComponent`-encoded without
+ * trimming, and the leading `?` appears only when at least one pair survives.
+ */
+function compileQuery(input: {
+  stackId?: string | undefined;
+  mode?: string | undefined;
+}): string {
+  const pairs: string[] = [];
+  const stackId = input.stackId?.trim();
+  if (stackId) pairs.push(`stackId=${encodeURIComponent(stackId)}`);
+  const mode = input.mode;
+  if (mode !== undefined && mode.trim() !== "") {
+    pairs.push(`mode=${encodeURIComponent(mode)}`);
   }
   return pairs.length > 0 ? `?${pairs.join("&")}` : "";
 }

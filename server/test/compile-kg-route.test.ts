@@ -186,10 +186,10 @@ describe("the stack-wide KG recompile proxies (compile-kg and lint-kg)", () => {
     target: string,
     route: RouteCase,
     stackId: string,
-    init: { extraHeaders?: Record<string, string>; body?: string } = {},
+    init: { extraHeaders?: Record<string, string>; body?: string; query?: string } = {},
   ): Promise<{ status: number; text: string; body: unknown }> => {
     const res = await fetch(
-      `${target}/stacks/${encodeURIComponent(stackId)}/${route.bffSuffix}`,
+      `${target}/stacks/${encodeURIComponent(stackId)}/${route.bffSuffix}${init.query ?? ""}`,
       {
         method: "POST",
         headers: { ...headers, ...(init.extraHeaders ?? {}) },
@@ -448,6 +448,79 @@ describe("the stack-wide KG recompile proxies (compile-kg and lint-kg)", () => {
       assert.equal(seen?.rawSearch, "");
     });
   }
+
+  // ---------------------------------------------------------------------------
+  // compile-kg only: optional ?mode=changed|all — validated locally, forwarded only when present
+  // ---------------------------------------------------------------------------
+
+  const COMPILE_KG_ROUTE: RouteCase = {
+    label: "compile-kg",
+    bffSuffix: "compile-kg",
+    upstreamPath: "/stacks/s1/compile-kg",
+  };
+
+  test("compile-kg forwards mode=all and mode=changed as ?mode=<value>", async () => {
+    host.next = { status: 200, text: "{}" };
+    for (const mode of ["all", "changed"] as const) {
+      const before = host.seen.length;
+      const res = await call(baseUrl, COMPILE_KG_ROUTE, "s1", { query: `?mode=${mode}` });
+      assert.equal(res.status, 200, mode);
+      assert.equal(host.seen.length - before, 1, `${mode}: exactly one upstream request`);
+      const seen = host.seen[before];
+      assert.equal(seen?.method, "POST", mode);
+      assert.equal(seen?.path, "/stacks/s1/compile-kg", mode);
+      assert.equal(seen?.rawSearch, `?mode=${mode}`, mode);
+      assert.equal(seen?.bodyBytes, 0, `${mode}: compile-kg still takes no body`);
+    }
+  });
+
+  test("compile-kg leaves an absent or single blank mode absent upstream", async () => {
+    host.next = { status: 200, text: "{}" };
+    for (const query of ["", "?mode=", "?mode=%20%20"]) {
+      const before = host.seen.length;
+      const res = await call(baseUrl, COMPILE_KG_ROUTE, "s1", { query });
+      assert.equal(res.status, 200, query);
+      assert.equal(host.seen.length - before, 1, query);
+      const seen = host.seen[before];
+      assert.equal(seen?.path, "/stacks/s1/compile-kg", query);
+      assert.equal(seen?.rawSearch, "", `${query}: no query parameter is sent`);
+    }
+  });
+
+  test("compile-kg refuses an invalid mode with 400 invalid_mode and zero upstream requests", async () => {
+    const cases: ReadonlyArray<{ query: string; got: string }> = [
+      { query: "mode=full", got: '"full"' },
+      { query: "mode=All", got: '"All"' },
+      { query: "mode=all%20", got: '"all "' },
+    ];
+    for (const entry of cases) {
+      const before = host.seen.length;
+      const res = await call(baseUrl, COMPILE_KG_ROUTE, "s1", { query: `?${entry.query}` });
+      const message = `mode must be exactly "changed" or "all" (case-sensitive, untrimmed), got ${entry.got}`;
+      assert.equal(res.status, 400, entry.query);
+      assert.equal(res.text, JSON.stringify({ error: "invalid_mode", message }), entry.query);
+      assert.deepEqual(res.body, { error: "invalid_mode", message }, entry.query);
+      assert.equal(host.seen.length, before, `${entry.query}: zero upstream requests`);
+    }
+  });
+
+  test("compile-kg refuses a repeated mode with 400 invalid_mode and zero upstream requests", async () => {
+    const cases: ReadonlyArray<{ query: string; values: string }> = [
+      { query: "mode=all&mode=changed", values: '["all","changed"]' },
+      { query: "mode=all&mode=", values: '["all",""]' },
+    ];
+    for (const entry of cases) {
+      const before = host.seen.length;
+      const res = await call(baseUrl, COMPILE_KG_ROUTE, "s1", { query: `?${entry.query}` });
+      const message =
+        'mode must name exactly one of "changed" or "all" (case-sensitive, untrimmed); ' +
+        `the request sent 2 values: ${entry.values}`;
+      assert.equal(res.status, 400, entry.query);
+      assert.equal(res.text, JSON.stringify({ error: "invalid_mode", message }), entry.query);
+      assert.deepEqual(res.body, { error: "invalid_mode", message }, entry.query);
+      assert.equal(host.seen.length, before, `${entry.query}: zero upstream requests`);
+    }
+  });
 
   // ---------------------------------------------------------------------------
   // Deadline ownership: compile-kg uses recompileKgTimeoutMs, lint-kg the general timeout
