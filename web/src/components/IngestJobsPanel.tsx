@@ -752,6 +752,21 @@ export function IngestJobsPanel({ ingest, onClose }: IngestJobsPanelProps) {
     if (stackId !== null) void ingest.followCompileJob?.(jobId, stackId);
   };
 
+  /**
+   * AUTO-SELECT THE ACTIVE COMPILE JOB (visible-compile-job S4): a recompile whose create was
+   * accepted puts CompileJobView on screen without a click.
+   *
+   * Keyed on the job id and NOT on the job object: the follow replaces the snapshot on every read,
+   * and re-running on each snapshot would steal an explicit ingest selection. It only selects —
+   * `followCompileJob` was already started by whoever produced the active job, so nothing is
+   * followed twice here (unlike `openCompileJob`, which selects AND follows).
+   */
+  const activeCompileJobId = ingest.activeCompileJob?.jobId;
+  useEffect(() => {
+    if (!activeCompileJobId) return;
+    setSelectedCompileJobId(activeCompileJobId);
+  }, [activeCompileJobId]);
+
   /*
     The list refreshes on an interval only while this panel is on screen. The hook cannot
     know: it is created above the view switch, on purpose, so a follow survives a trip to

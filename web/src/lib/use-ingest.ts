@@ -13,7 +13,6 @@ import { COMPILE_JOB_TERMINAL_STATUSES } from "./compile-job.ts";
 import type {
   CompileJob,
   CompileJobAccepted,
-  CompileJobStatus,
 } from "./compile-job.ts";
 import {
   compileBlockedByIngestFailure,
@@ -120,17 +119,6 @@ export const COMPILE_JOB_MAX_CONSECUTIVE_FAILURES = 5;
  * contract module (done, partial, failed, busy), so the hook and the view can never disagree.
  * Polling stops at the first readable one.
  */
-
-/**
- * The statuses that leave a compile job still moving (`compile-job-consumer` S5).
- *
- * Only a readable compile list holding at least one of these earns a list re-poll: an empty or
- * all-terminal list creates NO timer, so a host with no compile jobs is never asked on a cadence.
- */
-const PENDING_COMPILE_JOB_STATUSES: ReadonlySet<CompileJobStatus> = new Set([
-  "queued",
-  "running",
-]);
 
 /** The next wait in the 3-5 s curve: grow by half, never above the ceiling. */
 function nextCompileJobPollDelay(current: number): number {
@@ -821,15 +809,15 @@ export interface UseIngestResult {
    */
   activeCompileJob?: CompileJob | undefined;
   /**
-   * THE STACK'S COMPILE-JOB LIST (compile-job-consumer S5): the latest readable answer to
-   * `GET /stacks/:stackId/compile-jobs`, `[]` until one arrives.
+   * THE STACK'S COMPILE-JOB LIST (compile-job-consumer S5; visible-compile-job S3): the latest
+   * readable answer to `GET /stacks/:stackId/compile-jobs`, `[]` until one arrives.
    *
-   * Read ONCE when the panel opens and whenever the Stack changes, from its own GET beside the
-   * ingest list. Re-read on the list cadence ONLY while a readable job is `queued` or `running`;
-   * an empty or all-terminal list creates no timer at all. A refusal (404 from a host without the
-   * route, or any other failed read) keeps the last readable list standing and never crashes.
-   * Optional only so a hand-built result object written before it existed still satisfies the
-   * type; the hook always sets it.
+   * Read when the panel opens, whenever the Stack changes, immediately on create and on terminal
+   * status, and on the list cadence for as long as the panel stays open — regardless of whether a
+   * readable job is pending, so a job created externally (chat/MCP) appears on its own. A refusal
+   * (404 from a host without the route, or any other failed read) keeps the last readable list
+   * standing and never crashes. Optional only so a hand-built result object written before it
+   * existed still satisfies the type; the hook always sets it.
    */
   compileJobs?: readonly CompileJob[];
   /**
@@ -1209,23 +1197,21 @@ export function useIngest({
   }, [listLive, refreshCompileJobs, stackId]);
 
   /**
-   * COMPILE-LIST RE-POLLING IS CONDITIONAL, and that is load-bearing: only a readable list that
-   * holds at least one NON-terminal job (`queued` or `running`) earns a timer. An empty or
-   * all-terminal list creates NO timer at all — a new synchronous timer when the list is empty is
-   * exactly what this forbids.
+   * THE COMPILE-LIST POLL RUNS THE WHOLE TIME THE PANEL IS OPEN (visible-compile-job S3).
+   *
+   * Every `listRefreshMs` while the panel is live and a Stack is resolved — never gated on a
+   * pending row — so a job created externally (chat/MCP) shows up with the panel open. The
+   * `compileListInFlight` guard drops a tick while a read is still outstanding instead of queuing
+   * one: a slow host is never asked again before it has answered.
    */
-  const compileListPending = compileJobs.some(
-    (job) => job.status !== undefined && PENDING_COMPILE_JOB_STATUSES.has(job.status),
-  );
-
   useEffect(() => {
-    if (!listLive || !stackId || !compileListPending) return;
+    if (!listLive || !stackId) return;
     const timer = setInterval(() => {
       if (compileListInFlight.current) return;
       void refreshCompileJobs();
     }, listRefreshMs);
     return () => clearInterval(timer);
-  }, [compileListPending, listLive, listRefreshMs, refreshCompileJobs, stackId]);
+  }, [listLive, listRefreshMs, refreshCompileJobs, stackId]);
 
   // A poll loop outliving the view would keep calling a component that no longer
   // exists; the abort is what actually ends it.
@@ -1438,7 +1424,8 @@ export function useIngest({
    * backoff between reads. It updates `activeCompileJob` with every readable snapshot and stops
    * when the tolerant-read job `status` is terminal (`done`, `partial`, `failed`, `busy`),
    * bumping `recompileSettled` and `findingsRefresh` once so the findings surface re-lists what
-   * the compile changed.
+   * the compile changed, and refreshing the combined compile-job list once the terminal snapshot
+   * is readable (visible-compile-job S2).
    *
    * A 404, 409 or 501 read is a stated answer (the job or the route is gone or refused), so the
    * follow stops without throwing and keeps the last readable snapshot. Any other failed read —
@@ -1488,6 +1475,8 @@ export function useIngest({
             if (compileAbortRef.current === controller) compileAbortRef.current = null;
             setRecompileSettled((count) => count + 1);
             setFindingsRefresh((count) => count + 1);
+            // The list row still says `running` until this read lands (visible-compile-job S2).
+            void refreshCompileJobs();
             return;
           }
         }
@@ -1499,15 +1488,16 @@ export function useIngest({
         delay = nextCompileJobPollDelay(delay);
       }
     },
-    [client, pollSleep],
+    [client, pollSleep, refreshCompileJobs],
   );
 
   /**
    * Create a compile job for one Stack and follow it (compile-job-consumer S4).
    *
    * The create is NOT a sync-flow step: an accepted job (a readable `jobId`) is followed and
-   * nothing is published into `recompileOutcomes`. A refusal travels through `noticeFor`, like
-   * every other write the hook performs.
+   * nothing is published into `recompileOutcomes`, and the combined compile-job list is refreshed
+   * immediately so the new job is visible without waiting for a poll tick (visible-compile-job
+   * S2). A refusal travels through `noticeFor`, like every other write the hook performs.
    */
   const startCompileJob = useCallback(
     async (stackId: string): Promise<CompileJobAccepted | undefined> => {
@@ -1526,10 +1516,11 @@ export function useIngest({
       }
       if (accepted === undefined) return undefined;
       setActiveCompileJob(accepted);
+      void refreshCompileJobs();
       await followCompileJob(accepted.jobId, targetStackId);
       return accepted;
     },
-    [client, followCompileJob, resolvedStackId],
+    [client, followCompileJob, refreshCompileJobs, resolvedStackId],
   );
 
   /**
@@ -1670,10 +1661,13 @@ export function useIngest({
             setRecompileSettled((count) => count + 1);
             return;
           }
-          // Accepted: follow the job instead of the four sync POSTs. The settle bump happens
-          // inside `followCompileJob` once the job reaches a terminal status.
+          // Accepted: follow the job instead of the four sync POSTs, and refresh the combined
+          // list immediately so the new job is visible without waiting for a poll tick
+          // (visible-compile-job S2). The settle bump happens inside `followCompileJob` once the
+          // job reaches a terminal status.
           if (accepted !== undefined) {
             setActiveCompileJob(accepted);
+            void refreshCompileJobs();
             await followCompileJob(accepted.jobId, targetStackId);
           }
           return;
@@ -1748,7 +1742,7 @@ export function useIngest({
         setRecompileSettled((count) => count + 1);
       }
     },
-    [client, followCompileJob, resolvedStackId],
+    [client, followCompileJob, refreshCompileJobs, resolvedStackId],
   );
 
   const start = useCallback(

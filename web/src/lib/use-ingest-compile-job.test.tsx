@@ -70,6 +70,7 @@ function readDetail(payload: Record<string, unknown>): Record<string, unknown> {
 interface Script {
   create?: () => Response;
   poll?: (index: number) => Response;
+  list?: (index: number) => Response;
   sync?: (call: Call) => Response | undefined;
 }
 
@@ -83,6 +84,7 @@ interface Script {
 function harness(script: Script = {}) {
   const seen: Call[] = [];
   let pollIndex = 0;
+  let listIndex = 0;
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     const href = String(url);
     const method = init?.method ?? "GET";
@@ -107,6 +109,11 @@ function harness(script: Script = {}) {
             },
             202,
           );
+    }
+    if (method === "GET" && href === CREATE_URL) {
+      const index = listIndex;
+      listIndex += 1;
+      return script.list ? script.list(index) : json({ jobs: [] });
     }
     if (method === "GET" && href.startsWith(`${CREATE_URL}/`)) {
       const index = pollIndex;
@@ -253,7 +260,9 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
       await h.view.result.current.recompileDocument("d1");
     });
 
-    const creates = h.seen.filter((call) => call.url === CREATE_URL);
+    const creates = h.seen.filter(
+      (call) => call.method === "POST" && call.url === CREATE_URL,
+    );
     expect(creates).toHaveLength(1);
     expect(creates[0]!.method).toBe("POST");
     expect(creates[0]!.body).toBeUndefined();
@@ -744,5 +753,80 @@ describe("useIngest compile-job consumer: «Recompilar todo» creates and follow
     expect(h.view.result.current.findingsRefresh).toBe(1);
     expect(h.view.result.current.recompileOutcomes).toEqual({});
     expect(h.view.result.current.localRecompiles).toEqual([]);
+  });
+});
+
+describe("useIngest compile-job consumer: the combined compile list refreshes on create and terminal (S2)", () => {
+  const listedJob = (status: string) =>
+    json({ jobs: [{ id: JOB_ID, kind: "compile", stackId: STACK, status }] });
+  const listReads = (seen: readonly Call[]) =>
+    seen.filter((call) => call.method === "GET" && call.url === CREATE_URL);
+
+  it("recompileDocument accepted: reads the combined compile list immediately and it holds the job", async () => {
+    const h = await renderCompile({
+      // A refused detail read ends the follow without a terminal status, so the only list read
+      // this case can produce is the accepted-branch refresh.
+      poll: () => json({ error: { code: "refused", message: "read 404" } }, 404),
+      list: () => listedJob("running"),
+    });
+
+    await act(async () => {
+      await h.view.result.current.recompileDocument("d1");
+    });
+
+    expect(listReads(h.seen)).toHaveLength(1);
+    await waitFor(() =>
+      expect(h.view.result.current.compileJobs).toEqual([
+        { jobId: JOB_ID, kind: "compile", stackId: STACK, status: "running" },
+      ]),
+    );
+  });
+
+  it("recompileDocument terminal: re-reads the combined compile list when the job settles", async () => {
+    const h = await renderCompile({
+      poll: (index) =>
+        json(
+          index === 0
+            ? { id: JOB_ID, kind: "compile", status: "running" }
+            : {
+                id: JOB_ID,
+                kind: "compile",
+                status: "done",
+                steps: [{ name: "wiki", status: "ok" }],
+              },
+        ),
+      list: (index) => (index === 0 ? json({ jobs: [] }) : listedJob("done")),
+    });
+
+    await act(async () => {
+      await h.view.result.current.recompileDocument("d1");
+    });
+
+    expect(listReads(h.seen)).toHaveLength(2);
+    await waitFor(() =>
+      expect(h.view.result.current.compileJobs).toEqual([
+        { jobId: JOB_ID, kind: "compile", stackId: STACK, status: "done" },
+      ]),
+    );
+  });
+
+  it("startCompileJob accepted: reads the combined compile list immediately and it holds the job", async () => {
+    const h = await renderCompile({
+      poll: () => json({ error: { code: "refused", message: "read 404" } }, 404),
+      list: () => listedJob("queued"),
+    });
+    const start = h.view.result.current.startCompileJob;
+    expect(start).toBeTypeOf("function");
+
+    await act(async () => {
+      await start!(STACK);
+    });
+
+    expect(listReads(h.seen)).toHaveLength(1);
+    await waitFor(() =>
+      expect(h.view.result.current.compileJobs).toEqual([
+        { jobId: JOB_ID, kind: "compile", stackId: STACK, status: "queued" },
+      ]),
+    );
   });
 });

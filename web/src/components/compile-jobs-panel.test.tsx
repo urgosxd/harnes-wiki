@@ -101,7 +101,7 @@ interface Script {
   ingestDetail?: () => Response;
   documents?: () => Response;
   /** First refusal for a request the named routes below do not answer. */
-  answer?: (call: Call) => Response | undefined;
+  answer?: (call: Call) => Response | Promise<Response> | undefined;
 }
 
 /**
@@ -306,7 +306,7 @@ describe("IngestJobsPanel: the combined ingest + compile list (compile-job-consu
     expect(compileRow.getAttribute("data-compile-job-id")).toBe(COMPILE_JOB_ID);
   });
 
-  it("re-reads the compile list on the cadence only while a job is queued or running", async () => {
+  it("re-reads the compile list on the cadence while a job is queued or running", async () => {
     for (const status of ["queued", "running"] as const) {
       const { client, seen } = harness({
         compileList: () => json({ jobs: [compileJobPayload({ status })] }),
@@ -326,7 +326,7 @@ describe("IngestJobsPanel: the combined ingest + compile list (compile-job-consu
     }
   });
 
-  it("issues exactly one compile-list GET and never another when the list is empty or all-terminal", async () => {
+  it("keeps re-reading the compile list on the cadence when the list is empty or all-terminal", async () => {
     const bodies = [
       { jobs: [] },
       { jobs: [compileJobPayload({ status: "done" })] },
@@ -341,12 +341,210 @@ describe("IngestJobsPanel: the combined ingest + compile list (compile-job-consu
       const { client, seen } = harness({ compileList: () => json(body) });
       const { unmount } = render(<PanelHarness client={client} listRefreshMs={20} />);
 
-      await waitFor(() => expect(callsTo(seen, "GET", COMPILE_LIST_URL)).toHaveLength(1));
-      // The same bounded window the running case proves the cadence inside.
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      expect(callsTo(seen, "GET", COMPILE_LIST_URL)).toHaveLength(1);
+      await waitFor(
+        () => expect(callsTo(seen, "GET", COMPILE_LIST_URL).length).toBeGreaterThanOrEqual(2),
+        { timeout: 2_000 },
+      );
+      expect(
+        seen
+          .filter((call) => call.url === COMPILE_LIST_URL)
+          .every((call) => call.method === "GET"),
+      ).toBe(true);
       unmount();
     }
+  });
+
+  it("drops a compile-list tick while a read is outstanding instead of stacking one", async () => {
+    let release: (response: Response) => void = () => {};
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    const { client, seen } = harness({
+      answer: (call) => {
+        if (call.method === "GET" && call.url === COMPILE_LIST_URL) {
+          reads += 1;
+          return reads === 1 ? pending : json({ jobs: [] });
+        }
+        return undefined;
+      },
+    });
+    const { unmount } = render(<PanelHarness client={client} listRefreshMs={20} />);
+
+    await waitFor(() => expect(callsTo(seen, "GET", COMPILE_LIST_URL)).toHaveLength(1));
+    // Several ticks land while the first read is still outstanding: none stacks a second GET.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(callsTo(seen, "GET", COMPILE_LIST_URL)).toHaveLength(1);
+
+    // Once it answers, the next tick carries on: the guard drops a tick, it does not stop the poll.
+    await act(async () => {
+      release(json({ jobs: [] }));
+    });
+    await waitFor(
+      () => expect(callsTo(seen, "GET", COMPILE_LIST_URL).length).toBeGreaterThanOrEqual(2),
+      { timeout: 2_000 },
+    );
+    unmount();
+  });
+
+  it("always-on list poll brings an externally created job with no interaction", async () => {
+    let reads = 0;
+    const external = compileJobPayload({ id: "cmp_external", status: "running" });
+    const { client, seen } = harness({
+      compileList: () => {
+        reads += 1;
+        return json({ jobs: reads >= 2 ? [external] : [] });
+      },
+    });
+    const { unmount } = render(<PanelHarness client={client} listRefreshMs={20} />);
+
+    const row = await waitFor(
+      () => {
+        const found = compileRows()[0];
+        expect(found).toBeDefined();
+        return found as HTMLElement;
+      },
+      { timeout: 2_000 },
+    );
+    expect(row.getAttribute("data-compile-job-id")).toBe("cmp_external");
+    expect(row.textContent).toContain("running");
+    // No write of any kind happened: the row came from the cadence alone.
+    expect(seen.filter((call) => call.method !== "GET")).toEqual([]);
+    unmount();
+  });
+
+  it("recompile shows the accepted compile job row and auto-selects CompileJobView with its steps", async () => {
+    let created = false;
+    const settled = compileJobPayload({ status: "done" });
+    const { client, seen } = harness({
+      documents: () => json({ documents: [LISTED_DOCUMENT] }),
+      compileList: () => json({ jobs: created ? [settled] : [] }),
+      compileDetail: () => json(settled),
+      answer: (call) => {
+        if (call.method === "POST" && call.url === COMPILE_LIST_URL) {
+          created = true;
+          return json(
+            {
+              jobId: COMPILE_JOB_ID,
+              kind: "compile",
+              stackId: STACK,
+              status: "queued",
+              createdAt: "2026-12-28T10:00:00.000Z",
+            },
+            202,
+          );
+        }
+        return undefined;
+      },
+    });
+    render(<PanelHarness client={client} />);
+
+    await waitFor(() => expect(callsTo(seen, "GET", COMPILE_LIST_URL)).toHaveLength(1));
+    expect(compileRows()).toHaveLength(0);
+    expect(screen.queryByTestId(COMPILE_JOB_VIEW_TESTID)).toBeNull();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: ingestText("recompileDocumentLabel")("contrato.pdf"),
+      }),
+    );
+
+    // The accepted job appears in the combined list without pressing Refresh.
+    const row = await waitFor(() => {
+      const found = compileRows()[0];
+      expect(found).toBeDefined();
+      return found as HTMLElement;
+    });
+    expect(row.getAttribute("data-compile-job-id")).toBe(COMPILE_JOB_ID);
+
+    // The active compile job is auto-selected: CompileJobView is on screen with its five steps.
+    const view = await waitFor(() => screen.getByTestId(COMPILE_JOB_VIEW_TESTID));
+    expect(screen.getByTestId("compile-job-id").textContent).toBe(COMPILE_JOB_ID);
+    const steps = [...view.querySelectorAll("[data-compile-step]")];
+    expect(steps.map((node) => node.getAttribute("data-compile-step"))).toEqual([
+      ...COMPILE_STEP_NAMES,
+    ]);
+    await waitFor(() =>
+      expect(
+        [...screen.getByTestId(COMPILE_JOB_VIEW_TESTID).querySelectorAll("[data-compile-step]")].every(
+          (node) => node.getAttribute("data-compile-step-state") === "ok",
+        ),
+      ).toBe(true),
+    );
+    // No local fallback row: the create was accepted, so the job path ran.
+    expect(document.querySelector("[data-local-recompile]")).toBeNull();
+    expect(callsTo(seen, "POST", COMPILE_LIST_URL)).toHaveLength(1);
+    for (const url of [
+      `/api/stacks/${STACK}/compile`,
+      `/api/stacks/${STACK}/compile-kg`,
+      `/api/stacks/${STACK}/lint-kg`,
+      "/api/lint/corpus",
+    ]) {
+      expect(callsTo(seen, "POST", url)).toHaveLength(0);
+    }
+  });
+
+  it("a fallback recompile keeps LocalRecompileRow and never auto-selects CompileJobView", async () => {
+    const { client, seen } = harness({
+      documents: () => json({ documents: [LISTED_DOCUMENT] }),
+      answer: (call) => {
+        if (call.method === "POST" && call.url === COMPILE_LIST_URL) {
+          return json({ detail: "Not Found" }, 404);
+        }
+        if (call.method === "POST" && call.url === `/api/stacks/${STACK}/compile`) {
+          return json({
+            compiled: true,
+            status: "done",
+            dimensions: { source: { status: "done", chunks: 7 } },
+          });
+        }
+        if (call.method === "POST" && call.url === `/api/stacks/${STACK}/compile-kg`) {
+          return json({
+            stackId: STACK,
+            documents: [{ documentId: "d1", filename: "contrato.pdf", status: "compiled" }],
+            totals: {
+              documents: 1,
+              compiled: 1,
+              skipped: 0,
+              failed: 0,
+              findingsCreated: 1,
+              durationMs: 3,
+            },
+          });
+        }
+        if (call.method === "POST" && call.url === `/api/stacks/${STACK}/lint-kg`) {
+          return json({ stackId: STACK });
+        }
+        if (call.method === "POST" && call.url === "/api/lint/corpus") {
+          return json({ ranAt: "2026-01-01T00:00:00.000Z" });
+        }
+        return undefined;
+      },
+    });
+    const { container } = render(<PanelHarness client={client} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: ingestText("recompileDocumentLabel")("contrato.pdf"),
+      }),
+    );
+
+    const localRow = await waitFor(() => {
+      const node = container.querySelector(
+        `[data-local-recompile="${LOCAL_KEY}"]`,
+      ) as HTMLElement | null;
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    await waitFor(() =>
+      expect(localRow.querySelector('[data-recompile-state="done"]')).not.toBeNull(),
+    );
+    expect(localRow.querySelector("button")).toBeNull();
+    expect(localRow.querySelector("code")).toBeNull();
+    expect(compileRows()).toHaveLength(0);
+    expect(screen.queryByTestId(COMPILE_JOB_VIEW_TESTID)).toBeNull();
+    // Only the mount read: a fallback/refusal creates no compile job to refresh for.
+    expect(callsTo(seen, "GET", COMPILE_LIST_URL)).toHaveLength(1);
   });
 
   it("keeps IngestJobView for an ingest selection and never mounts the compile view", async () => {
