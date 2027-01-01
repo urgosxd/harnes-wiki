@@ -315,4 +315,45 @@ test("the current list passes, and tools left ungranted are reported rather than
   // Writes are deliberately withheld. Reporting them is audit; failing on them would
   // make the product's own read-only rule look like drift.
   assert.deepEqual(report.dropped, ["compile_wiki", "ingest_source", "run_eval"]);
+  assert.deepEqual(report.pending, [], "a host that publishes every granted tool has nothing pending");
+});
+
+test("engine job-state reads the host has not published yet are tolerated and reported, not refused", () => {
+  // The engine's Phase 1-B creates compile_jobs_list and compile_job_status. Until the
+  // host build ships them, the grant names them anyway and the runtime intersection
+  // drops them silently; refusing the whole list over that known provider gap would
+  // leave every other granted tool unwritten.
+  const published = TOOLS.filter(
+    (name) => name !== "compile_jobs_list" && name !== "compile_job_status",
+  );
+  const report = checkHostGrants(published, { url: "http://hub.test/mcp" });
+
+  assert.equal(report.published, published.length);
+  assert.equal(report.granted, TOOLS.length);
+  assert.deepEqual(
+    report.pending,
+    ["compile_job_status", "compile_jobs_list"],
+    "only the two coordinated engine job-state reads are reported as awaiting publication",
+  );
+  assert.deepEqual(report.dropped, [], "the host publishes nothing beyond the grant");
+});
+
+test("the engine tolerance is exact: another absent granted tool is still refused beside them", () => {
+  const published = TOOLS.filter(
+    (name) => name !== "compile_jobs_list" && name !== "compile_job_status",
+  );
+  assert.throws(
+    () =>
+      checkHostGrants(published, {
+        url: "http://hub.test/mcp",
+        granted: [...TOOLS, "verify_artifact"],
+      }),
+    (error: Error) => {
+      assert.match(error.message, /does not publish verify_artifact/);
+      assert.doesNotMatch(error.message, /compile_jobs_list|compile_job_status/);
+      assert.match(error.message, /Nothing was written/);
+      assert.match(error.message, /baked into an older server image/);
+      return true;
+    },
+  );
 });

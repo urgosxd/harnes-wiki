@@ -1420,7 +1420,11 @@ Host publishes 17; all 12 granted tool(s) exist. 5 left ungranted
 A granted name the host does not publish is an **error, before any write**: the
 runtime intersects `exposed_tools` with each server's own tool names, so such a row
 reads as granted in the database and grants nothing — the "provisioned 11 tool(s)"
-line that used to be printed was counting a capability that did not exist. Tools
+line that used to be printed was counting a capability that did not exist. The one
+narrow exception is the read-only engine job-state pair `compile_jobs_list` and
+`compile_job_status`: the grant names them before the engine publishes them, so the
+check reports those two as awaiting publication instead of refusing, and any other
+granted-but-absent tool is still an error before any write. Tools
 left ungranted are reported as a count, not a failure: withholding writes is the
 point of the list. `--skip-drift-check` exists for an unreachable host and says so
 on stderr when used.
@@ -1461,6 +1465,8 @@ It grants only read tools:
   description, neighborhood traversal from a named entity, and inventory.
 - **Ingest jobs** — `ingest_jobs_list`, `ingest_job_status`. Status about work already
   running, never a new job.
+- **Compile jobs** — `compile_jobs_list`, `compile_job_status`. Read-only state about
+  engine compile jobs, never a new job.
 - **Wiki reads** — `query_wiki`, `search_pages`, `read_page`, `get_context_pack`,
   `wiki_status`, `lint_wiki`, `list_pages`.
 - **Contradiction reads** — `list_contradictions`, `list_contradiction_verdicts`,

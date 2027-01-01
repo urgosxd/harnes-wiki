@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { grantedTools } from "../src/pi/tenant-runtime.ts";
-import { MCP_ALL_TOOLS, MCP_READ_TOOLS, MCP_WRITE_TOOLS } from "../src/pi/mcp-tools.ts";
+import {
+  MCP_ALL_TOOLS,
+  MCP_READ_TOOLS,
+  MCP_STACK_TOOLS,
+  MCP_WRITE_TOOLS,
+} from "../src/pi/mcp-tools.ts";
 import { resolveMcpProvisioning } from "../src/pi/mcp-provision.ts";
 
 /**
@@ -147,7 +152,36 @@ test("compile_kg joins the write grant only: absent from reads, present in write
   );
 });
 
-test("allowlist parity: reads are 17, writes stay 6, all is their union (S2/S10/S13)", () => {
+test("compile_jobs_list and compile_job_status join the Stack read grant only: absent from writes, gated by MCP_GRANT_ALL_TOOLS (S5)", () => {
+  const readSurface = grantedTools(MCP_READ_TOOLS, PUBLISHED);
+  const allSurface = grantedTools(MCP_ALL_TOOLS, PUBLISHED);
+  const writeSurface = grantedTools(MCP_WRITE_TOOLS, PUBLISHED);
+  const readOnly = resolveMcpProvisioning({ MCP_SERVER_URL: "http://host.test/mcp" });
+  const grantedAll = resolveMcpProvisioning({
+    MCP_SERVER_URL: "http://host.test/mcp",
+    MCP_GRANT_ALL_TOOLS: "true",
+  });
+
+  for (const name of ["compile_jobs_list", "compile_job_status"]) {
+    assert.equal((MCP_STACK_TOOLS as readonly string[]).includes(name), true, `${name} belongs to MCP_STACK_TOOLS`);
+    assert.equal((MCP_READ_TOOLS as readonly string[]).includes(name), true, `${name} belongs to the read-only grant`);
+    assert.equal((MCP_ALL_TOOLS as readonly string[]).includes(name), true, `${name} belongs to the opt-in grant`);
+    assert.equal((MCP_WRITE_TOOLS as readonly string[]).includes(name), false, `${name} is read-only and must never be in the write grant`);
+    assert.ok(readSurface.includes(name), `the read-only runtime surface must contain ${name}`);
+    assert.ok(allSurface.includes(name), `the opt-in runtime surface must contain ${name}`);
+    assert.equal(writeSurface.includes(name), false, `the write runtime surface must not contain ${name}`);
+    assert.ok(readOnly?.tools.includes(name), `the default provisioning must grant ${name}`);
+    assert.ok(grantedAll?.tools.includes(name), `the opt-in provisioning must grant ${name}`);
+  }
+
+  assert.deepEqual(
+    grantedTools(["compile_jobs_list", "compile_job_status", "list_pages"], ["list_pages"]),
+    ["list_pages"],
+    "an unpublished engine job-state read is dropped by the intersection without breaking the rest of the grant",
+  );
+});
+
+test("allowlist parity: reads are 19, writes stay 6, all is their union (S2/S5/S10/S13)", () => {
   assert.deepEqual(
     [...MCP_READ_TOOLS],
     [
@@ -157,6 +191,8 @@ test("allowlist parity: reads are 17, writes stay 6, all is their union (S2/S10/
       "get_entities",
       "ingest_jobs_list",
       "ingest_job_status",
+      "compile_jobs_list",
+      "compile_job_status",
       "list_contradictions",
       "list_contradiction_verdicts",
       "list_contradiction_blocks",
@@ -169,21 +205,21 @@ test("allowlist parity: reads are 17, writes stay 6, all is their union (S2/S10/
       "wiki_status",
       "lint_wiki",
     ],
-    "the read-only allowlist appends the four contradiction reads to the Stack reads, name for name and in its order",
+    "the read-only allowlist appends the compile job reads and the four contradiction reads to the Stack reads, name for name and in its order",
   );
   assert.deepEqual(
     [...MCP_WRITE_TOOLS],
     ["ingest_source", "compile_wiki", "compile_kg", "export_okf", "run_eval", "ingest_job_delete"],
-    "the write allowlist gains no contradiction tool",
+    "the write allowlist gains no compile job or contradiction tool",
   );
   assert.deepEqual(
     [...MCP_ALL_TOOLS],
     [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS],
     "the opt-in allowlist is exactly the reads followed by the writes",
   );
-  assert.equal(MCP_READ_TOOLS.length, 17, "MCP_READ_TOOLS is 17 tools");
+  assert.equal(MCP_READ_TOOLS.length, 19, "MCP_READ_TOOLS is 19 tools");
   assert.equal(MCP_WRITE_TOOLS.length, 6, "MCP_WRITE_TOOLS stays at 6 tools");
-  assert.equal(MCP_ALL_TOOLS.length, 23, "MCP_ALL_TOOLS is 23 tools");
+  assert.equal(MCP_ALL_TOOLS.length, 25, "MCP_ALL_TOOLS is 25 tools");
 });
 
 const CONTRADICTION_READ_TOOLS = [
@@ -245,6 +281,7 @@ test("replace_document and raw contradiction writes stay off the MCP proxy: abse
   });
 
   for (const name of forbidden) {
+    assert.equal((MCP_STACK_TOOLS as readonly string[]).includes(name), false, `${name} must stay out of MCP_STACK_TOOLS`);
     assert.equal((MCP_READ_TOOLS as readonly string[]).includes(name), false, `${name} must stay out of MCP_READ_TOOLS`);
     assert.equal((MCP_WRITE_TOOLS as readonly string[]).includes(name), false, `${name} must stay out of MCP_WRITE_TOOLS`);
     assert.equal((MCP_ALL_TOOLS as readonly string[]).includes(name), false, `${name} must stay out of MCP_ALL_TOOLS`);

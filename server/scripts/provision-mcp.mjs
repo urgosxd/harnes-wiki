@@ -276,6 +276,18 @@ export async function fetchHostTools(url, options = {}) {
 }
 
 /**
+ * Engine job-state reads this client grants before the engine publishes them.
+ *
+ * `compile_jobs_list` and `compile_job_status` are coordinated with the engine's Phase
+ * 1-B, which is still in progress. Until that host build ships, a granted-but-absent
+ * name is expected for exactly this pair: the runtime intersection drops them silently,
+ * and refusing the whole grant list over a known in-flight provider change would leave
+ * every other granted tool unwritten. The allowance is a fixed pair, never a wildcard:
+ * any OTHER granted-but-absent name is still refused before any write.
+ */
+export const PENDING_ENGINE_TOOLS = ["compile_jobs_list", "compile_job_status"];
+
+/**
  * Refuse a grant list the host cannot honour, and report the rest.
  *
  * ## Why this fails instead of warning
@@ -292,6 +304,13 @@ export async function fetchHostTools(url, options = {}) {
  * exists to leave writes out. Only the granted-but-absent direction is an error, so the
  * other direction is printed as a count and a name list, for audit — never as a failure.
  *
+ * ## The one narrow exception
+ *
+ * The fixed pair in `PENDING_ENGINE_TOOLS` is granted now and awaited from the engine's
+ * Phase 1-B. Refusing on those two would block writing the rest of a list the host can
+ * honour, so they are returned in `pending` instead of thrown; every OTHER
+ * granted-but-absent name still throws.
+ *
  * ## The two causes, both named in the message
  *
  * A stale grant list is almost always a stale SCRIPT: `server/Dockerfile` ships
@@ -302,7 +321,9 @@ export async function fetchHostTools(url, options = {}) {
 export function checkHostGrants(published, options = {}) {
   const { url = process.env.MCP_SERVER_URL, granted = TOOLS } = options;
   const available = new Set(published);
-  const missing = granted.filter((name) => !available.has(name)).sort();
+  const absent = granted.filter((name) => !available.has(name)).sort();
+  const pending = absent.filter((name) => PENDING_ENGINE_TOOLS.includes(name));
+  const missing = absent.filter((name) => !PENDING_ENGINE_TOOLS.includes(name));
 
   if (missing.length > 0) {
     throw new Error(
@@ -319,6 +340,7 @@ export function checkHostGrants(published, options = {}) {
     published: available.size,
     granted: granted.length,
     dropped: [...available].filter((name) => !granted.includes(name)).sort(),
+    pending,
   };
 }
 
@@ -447,9 +469,11 @@ async function main() {
       const dropped = drift.dropped.length
         ? ` ${drift.dropped.length} left ungranted (${drift.dropped.join(", ")}).`
         : " Nothing left ungranted.";
-      process.stdout.write(
-        `Host publishes ${drift.published}; all ${drift.granted} granted tool(s) exist.${dropped}\n`,
-      );
+      const publishedLine = drift.pending.length
+        ? `Host publishes ${drift.published}; ${drift.granted - drift.pending.length} of ${drift.granted} granted tool(s) exist.` +
+          ` ${drift.pending.length} not yet published by the host (${drift.pending.join(", ")}) — tolerated until the engine exposes them.`
+        : `Host publishes ${drift.published}; all ${drift.granted} granted tool(s) exist.`;
+      process.stdout.write(`${publishedLine}${dropped}\n`);
     }
   } finally {
     await client.end();
