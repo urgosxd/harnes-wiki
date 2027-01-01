@@ -365,6 +365,7 @@ if (inCheckout) {
         "upstream-502-log.md",
         "urlparam-stackId.md",
         "users-with-tokens.md",
+        "visible-compile-job.md",
       ],
       "the documents that carry task rows are declared here, never inferred; a new one " +
         "must be added deliberately so a task table cannot slip in unread",
