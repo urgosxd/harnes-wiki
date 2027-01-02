@@ -10,17 +10,17 @@ import {
 import { resolveMcpProvisioning } from "../src/pi/mcp-provision.ts";
 import { grantedTools } from "../src/pi/tenant-runtime.ts";
 import { contradictionGuideSection } from "../src/pi/system-prompt.ts";
-import { checkHostGrants, PENDING_ENGINE_TOOLS, STACK_TOOLS, TOOLS } from "../scripts/provision-mcp.mjs";
+import { checkHostGrants, STACK_TOOLS, TOOLS } from "../scripts/provision-mcp.mjs";
 
 /**
  * Independent verifier durable regression probe for `odd/tasks/chat-compile-job-create.md`:
  * S2 (allowlist 19 read / 7 write / 26 all, write-only `compile_job_create`, raw
- * `replace_document` absent), S3 (grant-aware guide wording and conditioning) and S4
- * (pending tolerance narrowed to exactly `compile_job_create`, published Phase 1-B reads
- * no longer tolerated). The verifier's probes ran as a script against a base checkout;
- * this file keeps the same assertions inside the committed suite, omitting only the
- * external base-path comparison of `SYSTEM_PROMPT`/`NEVER_REVEAL` that cannot resolve
- * from this repository.
+ * `replace_document` absent) and S3 (grant-aware guide wording and conditioning), plus the
+ * S1/S4 refusal contract of `odd/tasks/drop-pending-engine-tools.md` (the pending tolerance
+ * is removed: a host omitting `compile_job_create` refuses like any absent granted tool).
+ * The verifier's probes ran as a script against a base checkout; this file keeps the same
+ * assertions inside the committed suite, omitting only the external base-path comparison
+ * of `SYSTEM_PROMPT`/`NEVER_REVEAL` that cannot resolve from this repository.
  */
 
 const backticked = (text: string) =>
@@ -73,15 +73,19 @@ test("S2: replace_document is absent from every allowlist, and the grants gate c
   assert.equal(grantedTools(MCP_ALL_TOOLS, published).length, 26);
 });
 
-test("S4: pending tolerance is exactly [compile_job_create] and the published job-state pair refuses", () => {
-  assert.deepEqual([...PENDING_ENGINE_TOOLS], ["compile_job_create"]);
-
+test("S1/S4: compile_job_create is not tolerated: a host that omits it refuses like any absent granted tool", () => {
   const all: string[] = [...MCP_ALL_TOOLS];
   const published = all.filter((name) => name !== "compile_job_create");
-  const report = checkHostGrants(published, { url: "http://h.test/mcp", granted: all });
-  assert.deepEqual(report.pending, ["compile_job_create"]);
+  assert.throws(
+    () => checkHostGrants(published, { url: "http://h.test/mcp", granted: all }),
+    (e: Error) =>
+      /does not publish compile_job_create/.test(e.message) &&
+      /Nothing was written/.test(e.message),
+  );
+  const report = checkHostGrants(all, { url: "http://h.test/mcp", granted: all });
   assert.deepEqual(report.dropped, []);
   assert.equal(report.granted, all.length);
+  assert.equal("pending" in report, false, "the report has no pending tolerance field");
 
   for (const name of ["compile_jobs_list", "compile_job_status"]) {
     const missing = all.filter((n) => n !== name);
@@ -93,23 +97,12 @@ test("S4: pending tolerance is exactly [compile_job_create] and the published jo
   assert.throws(
     () => checkHostGrants(published, { url: "u", granted: [...all, "verify_artifact"] }),
     (e: Error) =>
-      /does not publish verify_artifact/.test(e.message) &&
-      !/compile_job_create/.test(e.message) &&
+      /does not publish compile_job_create, verify_artifact/.test(e.message) &&
       /Nothing was written/.test(e.message),
   );
-  assert.throws(
-    () =>
-      checkHostGrants(
-        all.filter((n) => n !== "compile_job_create" && n !== "verify_artifact"),
-        { url: "u", granted: [...all, "verify_artifact"] },
-      ),
-    (e: Error) => /does not publish verify_artifact/.test(e.message) && !/compile_job_create/.test(e.message),
-  );
-  assert.deepEqual(
-    checkHostGrants(TOOLS.filter((n) => n !== "compile_job_create"), { url: "u" }).pending,
-    [],
-    "a read-only grant that never names compile_job_create has nothing pending",
-  );
+  const readReport = checkHostGrants([...TOOLS], { url: "u" });
+  assert.deepEqual(readReport.dropped, []);
+  assert.equal("pending" in readReport, false, "a read-only grant has no pending tolerance field");
 });
 
 test("S3: read-only grant names no compile_job_create or write tool and only granted tokens", () => {

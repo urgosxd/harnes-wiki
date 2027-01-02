@@ -63,18 +63,10 @@ export function fetchHostTools(
 ): Promise<string[]>;
 
 /**
- * The engine write tool this client grants before the engine publishes it (Phase 2-C1
- * proposed, not yet implemented in the measured main f63b3ec4). A fixed single name,
- * never a wildcard: any other granted-but-absent name is still refused before any write.
- */
-export const PENDING_ENGINE_TOOLS: readonly string[];
-
-/**
  * Refuse a grant list the host cannot honour. Throws naming every granted-but-absent
- * tool except the tolerated `compile_job_create`, which is reported in `pending`;
- * returns the counts otherwise, including the tools deliberately left ungranted.
+ * tool; returns the counts otherwise, including the tools deliberately left ungranted.
  */
 export function checkHostGrants(
   published: readonly string[],
   options?: { url?: string; granted?: readonly string[] },
-): { published: number; granted: number; dropped: string[]; pending: string[] };
+): { published: number; granted: number; dropped: string[] };

@@ -338,6 +338,7 @@ if (inCheckout) {
         "contradiction-actions-web.md",
         "document-id-space-and-compile-timeout.md",
         "document-source-update.md",
+        "drop-pending-engine-tools.md",
         "ingest-dimensions-array.md",
         "ingest-dimensions-union.md",
         "ingest-follow-resilience.md",

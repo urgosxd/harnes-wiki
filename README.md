@@ -1420,13 +1420,10 @@ Host publishes 17; all 12 granted tool(s) exist. 5 left ungranted
 A granted name the host does not publish is an **error, before any write**: the
 runtime intersects `exposed_tools` with each server's own tool names, so such a row
 reads as granted in the database and grants nothing — the "provisioned 11 tool(s)"
-line that used to be printed was counting a capability that did not exist. The one
-narrow exception is the engine write tool `compile_job_create`: the grant names it
-before the engine publishes it (Phase 2-C1 is proposed in the engine and not yet
-implemented in the measured main), so the check reports that tool as awaiting
-publication instead of refusing, and any other granted-but-absent tool is still an
-error before any write (the published `compile_jobs_list` and `compile_job_status`
-reads are no longer tolerated). Tools
+line that used to be printed was counting a capability that did not exist. There is
+no exception: since the engine publishes `compile_job_create` (Phase 2-C1 landed,
+union 39->40), any granted-but-absent name — `compile_job_create` included — is
+refused before any write. Tools
 left ungranted are reported as a count, not a failure: withholding writes is the
 point of the list. `--skip-drift-check` exists for an unreachable host and says so
 on stderr when used.

@@ -276,20 +276,6 @@ export async function fetchHostTools(url, options = {}) {
 }
 
 /**
- * The engine write tool this client grants before the engine publishes it.
- *
- * `compile_job_create` belongs to the engine's Phase 2-C1: it is proposed in the engine
- * and not yet implemented in the measured main (f63b3ec4). Until that host build ships,
- * a granted-but-absent name is expected for exactly this tool: the runtime intersection
- * drops it silently, and refusing the whole grant list over a known in-flight provider
- * change would leave every other granted tool unwritten. The allowance is a fixed single
- * name, never a wildcard: any OTHER granted-but-absent name is still refused before any
- * write. The Phase 1-B job-state reads (`compile_jobs_list`, `compile_job_status`) are
- * published and no longer tolerated.
- */
-export const PENDING_ENGINE_TOOLS = ["compile_job_create"];
-
-/**
  * Refuse a grant list the host cannot honour, and report the rest.
  *
  * ## Why this fails instead of warning
@@ -306,13 +292,6 @@ export const PENDING_ENGINE_TOOLS = ["compile_job_create"];
  * exists to leave writes out. Only the granted-but-absent direction is an error, so the
  * other direction is printed as a count and a name list, for audit — never as a failure.
  *
- * ## The one narrow exception
- *
- * The fixed name in `PENDING_ENGINE_TOOLS` is granted now and awaited from the engine's
- * Phase 2-C1. Refusing on it would block writing the rest of a list the host can honour,
- * so it is returned in `pending` instead of thrown; every OTHER granted-but-absent name
- * still throws.
- *
  * ## The two causes, both named in the message
  *
  * A stale grant list is almost always a stale SCRIPT: `server/Dockerfile` ships
@@ -324,12 +303,10 @@ export function checkHostGrants(published, options = {}) {
   const { url = process.env.MCP_SERVER_URL, granted = TOOLS } = options;
   const available = new Set(published);
   const absent = granted.filter((name) => !available.has(name)).sort();
-  const pending = absent.filter((name) => PENDING_ENGINE_TOOLS.includes(name));
-  const missing = absent.filter((name) => !PENDING_ENGINE_TOOLS.includes(name));
 
-  if (missing.length > 0) {
+  if (absent.length > 0) {
     throw new Error(
-      `the MCP server at ${url ?? "(unknown url)"} does not publish ${missing.join(", ")}. ` +
+      `the MCP server at ${url ?? "(unknown url)"} does not publish ${absent.join(", ")}. ` +
         "A grant for a tool the host does not expose is dropped silently when the tools are " +
         "intersected, so writing it would record a capability nothing grants. Nothing was " +
         "written. Either this grant list is stale — the copy baked into an older server image " +
@@ -342,7 +319,6 @@ export function checkHostGrants(published, options = {}) {
     published: available.size,
     granted: granted.length,
     dropped: [...available].filter((name) => !granted.includes(name)).sort(),
-    pending,
   };
 }
 
@@ -471,10 +447,7 @@ async function main() {
       const dropped = drift.dropped.length
         ? ` ${drift.dropped.length} left ungranted (${drift.dropped.join(", ")}).`
         : " Nothing left ungranted.";
-      const publishedLine = drift.pending.length
-        ? `Host publishes ${drift.published}; ${drift.granted - drift.pending.length} of ${drift.granted} granted tool(s) exist.` +
-          ` ${drift.pending.length} not yet published by the host (${drift.pending.join(", ")}) — tolerated until the engine exposes them.`
-        : `Host publishes ${drift.published}; all ${drift.granted} granted tool(s) exist.`;
+      const publishedLine = `Host publishes ${drift.published}; all ${drift.granted} granted tool(s) exist.`;
       process.stdout.write(`${publishedLine}${dropped}\n`);
     }
   } finally {
