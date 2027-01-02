@@ -545,25 +545,48 @@ describe("ContradictionActions: pending, error and outcome states", () => {
 const TOKEN = "tok:1";
 const HIGH_FINDING_ID = "kgf:high";
 
-function highFinding(overrides: Partial<ContradictionFinding> = {}): ContradictionFinding {
-  return mediumFinding({
+/**
+ * `message: undefined` means the payload did not publish the key: the key is omitted from the
+ * object (and so from the JSON wire), matching the contract's absent-key convention.
+ */
+function highFinding(
+  overrides: Omit<Partial<ContradictionFinding>, "message"> & { message?: string | undefined } = {},
+): ContradictionFinding {
+  const { message, ...rest } = overrides;
+  const finding = mediumFinding({
     findingId: HIGH_FINDING_ID,
     threat: "HIGH",
     message: '"run npm install" contradicts "run npm ci"',
-    ...overrides,
+    ...rest,
   });
+  if (!("message" in overrides)) return finding;
+  if (message === undefined) {
+    const { message: _absent, ...withoutMessage } = finding;
+    return withoutMessage;
+  }
+  return { ...finding, message };
 }
 
-function openBlock(overrides: Partial<ContradictionBlock> = {}): ContradictionBlock {
-  return {
+/** `findingId: undefined` means the payload did not publish the key (see `highFinding`). */
+function openBlock(
+  overrides: Omit<Partial<ContradictionBlock>, "findingId"> & { findingId?: string | undefined } = {},
+): ContradictionBlock {
+  const { findingId, ...rest } = overrides;
+  const block: ContradictionBlock = {
     stackId: STACK_ID,
     token: TOKEN,
     findingId: HIGH_FINDING_ID,
     status: "open",
     note: null,
     createdAt: "2026-12-20T09:00:00.000Z",
-    ...overrides,
+    ...rest,
   };
+  if (!("findingId" in overrides)) return block;
+  if (findingId === undefined) {
+    const { findingId: _absent, ...withoutFindingId } = block;
+    return withoutFindingId;
+  }
+  return { ...block, findingId };
 }
 
 /**
@@ -730,6 +753,107 @@ describe("ContradictionActions: the R4 block listing", () => {
       ["token", "token: tok:2"],
     ]);
     view.unmount();
+  });
+
+  it("resolves each block's finding message locally by findingId with no extra GET", async () => {
+    const firstMessage = '"first claim" contradicts "second claim"';
+    const secondMessage = '"other claim" contradicts "third claim"';
+    const { client, seen } = surface({
+      findings: [
+        highFinding({ message: firstMessage }),
+        highFinding({ findingId: "kgf:high-2", message: secondMessage }),
+      ],
+      blocks: [openBlock(), openBlock({ token: "tok:2", findingId: "kgf:high-2" })],
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const blocks = await screen.findAllByTestId("contradiction-actions-block");
+    expect(blocks).toHaveLength(2);
+    expect(
+      within(blocks[0] as HTMLElement).getByTestId("contradiction-actions-block-finding-message")
+        .textContent,
+    ).toBe(firstMessage);
+    // The second block's finding is NOT the first in the listing: the lookup is by findingId.
+    expect(
+      within(blocks[1] as HTMLElement).getByTestId("contradiction-actions-block-finding-message")
+        .textContent,
+    ).toBe(secondMessage);
+    // Locally resolved from the R1 listing already in memory: no extra GET of any kind.
+    expect(seen).toEqual([
+      {
+        method: "GET",
+        url: `/api/stacks/${STACK_ID}/contradictions`,
+        body: undefined,
+        contentType: undefined,
+      },
+      {
+        method: "GET",
+        url: `/api/stacks/${STACK_ID}/contradiction-blocks?status=open`,
+        body: undefined,
+        contentType: undefined,
+      },
+    ]);
+  });
+
+  it("draws absence for absent findingId or finding without message and keeps wire message verbatim", async () => {
+    const raw = '  "a < b & c" contradicts "d"  ';
+    const { client, seen } = surface({
+      findings: [
+        highFinding({ findingId: "kgf:raw", message: raw }),
+        highFinding({ findingId: "kgf:nomsg", message: undefined }),
+      ],
+      blocks: [
+        openBlock({ token: "tok:raw", findingId: "kgf:raw" }),
+        openBlock({ token: "tok:noid", findingId: undefined }),
+        openBlock({ token: "tok:nomsg", findingId: "kgf:nomsg" }),
+      ],
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const blocks = await screen.findAllByTestId("contradiction-actions-block");
+    expect(blocks).toHaveLength(3);
+    expect(
+      within(blocks[0] as HTMLElement).getByTestId("contradiction-actions-block-finding-message")
+        .textContent,
+    ).toBe(raw);
+    expect(
+      within(blocks[1] as HTMLElement).queryByTestId("contradiction-actions-block-finding-message"),
+    ).toBeNull();
+    expect(
+      within(blocks[2] as HTMLElement).queryByTestId("contradiction-actions-block-finding-message"),
+    ).toBeNull();
+    expect(seen.map((entry) => `${entry.method} ${entry.url}`)).toEqual([
+      `GET /api/stacks/${STACK_ID}/contradictions`,
+      `GET /api/stacks/${STACK_ID}/contradiction-blocks?status=open`,
+    ]);
+  });
+
+  it("draws absence, not an invented message, when a block's findingId is absent from the listing", async () => {
+    const firstMessage = "first finding message";
+    const secondMessage = "second finding message";
+    const { client, seen } = surface({
+      findings: [
+        highFinding({ message: firstMessage }),
+        highFinding({ findingId: "kgf:high-2", message: secondMessage }),
+      ],
+      blocks: [openBlock({ token: "tok:orphan", findingId: "kgf:not-listed" })],
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+
+    const block = await screen.findByTestId("contradiction-actions-block");
+    expect(within(block).queryByTestId("contradiction-actions-block-finding-message")).toBeNull();
+    expect(block.textContent).not.toContain(firstMessage);
+    expect(block.textContent).not.toContain(secondMessage);
+    expect(blockFieldEntries(block)).toEqual([
+      ["token", "token: tok:orphan"],
+      ["findingId", "findingId: kgf:not-listed"],
+      ["status", "status: open"],
+      ["note", "note: null"],
+      ["createdAt", "createdAt: 2026-12-20T09:00:00.000Z"],
+    ]);
+    expect(seen.map((entry) => `${entry.method} ${entry.url}`)).toEqual([
+      `GET /api/stacks/${STACK_ID}/contradictions`,
+      `GET /api/stacks/${STACK_ID}/contradiction-blocks?status=open`,
+    ]);
   });
 
   it("shows the server's sentence verbatim when the block listing fails", async () => {

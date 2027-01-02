@@ -542,6 +542,18 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
     }
   };
 
+  /**
+   * The R1 findings by their own `findingId`, so a block can resolve its finding's message
+   * locally from the listing already in memory instead of issuing another GET. A finding the
+   * listing does not carry contributes nothing: absence is drawn as absence.
+   */
+  const findingsById = new Map<string, ContradictionFinding>();
+  if (phase.kind === "ready") {
+    for (const finding of phase.findings) {
+      if (finding.findingId !== undefined) findingsById.set(finding.findingId, finding);
+    }
+  }
+
   return (
     <section
       className="contradiction-actions"
@@ -1059,6 +1071,11 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
                 const draft = token === undefined ? undefined : (drafts[token] ?? EMPTY_DRAFT);
                 const blockState = token === undefined ? undefined : blockStates[token];
                 const blockPending = blockState?.kind === "pending";
+                /** The finding's message, resolved locally by `findingId` from the R1 listing. */
+                const findingMessage =
+                  block.findingId === undefined
+                    ? undefined
+                    : findingsById.get(block.findingId)?.message;
 
                 return (
                   <li
@@ -1081,6 +1098,18 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
                         <WireField field="createdAt" value={block.createdAt} />
                       )}
                     </SpacedParts>
+
+                    {/* The finding's own sentence, carried verbatim from the R1 listing. A
+                        finding the listing does not carry draws no message at all: absence is
+                        drawn as absence, never as an invented sentence. */}
+                    {findingMessage !== undefined && (
+                      <p
+                        className="contradiction-actions__message"
+                        data-testid="contradiction-actions-block-finding-message"
+                      >
+                        {findingMessage}
+                      </p>
+                    )}
 
                     {token !== undefined && draft !== undefined && (
                       <form
