@@ -1715,10 +1715,28 @@ export const INGEST_TEXTS = {
       `No se pudieron cargar los blocks en cuarentena. El servidor dijo: ${said}`,
     /** The R5 resolution control's legend. `resolution` is the body's own key. */
     lintContradictionsActionsResolutionLegend: "resolution",
-    /** The R5 `reason` field's label: the wire's own key name, quoted and not translated. */
+    /**
+     * The `reason` field's label of the R2 refute form: the wire's own key name, quoted and not
+     * translated. Shared by the R2 refute form only; the R5 block form has its own keys below.
+     */
     lintContradictionsActionsReasonLabel: "reason",
-    /** The R5 `actor` field's label: the wire's own key name, quoted and not translated. */
+    /**
+     * The `actor` field's label of the R2 refute form: the wire's own key name, quoted and not
+     * translated. Shared by the R2 refute form only; the R5 block form has its own keys below.
+     */
     lintContradictionsActionsActorLabel: "actor",
+    /**
+     * The R5 block form's `reason` label: the wire's own key name in parentheses, with our Spanish
+     * label in front so a reader knows what the field asks for without a glossary.
+     */
+    lintContradictionsActionsBlockReasonLabel: "Motivo (reason)",
+    /**
+     * The R5 block form's `actor` label: the wire's own key name in parentheses, with our Spanish
+     * label in front so a reader knows what the field asks for without a glossary.
+     */
+    lintContradictionsActionsBlockActorLabel: "Quien responde (actor)",
+    /** The visible marker beside every required field of the form (resolution, reason, actor). */
+    lintContradictionsActionsRequiredMark: "obligatorio",
     /** The R5 submit. `block` is wire vocabulary. */
     lintContradictionsActionsBlockSubmit: "Responder el block",
     /** While the R5 answer is out: the submit is disabled and its label says so. */
@@ -1733,11 +1751,21 @@ export const INGEST_TEXTS = {
     lintContradictionsActionsEffect:
       "justified levanta la cuarentena; rejected la sostiene.",
     /**
-     * THE LOCAL REFUSAL, before any request leaves the browser: all three fields are required and
-     * must be non-blank after trimming, and the field names are the body's own keys.
+     * THE GUIDANCE beside the form: what each resolution does AND what answering does NOT do.
+     *
+     * The two tokens are the contract's and stay verbatim: `justified` LIFTS the quarantine and
+     * `rejected` KEEPS it. Resolving the block does not resume a compile the quarantine withheld —
+     * the job stays `failed` and a new compile job has to be created.
      */
-    lintContradictionsActionsBlockValidation:
-      "Faltan datos: resolution, reason y actor son obligatorios y no pueden quedar en blanco.",
+    lintContradictionsActionsBlockGuidance:
+      "justified levanta la cuarentena y rejected la sostiene; responder el block no reanuda el " +
+      "compile: el job withheld queda failed y hay que crear un compile job nuevo.",
+    /**
+     * THE LOCAL REFUSAL, before any request leaves the browser: names EXACTLY the fields that are
+     * missing (resolution, reason, actor — the body's own keys) and says they are required.
+     */
+    lintContradictionsActionsBlockValidation: (missing: string) =>
+      `Faltan datos obligatorios: complete ${missing}.`,
     /** A refused R5 answer, in the server's own words (404 block_not_found, 409 already_resolved, 409 unanswerable). */
     lintContradictionsActionsBlockError: (said: string) =>
       `La respuesta no se pudo completar. El servidor dijo: ${said}`,

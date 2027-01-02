@@ -170,10 +170,13 @@ type RowState =
 
 /** What one block's R5 form currently is, keyed by its `token`. */
 type BlockState =
-  | { kind: "invalid" }
+  | { kind: "invalid"; missing: readonly BlockMissingField[] }
   | { kind: "pending" }
   | { kind: "error"; message: string }
   | { kind: "outcome"; message: string };
+
+/** The three R5 fields, named the way the body names them, in the order the message lists them. */
+type BlockMissingField = "resolution" | "reason" | "actor";
 
 /** One block's form fields, as the user has filled them so far. */
 interface BlockDraft {
@@ -492,7 +495,13 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
     const actor = draft.actor.trim();
 
     if (resolution === undefined || reason === "" || actor === "") {
-      setBlockStates((previous) => ({ ...previous, [token]: { kind: "invalid" } }));
+      // Name EXACTLY the fields that are missing, in the body's own vocabulary and in a stable
+      // order, so the local refusal tells the reader what to complete instead of everything.
+      const missing: BlockMissingField[] = [];
+      if (resolution === undefined) missing.push("resolution");
+      if (reason === "") missing.push("reason");
+      if (actor === "") missing.push("actor");
+      setBlockStates((previous) => ({ ...previous, [token]: { kind: "invalid", missing } }));
       return;
     }
 
@@ -1084,7 +1093,13 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
                       >
                         <fieldset className="contradiction-actions__resolution">
                           <legend className="contradiction-actions__legend">
-                            {ingestText("lintContradictionsActionsResolutionLegend")}
+                            {ingestText("lintContradictionsActionsResolutionLegend")}{" "}
+                            <span
+                              className="contradiction-actions__required"
+                              data-testid="contradiction-actions-required-mark"
+                            >
+                              {ingestText("lintContradictionsActionsRequiredMark")}
+                            </span>
                           </legend>
                           {CONTRADICTION_BLOCK_RESOLUTIONS.map((resolution) => (
                             <label key={resolution} className="jobs-panel__checkbox">
@@ -1093,6 +1108,7 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
                                 name={`contradiction-resolution-${token}`}
                                 value={resolution}
                                 data-testid={`contradiction-actions-resolution-${resolution}`}
+                                aria-required="true"
                                 checked={draft.resolution === resolution}
                                 disabled={blockPending}
                                 onChange={() => updateDraft(token, { resolution })}
@@ -1104,12 +1120,19 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
 
                         <label className="jobs-panel__field">
                           <span className="jobs-panel__label">
-                            {ingestText("lintContradictionsActionsReasonLabel")}
+                            {ingestText("lintContradictionsActionsBlockReasonLabel")}{" "}
+                            <span
+                              className="contradiction-actions__required"
+                              data-testid="contradiction-actions-required-mark"
+                            >
+                              {ingestText("lintContradictionsActionsRequiredMark")}
+                            </span>
                           </span>
                           <input
                             type="text"
                             className="jobs-panel__input"
                             data-testid="contradiction-actions-reason"
+                            aria-required="true"
                             value={draft.reason}
                             disabled={blockPending}
                             onChange={(event) => updateDraft(token, { reason: event.target.value })}
@@ -1118,12 +1141,19 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
 
                         <label className="jobs-panel__field">
                           <span className="jobs-panel__label">
-                            {ingestText("lintContradictionsActionsActorLabel")}
+                            {ingestText("lintContradictionsActionsBlockActorLabel")}{" "}
+                            <span
+                              className="contradiction-actions__required"
+                              data-testid="contradiction-actions-required-mark"
+                            >
+                              {ingestText("lintContradictionsActionsRequiredMark")}
+                            </span>
                           </span>
                           <input
                             type="text"
                             className="jobs-panel__input"
                             data-testid="contradiction-actions-actor"
+                            aria-required="true"
                             value={draft.actor}
                             disabled={blockPending}
                             onChange={(event) => updateDraft(token, { actor: event.target.value })}
@@ -1147,13 +1177,24 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
                           {ingestText("lintContradictionsActionsEffect")}
                         </p>
 
+                        {/* What answering does NOT do: the withheld job stays failed and a new
+                            compile job has to be created. */}
+                        <p
+                          className="jobs-panel__hint"
+                          data-testid="contradiction-actions-block-guidance"
+                        >
+                          {ingestText("lintContradictionsActionsBlockGuidance")}
+                        </p>
+
                         {blockState?.kind === "invalid" && (
                           <p
                             className="contradiction-actions__notice"
                             role="status"
                             data-testid="contradiction-actions-validation"
                           >
-                            {ingestText("lintContradictionsActionsBlockValidation")}
+                            {ingestText("lintContradictionsActionsBlockValidation")(
+                              blockState.missing.join(", "),
+                            )}
                           </p>
                         )}
 

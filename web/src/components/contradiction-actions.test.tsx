@@ -647,14 +647,20 @@ function fillForm(
     );
   }
   if (values.reason !== undefined) {
-    fireEvent.change(within(block).getByLabelText(ingestText("lintContradictionsActionsReasonLabel")), {
-      target: { value: values.reason },
-    });
+    fireEvent.change(
+      within(block).getByLabelText(ingestText("lintContradictionsActionsBlockReasonLabel"), {
+        exact: false,
+      }),
+      { target: { value: values.reason } },
+    );
   }
   if (values.actor !== undefined) {
-    fireEvent.change(within(block).getByLabelText(ingestText("lintContradictionsActionsActorLabel")), {
-      target: { value: values.actor },
-    });
+    fireEvent.change(
+      within(block).getByLabelText(ingestText("lintContradictionsActionsBlockActorLabel"), {
+        exact: false,
+      }),
+      { target: { value: values.actor } },
+    );
   }
 }
 
@@ -790,6 +796,214 @@ describe("ContradictionActions: the R5 form", () => {
     expect(effect.textContent).toContain("rejected");
   });
 
+  it("marks resolution, reason and actor as required with explanatory labels and no native required", async () => {
+    const { client } = surface({ findings: [highFinding()], blocks: [openBlock()] });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const block = await screen.findByTestId("contradiction-actions-block");
+
+    expect(ingestText("lintContradictionsActionsBlockReasonLabel")).toBe("Motivo (reason)");
+    expect(ingestText("lintContradictionsActionsBlockActorLabel")).toBe("Quien responde (actor)");
+    // The shared keys belong to the R2 refute form and stay exactly as at baseline.
+    expect(ingestText("lintContradictionsActionsReasonLabel")).toBe("reason");
+    expect(ingestText("lintContradictionsActionsActorLabel")).toBe("actor");
+
+    const reason = within(block).getByTestId("contradiction-actions-reason") as HTMLInputElement;
+    const actor = within(block).getByTestId("contradiction-actions-actor") as HTMLInputElement;
+    expect(reason.getAttribute("aria-required")).toBe("true");
+    expect(actor.getAttribute("aria-required")).toBe("true");
+    // Native `required` would let jsdom's constraint validation suppress the custom message.
+    expect(reason.hasAttribute("required")).toBe(false);
+    expect(actor.hasAttribute("required")).toBe(false);
+    expect(
+      within(block).getByLabelText(ingestText("lintContradictionsActionsBlockReasonLabel"), {
+        exact: false,
+      }),
+    ).toBe(reason);
+    expect(
+      within(block).getByLabelText(ingestText("lintContradictionsActionsBlockActorLabel"), {
+        exact: false,
+      }),
+    ).toBe(actor);
+
+    const radios = [...block.querySelectorAll('input[type="radio"]')] as HTMLInputElement[];
+    expect(radios).toHaveLength(2);
+    for (const radio of radios) {
+      expect(radio.getAttribute("aria-required")).toBe("true");
+      expect(radio.hasAttribute("required")).toBe(false);
+    }
+
+    const marks = within(block).getAllByTestId("contradiction-actions-required-mark");
+    expect(marks).toHaveLength(3);
+    for (const mark of marks) {
+      expect(mark.textContent).toBe(ingestText("lintContradictionsActionsRequiredMark"));
+    }
+    const legend = block.querySelector("legend");
+    expect(legend?.textContent).toContain(ingestText("lintContradictionsActionsRequiredMark"));
+    expect(reason.closest("label")?.textContent).toContain(
+      ingestText("lintContradictionsActionsRequiredMark"),
+    );
+    expect(actor.closest("label")?.textContent).toContain(
+      ingestText("lintContradictionsActionsRequiredMark"),
+    );
+  });
+
+  it("shows a guidance hint for justified/rejected and the compile not resuming", async () => {
+    const { client } = surface({ findings: [highFinding()], blocks: [openBlock()] });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const block = await screen.findByTestId("contradiction-actions-block");
+
+    const guidance = within(block).getByTestId("contradiction-actions-block-guidance");
+    expect(guidance.textContent).toBe(ingestText("lintContradictionsActionsBlockGuidance"));
+    expect(guidance.textContent).toContain("justified");
+    expect(guidance.textContent).toContain("rejected");
+    expect(guidance.textContent).toContain("no reanuda el compile");
+    expect(guidance.textContent).toContain("withheld");
+    expect(guidance.textContent).toContain("failed");
+  });
+
+  it("names exactly the missing fields in the validation message, with ZERO requests", async () => {
+    const { client, seen } = surface({
+      findings: [highFinding()],
+      blocks: [openBlock()],
+      onWrite: () => json({ detail: "no debería llegar" }, 500),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const block = await screen.findByTestId("contradiction-actions-block");
+    const before = seen.length;
+    const submit = () => fireEvent.click(within(block).getByTestId("contradiction-actions-submit"));
+    const expectMissing = async (missing: string) => {
+      submit();
+      await waitFor(() =>
+        expect(within(block).getByTestId("contradiction-actions-validation").textContent).toBe(
+          ingestText("lintContradictionsActionsBlockValidation")(missing),
+        ),
+      );
+      const text =
+        within(block).getByTestId("contradiction-actions-validation").textContent ?? "";
+      for (const name of ["resolution", "reason", "actor"]) {
+        expect(text.includes(name)).toBe(missing.includes(name));
+      }
+      expect(seen).toHaveLength(before);
+      expect(
+        (within(block).getByTestId("contradiction-actions-submit") as HTMLButtonElement).disabled,
+      ).toBe(false);
+      expect(within(block).queryByTestId("contradiction-actions-block-pending")).toBeNull();
+    };
+
+    // Untouched form: all three fields are missing.
+    await expectMissing("resolution, reason, actor");
+    // Only reason and actor still missing.
+    fillForm(block, { reason: "la fuente manda" });
+    await expectMissing("resolution, actor");
+    // Only resolution still missing.
+    fillForm(block, { actor: "ana" });
+    await expectMissing("resolution");
+    // Resolution chosen and actor filled, reason cleared: only reason missing.
+    fillForm(block, { resolution: "justified", reason: "" });
+    await expectMissing("reason");
+    // Reason and actor both cleared: both missing, resolution still chosen.
+    fillForm(block, { actor: "" });
+    await expectMissing("reason, actor");
+  });
+
+  it("names actor alone and resolution, reason when those are the fields missing", async () => {
+    const cases: Array<{
+      values: { resolution?: string; reason?: string; actor?: string };
+      missing: string;
+    }> = [
+      { values: { resolution: "justified", reason: "ok" }, missing: "actor" },
+      { values: { actor: "ana" }, missing: "resolution, reason" },
+    ];
+    for (const entry of cases) {
+      const { client, seen } = surface({
+        findings: [highFinding()],
+        blocks: [openBlock()],
+        onWrite: () => json({ detail: "no debería llegar" }, 500),
+      });
+      const view = render(<ContradictionActions client={client} stackId={STACK_ID} />);
+      const block = await screen.findByTestId("contradiction-actions-block");
+      const before = seen.length;
+
+      fillForm(block, entry.values);
+      fireEvent.click(within(block).getByTestId("contradiction-actions-submit"));
+      await waitFor(() =>
+        expect(within(block).getByTestId("contradiction-actions-validation").textContent).toBe(
+          ingestText("lintContradictionsActionsBlockValidation")(entry.missing),
+        ),
+      );
+      expect(
+        within(block).getByTestId("contradiction-actions-validation").getAttribute("role"),
+      ).toBe("status");
+      expect(seen).toHaveLength(before);
+      expect(seen.filter((request) => request.method === "POST")).toHaveLength(0);
+      view.unmount();
+    }
+  });
+
+  it("keeps validation per block: one block's missing fields never appear on another", async () => {
+    const { client, seen } = surface({
+      findings: [highFinding()],
+      blocks: [openBlock({ token: "tok:1" }), openBlock({ token: "tok:2" })],
+      onWrite: () => json({ detail: "no debería llegar" }, 500),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const blocks = await screen.findAllByTestId("contradiction-actions-block");
+    const [first, second] = blocks as [HTMLElement, HTMLElement];
+    const before = seen.length;
+
+    fireEvent.click(within(first).getByTestId("contradiction-actions-submit"));
+    await waitFor(() =>
+      expect(within(first).getByTestId("contradiction-actions-validation").textContent).toBe(
+        ingestText("lintContradictionsActionsBlockValidation")("resolution, reason, actor"),
+      ),
+    );
+    expect(within(second).queryByTestId("contradiction-actions-validation")).toBeNull();
+    expect(seen).toHaveLength(before);
+
+    fillForm(second, { resolution: "rejected", reason: "ok" });
+    fireEvent.click(within(second).getByTestId("contradiction-actions-submit"));
+    await waitFor(() =>
+      expect(within(second).getByTestId("contradiction-actions-validation").textContent).toBe(
+        ingestText("lintContradictionsActionsBlockValidation")("actor"),
+      ),
+    );
+    expect(within(first).getByTestId("contradiction-actions-validation").textContent).toBe(
+      ingestText("lintContradictionsActionsBlockValidation")("resolution, reason, actor"),
+    );
+    expect(seen).toHaveLength(before);
+  });
+
+  it("trims the block form fields before sending the exact body", async () => {
+    const { client, seen } = surface({
+      findings: [highFinding()],
+      blocks: [openBlock()],
+      onWrite: () =>
+        json({
+          outcome: "resolved",
+          token: TOKEN,
+          findingId: HIGH_FINDING_ID,
+          status: "justified",
+          reason: "resolved",
+          note: null,
+          resolvedAt: null,
+          message: "block resolved",
+        }),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const block = await screen.findByTestId("contradiction-actions-block");
+
+    fillForm(block, { resolution: "justified", reason: "  la fuente manda  ", actor: "  ana  " });
+    fireEvent.click(within(block).getByTestId("contradiction-actions-submit"));
+
+    await waitFor(() => expect(seen.filter((entry) => entry.method === "POST")).toHaveLength(1));
+    const post = seen.find((entry) => entry.method === "POST");
+    expect(JSON.parse(post?.body as string)).toEqual({
+      resolution: "justified",
+      reason: "la fuente manda",
+      actor: "ana",
+    });
+  });
+
   it("refuses a blank or whitespace-only reason, a blank actor and a missing resolution with NO request", async () => {
     const { client, seen } = surface({
       findings: [highFinding()],
@@ -801,18 +1015,18 @@ describe("ContradictionActions: the R5 form", () => {
     const before = seen.length;
     expect(before).toBe(2);
 
-    const cases: Array<{ resolution?: string; reason?: string; actor?: string }> = [
-      { resolution: "justified", reason: "   ", actor: "ana" },
-      { resolution: "justified", reason: "", actor: "ana" },
-      { resolution: "rejected", reason: "porque sí", actor: "   " },
+    const cases: Array<{ values: { resolution?: string; reason?: string; actor?: string }; missing: string }> = [
+      { values: { resolution: "justified", reason: "   ", actor: "ana" }, missing: "reason" },
+      { values: { resolution: "justified", reason: "", actor: "ana" }, missing: "reason" },
+      { values: { resolution: "rejected", reason: "porque sí", actor: "   " }, missing: "actor" },
     ];
 
-    for (const values of cases) {
-      fillForm(block, values);
+    for (const entry of cases) {
+      fillForm(block, entry.values);
       fireEvent.click(within(block).getByTestId("contradiction-actions-submit"));
       await waitFor(() =>
         expect(within(block).getByTestId("contradiction-actions-validation").textContent).toBe(
-          ingestText("lintContradictionsActionsBlockValidation"),
+          ingestText("lintContradictionsActionsBlockValidation")(entry.missing),
         ),
       );
       // The validation is LOCAL: nothing reached the transport, and nothing is pending.
@@ -838,7 +1052,7 @@ describe("ContradictionActions: the R5 form", () => {
 
     await waitFor(() =>
       expect(within(block).getByTestId("contradiction-actions-validation").textContent).toBe(
-        ingestText("lintContradictionsActionsBlockValidation"),
+        ingestText("lintContradictionsActionsBlockValidation")("resolution"),
       ),
     );
     expect(seen).toHaveLength(before);
@@ -984,6 +1198,128 @@ describe("ContradictionActions: the R5 form", () => {
       expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "POST"]);
     });
   }
+
+  it("shows the host's exact 409 unanswerable detail visibly in the block row with no outcome", async () => {
+    const token = "res_430de8fa";
+    const detail =
+      `Contradiction block '${token}' cannot be answered: its finding names 3 affected rows, ` +
+      "and a resolution records one or two sides.";
+    const { client, seen } = surface({
+      findings: [highFinding()],
+      blocks: [openBlock({ token })],
+      onWrite: () => json({ detail }, 409),
+    });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const block = await screen.findByTestId("contradiction-actions-block");
+
+    fillForm(block, { resolution: "justified", reason: "la fuente manda", actor: "ana" });
+    fireEvent.click(within(block).getByTestId("contradiction-actions-submit"));
+
+    await waitFor(() =>
+      expect(within(block).getByTestId("contradiction-actions-block-error").textContent).toBe(
+        ingestText("lintContradictionsActionsBlockError")(detail),
+      ),
+    );
+    const error = within(block).getByTestId("contradiction-actions-block-error");
+    expect(error.getAttribute("role")).toBe("status");
+    expect(error.textContent).toContain(detail);
+    expect(within(block).queryByTestId("contradiction-actions-block-outcome")).toBeNull();
+    expect(
+      (within(block).getByTestId("contradiction-actions-submit") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "POST"]);
+  });
+
+  const hostRefusals: ReadonlyArray<readonly [number, string]> = [
+    [404, `Contradiction block '${TOKEN}' not found`],
+    [409, `Contradiction block '${TOKEN}' is already resolved as justified`],
+  ];
+
+  for (const [status, detail] of hostRefusals) {
+    it(`shows the host's ${status} detail verbatim in the block row (${detail.split(" ").slice(0, 3).join(" ")})`, async () => {
+      const { client, seen } = surface({
+        findings: [highFinding()],
+        blocks: [openBlock()],
+        onWrite: () => json({ detail }, status),
+      });
+      render(<ContradictionActions client={client} stackId={STACK_ID} />);
+      const block = await screen.findByTestId("contradiction-actions-block");
+
+      fillForm(block, { resolution: "rejected", reason: "la fuente manda", actor: "ana" });
+      fireEvent.click(within(block).getByTestId("contradiction-actions-submit"));
+
+      await waitFor(() =>
+        expect(within(block).getByTestId("contradiction-actions-block-error").textContent).toBe(
+          ingestText("lintContradictionsActionsBlockError")(detail),
+        ),
+      );
+      expect(
+        within(block).getByTestId("contradiction-actions-block-error").textContent,
+      ).toContain(detail);
+      expect(within(block).queryByTestId("contradiction-actions-block-outcome")).toBeNull();
+      expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "POST"]);
+    });
+  }
+
+  const hostValidationRefusals: ReadonlyArray<{
+    status: number;
+    body: unknown;
+    expected: string;
+  }> = [
+    { status: 422, body: { detail: "reason must not be blank" }, expected: "reason must not be blank" },
+    {
+      status: 422,
+      body: { detail: [{ msg: "reason must not be blank" }] },
+      expected: "reason must not be blank",
+    },
+  ];
+
+  for (const entry of hostValidationRefusals) {
+    const shape = Array.isArray((entry.body as { detail: unknown }).detail) ? "array" : "string";
+    it(`shows the host's 422 ${shape} detail verbatim in the block row`, async () => {
+      const { client, seen } = surface({
+        findings: [highFinding()],
+        blocks: [openBlock()],
+        onWrite: () => json(entry.body, entry.status),
+      });
+      render(<ContradictionActions client={client} stackId={STACK_ID} />);
+      const block = await screen.findByTestId("contradiction-actions-block");
+
+      fillForm(block, { resolution: "justified", reason: "ok", actor: "ana" });
+      fireEvent.click(within(block).getByTestId("contradiction-actions-submit"));
+
+      await waitFor(() =>
+        expect(within(block).getByTestId("contradiction-actions-block-error").textContent).toBe(
+          ingestText("lintContradictionsActionsBlockError")(entry.expected),
+        ),
+      );
+      expect(within(block).getByTestId("contradiction-actions-block-error").textContent).toContain(
+        entry.expected,
+      );
+      expect(within(block).queryByTestId("contradiction-actions-block-outcome")).toBeNull();
+      expect(seen.map((entry) => entry.method)).toEqual(["GET", "GET", "POST"]);
+      expect(
+        (within(block).getByTestId("contradiction-actions-submit") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+  }
+
+  it("invents no answerability signal and disables nothing without one in the payload", async () => {
+    const { client } = surface({ findings: [highFinding()], blocks: [openBlock()] });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    const block = await screen.findByTestId("contradiction-actions-block");
+
+    expect(block.textContent ?? "").not.toMatch(/\b(answerable|affectedRows|sides)\b/i);
+    expect(
+      (within(block).getByTestId("contradiction-actions-submit") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(
+      (within(block).getByTestId("contradiction-actions-reason") as HTMLInputElement).disabled,
+    ).toBe(false);
+    expect(
+      (within(block).getByTestId("contradiction-actions-actor") as HTMLInputElement).disabled,
+    ).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1155,6 +1491,25 @@ describe("ContradictionActions: the refuted action", () => {
     for (const status of EXISTING_RESOLVE_STATUSES) {
       expect(screen.getByTestId(`contradiction-actions-resolve-${status}`).textContent).toBe(status);
     }
+  });
+
+  it("keeps the refute form labels at baseline 'reason' and 'actor' (regression pin)", async () => {
+    const { client } = surface({ findings: [mediumFinding()] });
+    render(<ContradictionActions client={client} stackId={STACK_ID} />);
+    fireEvent.click(await screen.findByTestId("contradiction-actions-resolve-refuted"));
+    const form = await screen.findByTestId("contradiction-actions-refute-form");
+
+    expect(ingestText("lintContradictionsActionsReasonLabel")).toBe("reason");
+    expect(ingestText("lintContradictionsActionsActorLabel")).toBe("actor");
+    const reason = within(form).getByTestId("contradiction-actions-refute-reason") as HTMLInputElement;
+    const actor = within(form).getByTestId("contradiction-actions-refute-actor") as HTMLInputElement;
+    expect(within(form).getByLabelText("reason")).toBe(reason);
+    expect(within(form).getByLabelText("actor")).toBe(actor);
+    expect(form.querySelectorAll('[data-testid="contradiction-actions-required-mark"]')).toHaveLength(
+      0,
+    );
+    expect(reason.getAttribute("aria-required")).toBeNull();
+    expect(actor.getAttribute("aria-required")).toBeNull();
   });
 
   it("opens the reason and actor form on the click and renders no refutedBy control for ONE affected edge", async () => {
