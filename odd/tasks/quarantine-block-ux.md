@@ -1,7 +1,7 @@
 # Feature: quarantine-block-ux
 
 La cuarentena de contradicciones HIGH muestra blocks que el usuario no puede resolver con claridad: el form no indica qué falta ni explica el efecto de resolver, la fila del block no muestra el finding y el job withheld no señala la cuarentena. El host confirma que el resolve puede fallar con 409 unanswerable.
-Status: in progress
+Status: done
 Branch: fix/quarantine-block-ux
 Created: 2027-01-02
 Requester: Manager (UNIT fix en AgentDocumentor).
@@ -37,11 +37,11 @@ S7. **Pair y contrato host confirmado.** Pedido verbatim (L1): "CONFIRMAR CONTRA
 
 | ID | Task | Spec | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Create feature document odd/tasks/quarantine-block-ux.md and census entry in server/test/feature-doc.test.ts | S6, S7 | gentle-ai-worker | pending close-out |
-| T2 | Quarantine block form UX: required labels, exact missing-field message, justified/rejected + compile non-resume hint; 409 unanswerable visible detail test; answerability absence recorded | S1, S3, S5, S7 | gentle-ai-worker | pending close-out |
-| T3 | Block row shows the finding message resolved locally by findingId from the existing R1 listing, absence drawn as absence | S2, S5, S7 | gentle-ai-worker | pending close-out |
-| T4 | CompileJobView withheld notice linking to the Cuarentena section via a single exported id constant; statusReason stays verbatim | S4, S5, S7 | gentle-ai-worker | pending close-out |
-| T5 | Close-out: fill real SHAs, verifier verdicts and final log entry | S6 | gentle-ai-worker | pending close-out |
+| T1 | Create feature document odd/tasks/quarantine-block-ux.md and census entry in server/test/feature-doc.test.ts | S6, S7 | gentle-ai-worker | d0177a224c5f1028f2def408cda19dd94cf4ffe2 |
+| T2 | Quarantine block form UX: required labels, exact missing-field message, justified/rejected + compile non-resume hint; 409 unanswerable visible detail test; answerability absence recorded | S1, S3, S5, S7 | gentle-ai-worker | 591e9a0d45ac9f9048a2f114a190e2bec7abed76 |
+| T3 | Block row shows the finding message resolved locally by findingId from the existing R1 listing, absence drawn as absence | S2, S5, S7 | gentle-ai-worker | 8a9f2bb3f922c37f189e198cb01631f183940c15 |
+| T4 | CompileJobView withheld notice linking to the Cuarentena section via a single exported id constant; statusReason stays verbatim | S4, S5, S7 | gentle-ai-worker | 745d4aa6348bcf0303b355fa404fe426bf086858 |
+| T5 | Close-out: fill real SHAs, verifier verdicts and final log entry | S6 | gentle-ai-worker | this commit |
 
 ## Log
 
@@ -118,3 +118,13 @@ L7 (Lead evidence and decisions, T4 work unit):
 - GREEN: `cd web && npx vitest run src/components/compile-job-view.test.tsx src/components/contradiction-actions.test.tsx` = 2 files / 122 passed, 0 failed. `cd web && npm run typecheck` = exit 0. `cd web && npm test` = 42 files / 1385 passed / 0 failed (baseline after T3 commit 8a9f2bb: 42 files / 1383 passed; +2 tests). No server files changed, so no server gates ran.
 - Next step: T5 close-out; parent commits this work unit and fills the real SHA in T4's Commit cell (cell stays `pending close-out`).
 - Added probe (T4 prefix boundary pins) in web/src/components/compile-job-view.test.tsx: describe "CompileJobView: quarantine notice prefix boundaries (S4)" with 5 tests — prefix not at start, prefix missing trailing colon and lowercase prefix all draw no quarantine notice and no link while keeping statusReason verbatim; a string-form statusReason carrying the exact prefix draws the notice; an absent statusReason draws no notice. All 5 passed against the T4 implementation with no production change (characterization probe). Final counts after the probe: `cd web && npx vitest run src/components/compile-job-view.test.tsx src/components/contradiction-actions.test.tsx` = 2 files / 127 passed, 0 failed; `cd web && npm run typecheck` = exit 0; `cd web && npm test` = 42 files / 1390 passed, 0 failed (previous T4 run 1385 passed; +5 probe tests). T4 Commit cell stays `pending close-out`; T5 close-out remains pending.
+
+L8 (Lead evidence, T5 work unit — feature close-out):
+
+- Scope closed: T5 only (docs-only close-out recording S6's whole-feature gates and verifier verdict). Slice boundary: T5 is the final docs-only commit that closes the feature; no source files changed in this work unit.
+- Whole-feature independent verifier verdict: PASS (agent feature-verify-final; per-S# S1, S2, S3, S4, S5, S6, S7 all MET; no blockers).
+- Exact observed gates: `cd web && npm run typecheck` = exit 0; `cd web && npm test` twice = 42 files / 1390 passed / 0 failed (baseline at 84b436b9: 42 files / 1367 passed / 0 failed); `cd server && npm run typecheck` = exit 0; `cd server && node --experimental-strip-types --test test/feature-doc.test.ts` = 116 tests, 112 pass, 4 fail (baseline 114 / 110 / 4); full server suite = 1054 tests, 977 pass, 6 fail, 71 skipped (baseline 1052 / 975 / 6 / 71).
+- Failed/pending/skipped checks: the 6 server failures and 71 skipped are exactly the pre-existing baseline set (chat-mermaid-codeblocks header/census, three legacy docs structural/exemption, feature-doc-citations on ingest-lint-ui.md, no-dev-surface system prompt fixture); none new, and none refers to quarantine-block-ux.md.
+- Work-unit commits: T1 d0177a224c5f1028f2def408cda19dd94cf4ffe2; T2 591e9a0d45ac9f9048a2f114a190e2bec7abed76; T3 8a9f2bb3f922c37f189e198cb01631f183940c15; T4 745d4aa6348bcf0303b355fa404fe426bf086858; T5 docs-only commit recorded as `this commit`. Base: 84b436b91787a85125a25660d3d896ffe9678af8.
+- Recorded limitation: the CompileJobView quarantine link anchor target only exists when the quarantine section renders, i.e. when ContradictionActions' R1 listing carries a HIGH non-auto-retired finding (`hasHigh`, reported in L7); HIGH non-auto-retired finding present, not auto-retired by this change.
+- Next step: parent commits this docs-only close-out; no further feature work remains.
