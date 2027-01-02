@@ -2157,6 +2157,15 @@ export const INGEST_TEXTS = {
      */
     compileJobProseFindingsNotice: (actionsTitle: string) =>
       `Los findings de prosa siguen en «${actionsTitle}».`,
+    /**
+     * THE QUARANTINE NOTICE beside a withheld compile job's statusReason. The section title is
+     * passed in from `lintContradictionsActionsQuarantineTitle`, so the literal lives in ONE key
+     * and the notice can never drift from the section it names.
+     */
+    compileJobQuarantineNotice: (quarantineTitle: string) =>
+      `Esta compilación quedó en cuarentena: revisá la sección «${quarantineTitle}».`,
+    /** The notice's link label, naming the same section from its one key. */
+    compileJobQuarantineLinkLabel: (quarantineTitle: string) => `Ir a «${quarantineTitle}»`,
   },
 } as const;
 

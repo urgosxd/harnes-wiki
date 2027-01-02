@@ -77,6 +77,15 @@
  * and `stalledSince` as a `<time>` stamp verbatim. The job's `summary`, `counts` and `reasons`
  * render only when published, with the same no-fabrication rule as the step counters.
  *
+ * ## A withheld job points to the quarantine section
+ *
+ * A withheld compile job ends `failed` with a `statusReason` whose sentence starts with the host's
+ * stable prefix `The compile was WRITTEN, not rolled back:` (the payload carries no structured
+ * code). When that exact prefix opens the reason, the view draws a visible notice naming the
+ * quarantine section through `lintContradictionsActionsQuarantineTitle` and linking to the DOM id
+ * exported once by `contradiction-actions.tsx` (`CONTRADICTION_ACTIONS_QUARANTINE_ID`). The
+ * `statusReason` itself stays verbatim and no served contract changes.
+ *
  * `runningJob` (optional, asymmetric on purpose: the selected job is required) is a live job the
  * parent passes beside the selected one; it renders one row carrying its id and readable status,
  * and nothing at all when it is omitted.
@@ -105,6 +114,7 @@ import {
 } from "../lib/compile-job.ts";
 import { DIMENSIONS, readLintRuns } from "../lib/ingest.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
+import { CONTRADICTION_ACTIONS_QUARANTINE_ID } from "./contradiction-actions.tsx";
 import { DimensionFindings } from "./dimension-findings.tsx";
 import { LintRuns } from "./lint-runs.tsx";
 import { SpacedParts } from "./spaced-parts.tsx";
@@ -123,6 +133,13 @@ export interface CompileJobViewProps {
 export const COMPILE_JOB_VIEW_TESTID = "compile-job-view";
 
 /**
+ * THE STABLE PREFIX of the host's withheld statusReason. A withheld compile job ends `failed` with
+ * a reason sentence opening with this exact prefix; the payload has no structured code, so the
+ * prefix is the only signal. It is the host's wire sentence and stays untranslated.
+ */
+const WITHHELD_STATUS_REASON_PREFIX = "The compile was WRITTEN, not rolled back:";
+
+/**
  * The compile job, rendered as its own view.
  *
  * The root is `compile-job-view`; every section below is scoped to it, so the live-job row and the
@@ -136,6 +153,9 @@ export function CompileJobView({ job, runningJob }: CompileJobViewProps): ReactE
           text: statusReasonText(job.statusReason),
           kind: statusReasonKind(job.statusReason),
         };
+  const withheld =
+    reason !== undefined && reason.text.startsWith(WITHHELD_STATUS_REASON_PREFIX);
+  const quarantineTitle = ingestText("lintContradictionsActionsQuarantineTitle");
 
   return (
     <div className="compile-job" data-testid={COMPILE_JOB_VIEW_TESTID}>
@@ -184,6 +204,20 @@ export function CompileJobView({ job, runningJob }: CompileJobViewProps): ReactE
               </span>
             )}
           </SpacedParts>
+        )}
+
+        {withheld && (
+          /*
+            THE NOTICE BESIDE A WITHHELD STATUS REASON: visible, naming the quarantine section
+            from its one key, and a native anchor to the section's exported DOM id. The status
+            reason above stays verbatim; nothing here rewords it.
+          */
+          <p className="dimension__message" data-testid="compile-job-quarantine-notice">
+            {ingestText("compileJobQuarantineNotice")(quarantineTitle)}{" "}
+            <a href={`#${CONTRADICTION_ACTIONS_QUARANTINE_ID}`}>
+              {ingestText("compileJobQuarantineLinkLabel")(quarantineTitle)}
+            </a>
+          </p>
         )}
 
         {job.stalledSince !== undefined && (

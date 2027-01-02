@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { ContradictionActions } from "./contradiction-actions.tsx";
+import {
+  CONTRADICTION_ACTIONS_QUARANTINE_ID,
+  ContradictionActions,
+} from "./contradiction-actions.tsx";
 import { IngestJobsPanel } from "./IngestJobsPanel.tsx";
 import { ApiClient, ApiError } from "../lib/api.ts";
 import {
@@ -2266,6 +2269,9 @@ describe("ContradictionActions: auto_retired findings are not actionable (S1/S2)
 
     await screen.findByTestId("contradiction-actions-blocks-empty");
     expect(screen.getByTestId("contradiction-actions-quarantine")).toBeTruthy();
+    expect(screen.getByTestId("contradiction-actions-quarantine").getAttribute("id")).toBe(
+      CONTRADICTION_ACTIONS_QUARANTINE_ID,
+    );
     expect(screen.getByTestId("contradiction-actions-quarantine-notice").textContent).toBe(
       ingestText("lintContradictionsActionsQuarantineNotice"),
     );

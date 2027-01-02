@@ -116,6 +116,12 @@ import { ingestText } from "../lib/ingest-texts.ts";
 import { SpacedParts } from "./spaced-parts.tsx";
 
 /**
+ * THE QUARANTINE SECTION'S DOM ID, declared once. `CompileJobView` imports this constant so the
+ * anchor target is spelled in one place and never duplicated as a literal across components.
+ */
+export const CONTRADICTION_ACTIONS_QUARANTINE_ID = "contradiction-actions-quarantine";
+
+/**
  * The two dependencies this surface never builds for itself.
  *
  * `client` is REQUIRED for the same reason `CorpusLintPanel` requires it: the client the session
@@ -1031,6 +1037,7 @@ export function ContradictionActions({ client, stackId, refreshToken = 0 }: Cont
       */}
       {hasHigh && (
         <section
+          id={CONTRADICTION_ACTIONS_QUARANTINE_ID}
           className="contradiction-actions__quarantine"
           data-testid="contradiction-actions-quarantine"
           aria-label={ingestText("lintContradictionsActionsQuarantineTitle")}

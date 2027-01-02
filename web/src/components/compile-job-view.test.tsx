@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { CompileJobView } from "./CompileJobView.tsx";
+import { CONTRADICTION_ACTIONS_QUARANTINE_ID } from "./contradiction-actions.tsx";
 import { COMPILE_STEP_NAMES, readCompileJob, type CompileJob } from "../lib/compile-job.ts";
 import { ingestText } from "../lib/ingest-texts.ts";
 
@@ -742,6 +743,49 @@ describe("CompileJobView: the job's own status, reason, stall stamp and a runnin
   });
 });
 
+describe("CompileJobView: the withheld job points to the quarantine section (S4)", () => {
+  it("shows the quarantine notice naming the section, links to its id, and keeps statusReason verbatim", () => {
+    const reason =
+      "The compile was WRITTEN, not rolled back: HIGH contradictions are quarantined; answer them and start a new compile job.";
+    const job = jobFrom({
+      id: "cmp_job_withheld",
+      status: "failed",
+      statusReason: { reason, kind: "observed" },
+      steps: [{ name: "prose", status: "ok" }],
+    });
+    render(<CompileJobView job={job} />);
+    const root = screen.getByTestId("compile-job-view");
+
+    // The host's own sentence stays verbatim in its existing node.
+    expect(within(root).getByTestId("compile-job-status-reason").textContent).toBe(reason);
+    expect(within(root).getByTestId("compile-job-status-reason-kind").textContent).toBe("observed");
+
+    const quarantineTitle = ingestText("lintContradictionsActionsQuarantineTitle");
+    const notice = within(root).getByTestId("compile-job-quarantine-notice");
+    expect(notice.textContent).toContain(quarantineTitle);
+
+    const linkLabel = ingestText("compileJobQuarantineLinkLabel")(quarantineTitle);
+    const link = within(notice).getByRole("link", { name: linkLabel });
+    expect(link.getAttribute("href")).toBe(`#${CONTRADICTION_ACTIONS_QUARANTINE_ID}`);
+    expect(link.textContent).toBe(linkLabel);
+  });
+
+  it("shows no quarantine notice for a failed job with an ordinary statusReason", () => {
+    const reason = "The compile failed.";
+    const job = jobFrom({
+      id: "cmp_job_plain_failure",
+      status: "failed",
+      statusReason: { reason, kind: "observed" },
+    });
+    render(<CompileJobView job={job} />);
+    const root = screen.getByTestId("compile-job-view");
+
+    expect(within(root).getByTestId("compile-job-status-reason").textContent).toBe(reason);
+    expect(within(root).queryByTestId("compile-job-quarantine-notice")).toBeNull();
+    expect(within(root).queryByRole("link")).toBeNull();
+  });
+});
+
 describe("CompileJobView: untiered findings parity with the ingest render (S7)", () => {
   const TIER_CYCLE = ["HIGH", "MEDIUM", "LOW"] as const;
 
@@ -930,5 +974,28 @@ describe("CompileJobView: untiered findings parity with the ingest render (S7)",
     for (const threat of TIER_CYCLE) {
       expect(within(root).queryByTestId(`lint-dimension-findings-group-${threat}`)).toBeNull();
     }
+  });
+});
+
+describe("CompileJobView: quarantine notice prefix boundaries (S4)", () => {
+  it.each([
+    ["prefix not at start", "Info: The compile was WRITTEN, not rolled back: withheld"],
+    ["prefix missing trailing colon", "The compile was WRITTEN, not rolled back"],
+    ["lowercase prefix", "the compile was WRITTEN, not rolled back: withheld"],
+  ])("draws no quarantine notice when %s", (_label, reason) => {
+    render(<CompileJobView job={jobFrom({ id: "cmp_prefix_boundary", status: "failed", statusReason: { reason, kind: "observed" } })} />);
+    const root = screen.getByTestId("compile-job-view");
+    expect(within(root).getByTestId("compile-job-status-reason").textContent).toBe(reason);
+    expect(within(root).queryByTestId("compile-job-quarantine-notice")).toBeNull();
+    expect(within(root).queryByRole("link")).toBeNull();
+  });
+  it("draws a notice for a string-form statusReason carrying the exact prefix", () => {
+    const reason = "The compile was WRITTEN, not rolled back: withheld";
+    render(<CompileJobView job={jobFrom({ id: "cmp_string_withheld", status: "failed", statusReason: reason })} />);
+    expect(screen.getByTestId("compile-job-quarantine-notice")).toBeTruthy();
+  });
+  it("draws no notice when statusReason is absent", () => {
+    render(<CompileJobView job={jobFrom({ id: "cmp_no_reason", status: "failed" })} />);
+    expect(screen.queryByTestId("compile-job-quarantine-notice")).toBeNull();
   });
 });
