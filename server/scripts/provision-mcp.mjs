@@ -276,16 +276,18 @@ export async function fetchHostTools(url, options = {}) {
 }
 
 /**
- * Engine job-state reads this client grants before the engine publishes them.
+ * The engine write tool this client grants before the engine publishes it.
  *
- * `compile_jobs_list` and `compile_job_status` are coordinated with the engine's Phase
- * 1-B, which is still in progress. Until that host build ships, a granted-but-absent
- * name is expected for exactly this pair: the runtime intersection drops them silently,
- * and refusing the whole grant list over a known in-flight provider change would leave
- * every other granted tool unwritten. The allowance is a fixed pair, never a wildcard:
- * any OTHER granted-but-absent name is still refused before any write.
+ * `compile_job_create` belongs to the engine's Phase 2-C1: it is proposed in the engine
+ * and not yet implemented in the measured main (f63b3ec4). Until that host build ships,
+ * a granted-but-absent name is expected for exactly this tool: the runtime intersection
+ * drops it silently, and refusing the whole grant list over a known in-flight provider
+ * change would leave every other granted tool unwritten. The allowance is a fixed single
+ * name, never a wildcard: any OTHER granted-but-absent name is still refused before any
+ * write. The Phase 1-B job-state reads (`compile_jobs_list`, `compile_job_status`) are
+ * published and no longer tolerated.
  */
-export const PENDING_ENGINE_TOOLS = ["compile_jobs_list", "compile_job_status"];
+export const PENDING_ENGINE_TOOLS = ["compile_job_create"];
 
 /**
  * Refuse a grant list the host cannot honour, and report the rest.
@@ -306,10 +308,10 @@ export const PENDING_ENGINE_TOOLS = ["compile_jobs_list", "compile_job_status"];
  *
  * ## The one narrow exception
  *
- * The fixed pair in `PENDING_ENGINE_TOOLS` is granted now and awaited from the engine's
- * Phase 1-B. Refusing on those two would block writing the rest of a list the host can
- * honour, so they are returned in `pending` instead of thrown; every OTHER
- * granted-but-absent name still throws.
+ * The fixed name in `PENDING_ENGINE_TOOLS` is granted now and awaited from the engine's
+ * Phase 2-C1. Refusing on it would block writing the rest of a list the host can honour,
+ * so it is returned in `pending` instead of thrown; every OTHER granted-but-absent name
+ * still throws.
  *
  * ## The two causes, both named in the message
  *

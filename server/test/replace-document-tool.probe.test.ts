@@ -391,8 +391,8 @@ test("P10 description pins the mode guidance as an append-only clause and keeps 
   assert.equal(d.length, 1579, "description carries exactly the pre-existing clauses plus the 140-char guidance sentence");
   assert.deepEqual(
     [...MCP_WRITE_TOOLS],
-    ["ingest_source", "compile_wiki", "compile_kg", "export_okf", "run_eval", "ingest_job_delete"],
-    "compile_wiki and compile_kg stay allowlisted with no new tools",
+    ["ingest_source", "compile_wiki", "compile_kg", "compile_job_create", "export_okf", "run_eval", "ingest_job_delete"],
+    "compile_wiki and compile_kg stay allowlisted beside compile_job_create",
   );
   assert.equal((MCP_WRITE_TOOLS as readonly string[]).includes("replace_document"), false, "replace_document is not an MCP grant");
 });

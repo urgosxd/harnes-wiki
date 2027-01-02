@@ -152,6 +152,53 @@ test("compile_kg joins the write grant only: absent from reads, present in write
   );
 });
 
+test("compile_job_create joins the write grant only: absent from reads, present in writes and all, gated by MCP_GRANT_ALL_TOOLS (S2/S5)", () => {
+  assert.equal(
+    (MCP_WRITE_TOOLS as readonly string[]).includes("compile_job_create"),
+    true,
+    "compile_job_create belongs to the write grant: it creates an engine compile job",
+  );
+  assert.equal(
+    (MCP_READ_TOOLS as readonly string[]).includes("compile_job_create"),
+    false,
+    "the shipped read-only grant must never carry the compile_job_create write tool",
+  );
+  assert.equal(
+    (MCP_ALL_TOOLS as readonly string[]).includes("compile_job_create"),
+    true,
+    "the opt-in grant publishes compile_job_create because it derives from the read and write lists",
+  );
+
+  const readOnly = resolveMcpProvisioning({ MCP_SERVER_URL: "http://host.test/mcp" });
+  const grantedAll = resolveMcpProvisioning({
+    MCP_SERVER_URL: "http://host.test/mcp",
+    MCP_GRANT_ALL_TOOLS: "true",
+  });
+  assert.equal(
+    readOnly?.tools.includes("compile_job_create"),
+    false,
+    "a read-only deployment must not provision compile_job_create",
+  );
+  assert.equal(readOnly?.tools.length, MCP_READ_TOOLS.length, "the default provisioning list is the read grant verbatim");
+  assert.equal(
+    grantedAll?.tools.includes("compile_job_create"),
+    true,
+    "MCP_GRANT_ALL_TOOLS=true must provision compile_job_create",
+  );
+  assert.deepEqual(grantedAll?.tools, [...MCP_ALL_TOOLS], "the opt-in grant is the full published list, compile_job_create included");
+
+  assert.equal(
+    grantedTools(MCP_READ_TOOLS, PUBLISHED).includes("compile_job_create"),
+    false,
+    "the runtime surface built from the read-only grant must not contain compile_job_create",
+  );
+  assert.equal(
+    grantedTools(MCP_ALL_TOOLS, PUBLISHED).includes("compile_job_create"),
+    true,
+    "the runtime surface built from the opt-in grant must contain compile_job_create",
+  );
+});
+
 test("compile_jobs_list and compile_job_status join the Stack read grant only: absent from writes, gated by MCP_GRANT_ALL_TOOLS (S5)", () => {
   const readSurface = grantedTools(MCP_READ_TOOLS, PUBLISHED);
   const allSurface = grantedTools(MCP_ALL_TOOLS, PUBLISHED);
@@ -181,7 +228,7 @@ test("compile_jobs_list and compile_job_status join the Stack read grant only: a
   );
 });
 
-test("allowlist parity: reads are 19, writes stay 6, all is their union (S2/S5/S10/S13)", () => {
+test("allowlist parity: reads are 19, writes become 7, all is their union (S2/S5/S10/S13)", () => {
   assert.deepEqual(
     [...MCP_READ_TOOLS],
     [
@@ -209,8 +256,8 @@ test("allowlist parity: reads are 19, writes stay 6, all is their union (S2/S5/S
   );
   assert.deepEqual(
     [...MCP_WRITE_TOOLS],
-    ["ingest_source", "compile_wiki", "compile_kg", "export_okf", "run_eval", "ingest_job_delete"],
-    "the write allowlist gains no compile job or contradiction tool",
+    ["ingest_source", "compile_wiki", "compile_kg", "compile_job_create", "export_okf", "run_eval", "ingest_job_delete"],
+    "the write allowlist gains compile_job_create after compile_kg and no contradiction tool",
   );
   assert.deepEqual(
     [...MCP_ALL_TOOLS],
@@ -218,8 +265,8 @@ test("allowlist parity: reads are 19, writes stay 6, all is their union (S2/S5/S
     "the opt-in allowlist is exactly the reads followed by the writes",
   );
   assert.equal(MCP_READ_TOOLS.length, 19, "MCP_READ_TOOLS is 19 tools");
-  assert.equal(MCP_WRITE_TOOLS.length, 6, "MCP_WRITE_TOOLS stays at 6 tools");
-  assert.equal(MCP_ALL_TOOLS.length, 25, "MCP_ALL_TOOLS is 25 tools");
+  assert.equal(MCP_WRITE_TOOLS.length, 7, "MCP_WRITE_TOOLS becomes 7 tools");
+  assert.equal(MCP_ALL_TOOLS.length, 26, "MCP_ALL_TOOLS is 26 tools");
 });
 
 const CONTRADICTION_READ_TOOLS = [
@@ -266,7 +313,7 @@ test("the four contradiction reads join the read-only grant, and no write joins 
   assert.equal(readSurface.includes("replace_document"), false, "the read-only runtime surface never exposes replace_document");
   assert.equal(allSurface.includes("replace_document"), false, "the opt-in runtime surface never proxies raw replace_document");
 
-  for (const name of ["ingest_source", "compile_wiki", "compile_kg", "export_okf", "run_eval", "ingest_job_delete"]) {
+  for (const name of ["ingest_source", "compile_wiki", "compile_kg", "compile_job_create", "export_okf", "run_eval", "ingest_job_delete"]) {
     assert.equal(readSurface.includes(name), false, `the read-only runtime surface must not contain write ${name}`);
     assert.ok(allSurface.includes(name), `the write grant must expose ${name} under the opt-in grant`);
   }

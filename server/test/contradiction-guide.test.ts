@@ -47,6 +47,7 @@ const GUIDE_RELEVANT_TOOLS = [
   "ingest_source",
   "compile_wiki",
   "compile_kg",
+  "compile_job_create",
   "list_contradictions",
   "list_contradiction_verdicts",
   "list_contradiction_blocks",
@@ -62,6 +63,7 @@ const WRITE_TOOL_NAMES = [
   "ingest_source",
   "compile_wiki",
   "compile_kg",
+  "compile_job_create",
   "resolve_contradiction",
   "accept_finding",
   "resolve_contradiction_block",
@@ -121,6 +123,7 @@ test("a read-only grant renders only read tools and never names a write tool (S1
       `read-only guide must not name the unprovisioned write tool ${name}`,
     );
   }
+  assert.doesNotMatch(section, /compile_job_create/, "read-only guide must not name compile_job_create");
   assert.match(section, /write grant/i, "the read-only guide states that resolution needs the write grant");
   for (const token of toolTokens(section)) {
     assert.ok(granted.includes(token as (typeof granted)[number]), `unprovisioned token ${token}`);
@@ -165,6 +168,69 @@ test("a write grant renders all four cases, the field meanings and the compile m
   }
 });
 
+test("the write guide names compile_job_create for recompiling and its job-state reads, and states compile_wiki/compile_kg stay sync (S3)", () => {
+  const granted = [...MCP_ALL_TOOLS, ...LOCAL_WRITE_TOOLS];
+  const section = contradictionGuideSection(granted);
+  assert.ok(section, "a full write grant must render the guide");
+  assert.match(section, /`compile_job_create`/, "the write guide must name compile_job_create for recompiling");
+  assert.match(section, /compile job visible in the UI/i, "the guide states compile_job_create creates a visible compile job");
+  assert.match(section, /`compile_job_status`/, "the guide names compile_job_status for job state");
+  assert.match(section, /`compile_jobs_list`/, "the guide names compile_jobs_list for job state");
+  assert.match(section, /`compile_wiki` is synchronous and wiki-only and does NOT create a job/);
+  assert.match(section, /`compile_kg` is synchronous and kg-only and does NOT create a job/);
+  const modeLine = section.split("\n").find((line) => line.startsWith("Compile mode:")) ?? "";
+  assert.match(modeLine, /`compile_job_create`/, "compile_job_create takes a mode like the sync compile tools");
+  assert.doesNotMatch(modeLine, /compile_job_status|compile_jobs_list/, "the job-state reads are not swept into the mode-taking sentence");
+});
+
+test("a compile_job_create-only grant renders a standalone sentence and no ungranted compile name (S3)", () => {
+  const section = contradictionGuideSection(["compile_job_create"]);
+  assert.ok(section, "compile_job_create alone must render the guide");
+  assert.match(section, /`compile_job_create`/);
+  assert.match(section, /compile job visible in the UI/i);
+  assert.deepEqual([...new Set(toolTokens(section))], ["compile_job_create"]);
+  for (const absent of ["compile_wiki", "compile_kg", "compile_jobs_list", "compile_job_status"]) {
+    assert.doesNotMatch(section, new RegExp(`\\b${absent}\\b`), `${absent} was not granted`);
+  }
+});
+
+test("a partial grant without compile_job_create keeps the legacy ' and ' compile wording (S3)", () => {
+  const case1 = contradictionGuideSection(["replace_document", "compile_wiki", "compile_kg"]);
+  assert.ok(case1, "replace_document plus the sync compile tools must render the guide");
+  assert.match(
+    case1,
+    /; afterwards recompile the wiki with `compile_wiki` and the knowledge graph with `compile_kg`\./,
+    "the base ' and ' wording is restored when compile_job_create is not granted",
+  );
+  assert.doesNotMatch(case1, /compile_job_create/, "the absent write tool must not be named");
+  assert.doesNotMatch(case1, /`compile_wiki` or the knowledge graph/, "compile_wiki and compile_kg are both required, never an alternative");
+
+  const case2 = contradictionGuideSection(["ingest_markdown", "compile_wiki", "compile_kg"]);
+  assert.ok(case2, "ingest_markdown plus the sync compile tools must render the guide");
+  assert.match(
+    case2,
+    / Then compile the wiki with `compile_wiki` and the knowledge graph with `compile_kg`\./,
+    "the base ' and ' wording is restored in Case 2 when compile_job_create is not granted",
+  );
+  assert.doesNotMatch(case2, /compile_job_create/, "the absent write tool must not be named");
+  assert.doesNotMatch(case2, /`compile_wiki` or the knowledge graph/, "compile_wiki and compile_kg are both required, never an alternative");
+});
+
+test("the compile_job_create sentence names stackId and the mode default (S3)", () => {
+  const section = contradictionGuideSection([
+    "compile_job_create",
+    "compile_jobs_list",
+    "compile_job_status",
+    "compile_wiki",
+    "compile_kg",
+  ]);
+  assert.ok(section);
+  assert.match(
+    section,
+    /To recompile the Stack, call `compile_job_create` with the Stack's stackId and an optional mode \("changed" or "all", default "changed"\); it creates a compile job visible in the UI\./,
+  );
+});
+
 test("a partial grant mentions only the tools it was granted (S12)", () => {
   const granted = ["list_contradictions", "resolve_contradiction"];
   const section = contradictionGuideSection(granted);
@@ -176,6 +242,7 @@ test("a partial grant mentions only the tools it was granted (S12)", () => {
     "ingest_source",
     "compile_wiki",
     "compile_kg",
+    "compile_job_create",
     "accept_finding",
     "resolve_contradiction_block",
     "list_contradiction_verdicts",

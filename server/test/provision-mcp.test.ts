@@ -11,6 +11,7 @@ import {
   TOOLS,
   warnDeprecatedDefaultStack,
 } from "../scripts/provision-mcp.mjs";
+import { MCP_ALL_TOOLS } from "../src/pi/mcp-tools.ts";
 
 /**
  * WHY THESE EXIST
@@ -104,6 +105,7 @@ const MUTATING_TOOLS = [
   "ingest_source",
   "compile_wiki",
   "compile_kg",
+  "compile_job_create",
   "export_okf",
   "import_okf",
   "run_eval",
@@ -318,39 +320,52 @@ test("the current list passes, and tools left ungranted are reported rather than
   assert.deepEqual(report.pending, [], "a host that publishes every granted tool has nothing pending");
 });
 
-test("engine job-state reads the host has not published yet are tolerated and reported, not refused", () => {
-  // The engine's Phase 1-B creates compile_jobs_list and compile_job_status. Until the
-  // host build ships them, the grant names them anyway and the runtime intersection
-  // drops them silently; refusing the whole list over that known provider gap would
-  // leave every other granted tool unwritten.
-  const published = TOOLS.filter(
-    (name) => name !== "compile_jobs_list" && name !== "compile_job_status",
-  );
-  const report = checkHostGrants(published, { url: "http://hub.test/mcp" });
+test("compile_job_create is the one tolerated pending tool: a host that has not published it yet passes and reports it", () => {
+  // The engine's Phase 2-C1 adds compile_job_create; measured main f63b3ec4 does not
+  // publish it yet. A grant list that names it is accepted and reported pending instead
+  // of refusing, so the rest of the list can be written.
+  const published = [...MCP_ALL_TOOLS].filter((name) => name !== "compile_job_create");
+  const report = checkHostGrants(published, {
+    url: "http://hub.test/mcp",
+    granted: [...MCP_ALL_TOOLS],
+  });
 
   assert.equal(report.published, published.length);
-  assert.equal(report.granted, TOOLS.length);
+  assert.equal(report.granted, MCP_ALL_TOOLS.length);
   assert.deepEqual(
     report.pending,
-    ["compile_job_status", "compile_jobs_list"],
-    "only the two coordinated engine job-state reads are reported as awaiting publication",
+    ["compile_job_create"],
+    "only compile_job_create is reported as awaiting publication",
   );
   assert.deepEqual(report.dropped, [], "the host publishes nothing beyond the grant");
 });
 
-test("the engine tolerance is exact: another absent granted tool is still refused beside them", () => {
-  const published = TOOLS.filter(
-    (name) => name !== "compile_jobs_list" && name !== "compile_job_status",
-  );
+test("the tolerance is exact: compile_jobs_list and compile_job_status are no longer tolerated and refuse", () => {
+  for (const name of ["compile_jobs_list", "compile_job_status"]) {
+    const published = [...MCP_ALL_TOOLS].filter((n) => n !== name);
+    assert.throws(
+      () => checkHostGrants(published, { url: "http://hub.test/mcp", granted: [...MCP_ALL_TOOLS] }),
+      (error: Error) => {
+        assert.match(error.message, new RegExp(`does not publish ${name}`));
+        assert.doesNotMatch(error.message, /compile_job_create/);
+        assert.match(error.message, /Nothing was written/);
+        return true;
+      },
+    );
+  }
+});
+
+test("the tolerance does not cover any other absent granted tool beside compile_job_create", () => {
+  const published = [...MCP_ALL_TOOLS].filter((name) => name !== "compile_job_create");
   assert.throws(
     () =>
       checkHostGrants(published, {
         url: "http://hub.test/mcp",
-        granted: [...TOOLS, "verify_artifact"],
+        granted: [...MCP_ALL_TOOLS, "verify_artifact"],
       }),
     (error: Error) => {
       assert.match(error.message, /does not publish verify_artifact/);
-      assert.doesNotMatch(error.message, /compile_jobs_list|compile_job_status/);
+      assert.doesNotMatch(error.message, /compile_job_create/);
       assert.match(error.message, /Nothing was written/);
       assert.match(error.message, /baked into an older server image/);
       return true;

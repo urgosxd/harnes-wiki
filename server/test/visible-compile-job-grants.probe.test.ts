@@ -4,36 +4,44 @@ import { checkHostGrants, PENDING_ENGINE_TOOLS, STACK_TOOLS, TOOLS } from "../sc
 import { MCP_STACK_TOOLS, MCP_READ_TOOLS, MCP_WRITE_TOOLS, MCP_ALL_TOOLS } from "../src/pi/mcp-tools.ts";
 import { grantedTools } from "../src/pi/tenant-runtime.ts";
 
-const PAIR = ["compile_jobs_list", "compile_job_status"];
-const noPair = (list: readonly string[]) => [...list].filter((n) => !PAIR.includes(n));
+const TOLERATED = ["compile_job_create"];
+const withoutTolerated = (list: readonly string[]) => [...list].filter((n) => !TOLERATED.includes(n));
 
-test("S5: pending tolerance is the exact fixed read-only pair", () => {
-  assert.deepEqual([...PENDING_ENGINE_TOOLS], PAIR);
+test("S4: pending tolerance is exactly compile_job_create", () => {
+  assert.deepEqual([...PENDING_ENGINE_TOOLS], TOLERATED);
   assert.deepEqual([...STACK_TOOLS], [...MCP_STACK_TOOLS]);
-  for (const n of PAIR) {
+  for (const n of TOLERATED) {
     assert.match(n, /^[a-z][a-z0-9_]*$/);
-    assert.ok((MCP_STACK_TOOLS as readonly string[]).includes(n) && (MCP_READ_TOOLS as readonly string[]).includes(n) && (MCP_ALL_TOOLS as readonly string[]).includes(n));
-    assert.ok(!(MCP_WRITE_TOOLS as readonly string[]).includes(n));
+    assert.ok((MCP_WRITE_TOOLS as readonly string[]).includes(n) && (MCP_ALL_TOOLS as readonly string[]).includes(n));
+    assert.ok(!(MCP_STACK_TOOLS as readonly string[]).includes(n));
+    assert.ok(!(MCP_READ_TOOLS as readonly string[]).includes(n));
   }
 });
 
-test("S5/S6: only the pair is tolerated; any other absent tool still refuses", () => {
-  const published = noPair(TOOLS);
-  assert.deepEqual(checkHostGrants(published, { url: "http://hub.test/mcp" }).pending, ["compile_job_status", "compile_jobs_list"]);
-  assert.deepEqual(checkHostGrants([...published, "compile_jobs_list"], { url: "u" }).pending, ["compile_job_status"]);
+test("S4/S5: only compile_job_create is tolerated; any other absent granted tool still refuses", () => {
+  const all = [...MCP_ALL_TOOLS];
+  const published = withoutTolerated(all);
+  assert.deepEqual(checkHostGrants(published, { url: "http://hub.test/mcp", granted: all }).pending, ["compile_job_create"]);
+  assert.deepEqual(checkHostGrants(all, { url: "u", granted: all }).pending, []);
+  // The Phase 1-B read pair is published now: no longer tolerated, absent refuses.
+  for (const name of ["compile_jobs_list", "compile_job_status"]) {
+    const missing = all.filter((n) => n !== name);
+    assert.throws(() => checkHostGrants(missing, { url: "u", granted: all }), new RegExp(`does not publish ${name}`));
+  }
   process.env.PENDING_ENGINE_TOOLS = "verify_artifact";
-  assert.throws(() => checkHostGrants(published, { url: "u", granted: [...TOOLS, "verify_artifact"] }),
-    (e: Error) => /does not publish verify_artifact/.test(e.message) && !/compile_jobs_/.test(e.message));
-  assert.throws(() => checkHostGrants(published, { url: "u", granted: [...TOOLS, "compile_jobs_list_v2"] }),
-    /does not publish compile_jobs_list_v2/);
-  const all = noPair(MCP_ALL_TOOLS).filter((n) => n !== "ingest_job_delete");
-  assert.throws(() => checkHostGrants(all, { url: "u", granted: [...MCP_ALL_TOOLS] }),
-    (e: Error) => /does not publish ingest_job_delete/.test(e.message) && !/compile_jobs_/.test(e.message));
+  assert.throws(() => checkHostGrants(published, { url: "u", granted: [...all, "verify_artifact"] }),
+    (e: Error) => /does not publish verify_artifact/.test(e.message) && !/compile_job_create/.test(e.message));
+  assert.throws(() => checkHostGrants(published, { url: "u", granted: [...all, "compile_job_create_v2"] }),
+    /does not publish compile_job_create_v2/);
+  // Default read grant with a missing read tool still refuses as before.
+  assert.throws(() => checkHostGrants(withoutTolerated(TOOLS).filter((n) => n !== "search_pages"), { url: "u" }),
+    /does not publish search_pages/);
 });
 
-test("S5/S6: runtime intersection drops the unpublished pair and keeps the rest", () => {
-  const surface = grantedTools(MCP_READ_TOOLS, noPair(TOOLS));
-  assert.equal(surface.length, 17);
-  assert.ok(!surface.some((n) => PAIR.includes(n)));
+test("S2/S4: runtime intersection drops the unpublished tolerated tool and keeps the rest", () => {
+  const surface = grantedTools(MCP_ALL_TOOLS, withoutTolerated(MCP_ALL_TOOLS));
+  assert.equal(surface.length, 25);
+  assert.ok(!surface.includes("compile_job_create"));
+  assert.ok(surface.includes("compile_wiki") && surface.includes("compile_jobs_list"));
   for (const list of [MCP_STACK_TOOLS, MCP_READ_TOOLS, MCP_WRITE_TOOLS, MCP_ALL_TOOLS] as readonly (readonly string[])[]) assert.ok(!list.includes("replace_document"));
 });

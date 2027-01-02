@@ -59,6 +59,7 @@ const GUIDE_RELEVANT_TOOLS = [
   "ingest_source",
   "compile_wiki",
   "compile_kg",
+  "compile_job_create",
   "list_contradictions",
   "list_contradiction_verdicts",
   "list_contradiction_blocks",
@@ -83,7 +84,9 @@ export function contradictionGuideSection(grantedNames: readonly string[]): stri
   const granted = new Set(grantedNames);
   const has = (name: string): boolean => granted.has(name);
   const list = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(", ");
-  const compileTools = ["compile_wiki", "compile_kg"].filter((name) => has(name));
+  const compileTools = ["compile_wiki", "compile_kg", "compile_job_create"].filter((name) => has(name));
+  const compileJobReads = ["compile_jobs_list", "compile_job_status"].filter((name) => has(name));
+  const syncCompileTools = ["compile_wiki", "compile_kg"].filter((name) => has(name));
   const ingestTools = ["ingest_markdown", "ingest_source"].filter((name) => has(name));
   const contradictionReads = [
     "list_contradictions",
@@ -102,11 +105,19 @@ export function contradictionGuideSection(grantedNames: readonly string[]): stri
 
   // Case 1 — correct a source. Only when the replacement tool is granted.
   if (has("replace_document")) {
-    const compileTargets: string[] = [];
-    if (has("compile_wiki")) compileTargets.push("the wiki with `compile_wiki`");
-    if (has("compile_kg")) compileTargets.push("the knowledge graph with `compile_kg`");
-    const recompile =
-      compileTargets.length > 0 ? `; afterwards recompile ${compileTargets.join(" and ")}.` : ".";
+    let recompile: string;
+    if (has("compile_job_create")) {
+      // The job-creating compile gets its own unambiguous clause; the sync compile tools
+      // are described by their own paragraph instead of becoming an alternative here.
+      recompile = "; afterwards recompile the Stack with `compile_job_create`.";
+    } else {
+      // Legacy wording preserved verbatim: both sync compile targets are required.
+      const compileTargets: string[] = [];
+      if (has("compile_wiki")) compileTargets.push("the wiki with `compile_wiki`");
+      if (has("compile_kg")) compileTargets.push("the knowledge graph with `compile_kg`");
+      recompile =
+        compileTargets.length > 0 ? `; afterwards recompile ${compileTargets.join(" and ")}.` : ".";
+    }
     lines.push(
       "Case 1 — correct a source: call `replace_document` without confirm for a preview, show it to the user, then repeat the call with confirm: true and the exact previewSha256 from the preview" +
         recompile,
@@ -123,11 +134,16 @@ export function contradictionGuideSection(grantedNames: readonly string[]): stri
       );
     }
     if (has("ingest_source")) steps.push("add the source with `ingest_source`");
-    const compileTargets: string[] = [];
-    if (has("compile_wiki")) compileTargets.push("the wiki with `compile_wiki`");
-    if (has("compile_kg")) compileTargets.push("the knowledge graph with `compile_kg`");
-    const compileTail =
-      compileTargets.length > 0 ? ` Then compile ${compileTargets.join(" and ")}.` : ".";
+    let compileTail: string;
+    if (has("compile_job_create")) {
+      compileTail = " Then compile the Stack with `compile_job_create`.";
+    } else {
+      // Legacy wording preserved verbatim: both sync compile targets are required.
+      const compileTargets: string[] = [];
+      if (has("compile_wiki")) compileTargets.push("the wiki with `compile_wiki`");
+      if (has("compile_kg")) compileTargets.push("the knowledge graph with `compile_kg`");
+      compileTail = compileTargets.length > 0 ? ` Then compile ${compileTargets.join(" and ")}.` : ".";
+    }
     lines.push(`Case 2 — additive ingest: ${steps.join("; or ")}${compileTail}`);
   }
 
@@ -174,6 +190,27 @@ export function contradictionGuideSection(grantedNames: readonly string[]): stri
     lines.push(
       "Case 4 — refuted: resolve with status refuted and a non-blank reason and actor, plus refutedBy relationship ids (required when the finding has two or more affected relationships). The response returns refutedRelationshipIds (the edges retired) and refutedSourceDocumentIds (the source documents whose claims or attributions are affected); use refutedSourceDocumentIds to locate and correct those sources.",
     );
+  }
+
+  // Job-creating compile: named only when compile_job_create is granted, and its
+  // read-only job-state tools only when each of them is granted too.
+  if (has("compile_job_create")) {
+    const stateClause =
+      compileJobReads.length > 0
+        ? ` The compile job state is queryable with ${list(compileJobReads)}.`
+        : "";
+    lines.push(
+      "To recompile the Stack, call `compile_job_create` with the Stack's stackId and an optional mode (\"changed\" or \"all\", default \"changed\"); it creates a compile job visible in the UI." +
+        stateClause,
+    );
+  }
+
+  // The synchronous compile tools stay wiki-only / kg-only and create no job.
+  if (syncCompileTools.length > 0) {
+    const syncNotes: string[] = [];
+    if (has("compile_wiki")) syncNotes.push("`compile_wiki` is synchronous and wiki-only and does NOT create a job");
+    if (has("compile_kg")) syncNotes.push("`compile_kg` is synchronous and kg-only and does NOT create a job");
+    lines.push(`${syncNotes.join("; ")}.`);
   }
 
   // Compile mode rule, only when at least one compile tool is granted.

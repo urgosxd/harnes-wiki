@@ -57,6 +57,7 @@ export const MCP_WRITE_TOOLS = [
   "ingest_source",
   "compile_wiki",
   "compile_kg",
+  "compile_job_create",
   "export_okf",
   "run_eval",
   "ingest_job_delete",
